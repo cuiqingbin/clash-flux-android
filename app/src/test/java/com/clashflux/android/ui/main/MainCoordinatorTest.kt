@@ -783,6 +783,93 @@ class MainCoordinatorTest {
         assertFalse(nodeA.isTesting)
     }
 
+    @Test
+    fun addProfile_rollsBackEmptyListOnCoreLoadFailureAndAvoidsDuplicateOnRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val files = mutableMapOf<String, String>()
+        val profileStore = FakeProfileStore().apply {
+            nextYaml = sampleYaml
+            yamlByIdWriter = { path, yaml -> files[path] = yaml }
+        }
+        val env = FakeMainRuntimeEnvironment().apply {
+            loadCoreConfigHandler = { false }
+            lastLoadErrorValue = "内核加载配置超时 (20s)"
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env,
+            fileExists = { path -> path in files },
+            readFileText = { path -> files[path].orEmpty() }
+        )
+
+        val firstAttempt = coordinator.addProfile("美西洛杉矶", "vless://example")
+        assertTrue(firstAttempt.isFailure)
+        assertTrue(firstAttempt.exceptionOrNull()?.message.orEmpty().contains("未导入列表"))
+        assertTrue(firstAttempt.exceptionOrNull()?.message.orEmpty().contains("内核加载配置超时"))
+        assertTrue("Failed import must not remain in UI list", coordinator.profiles.value.isEmpty())
+        assertTrue("Failed import must be rolled back from store", profileStore.loadProfiles().isEmpty())
+        assertTrue("Failed import must not populate proxy groups", coordinator.proxyGroups.value.isEmpty())
+        assertEquals(1, env.toasts.size)
+
+        // Retrying after the core load recovers must result in a single clean profile
+        env.loadCoreConfigHandler = { true }
+        env.lastLoadErrorValue = null
+        val secondAttempt = coordinator.addProfile("美西洛杉矶", "vless://example")
+        assertTrue(secondAttempt.isSuccess)
+        assertEquals(1, coordinator.profiles.value.size)
+        assertEquals(1, profileStore.loadProfiles().size)
+        assertEquals("美西洛杉矶", coordinator.profiles.value.single().name)
+        assertTrue(coordinator.profiles.value.single().isSelected)
+    }
+
+    @Test
+    fun addProfile_restoresPreviouslySelectedProfileAndGroupsWhenCoreLoadFails() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "Existing", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val p2 = Profile(id = "p2", name = "Secondary", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+        val files = mutableMapOf(
+            "/fake/p1.yaml" to sampleYaml,
+            "/fake/p2.yaml" to sampleYaml.replace("NodeA", "SecondaryNode")
+        )
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p2, p1),
+            initialYamls = mapOf("p1" to files["/fake/p1.yaml"]!!, "p2" to files["/fake/p2.yaml"]!!)
+        ).apply {
+            nextYaml = sampleYaml.replace("NodeA", "BrokenNode")
+            yamlByIdWriter = { path, yaml -> files[path] = yaml }
+        }
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { path -> path in files },
+            readFileText = { path -> files[path].orEmpty() }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        assertEquals("p1", coordinator.profiles.value.find { it.isSelected }?.id)
+        assertTrue(coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.any { it.name == "NodeA" })
+
+        env.loadCoreConfigHandler = { false }
+        env.lastLoadErrorValue = "invalid short-id"
+        val failed = coordinator.addProfile("BrokenImport", "vless://broken")
+        assertTrue(failed.isFailure)
+        assertEquals(2, coordinator.profiles.value.size)
+        assertEquals(2, profileStore.loadProfiles().size)
+        assertEquals("p1", coordinator.profiles.value.find { it.isSelected }?.id)
+        assertEquals("p1", profileStore.loadProfiles().find { it.isSelected }?.id)
+        assertTrue(coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.any { it.name == "NodeA" })
+        assertFalse(coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.any { it.name == "BrokenNode" })
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -936,6 +1023,7 @@ class MainCoordinatorTest {
         var applySettingsResult = true
         var liveProxiesResult: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
         var loadCoreConfigHandler: ((String) -> Boolean)? = null
+        var lastLoadErrorValue: String? = null
         var testGroupDelayHandler: (suspend (String) -> Map<String, Int>?)? = null
         var geoHandler: (suspend () -> Boolean)? = null
 
@@ -952,6 +1040,7 @@ class MainCoordinatorTest {
             loadedConfigPaths.add(path)
             return loadCoreConfigHandler?.invoke(path) ?: true
         }
+        override fun lastCoreLoadError(): String? = lastLoadErrorValue
         override suspend fun applySettingsUpdate(settings: AppSettings): Boolean {
             appliedSettings.add(settings)
             return applySettingsResult

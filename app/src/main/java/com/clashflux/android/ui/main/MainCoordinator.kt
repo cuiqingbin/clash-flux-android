@@ -66,6 +66,7 @@ interface MainRuntimeEnvironment {
 
     suspend fun initCore()
     suspend fun loadCoreConfig(path: String): Boolean
+    fun lastCoreLoadError(): String? = null
     suspend fun applySettingsUpdate(settings: AppSettings): Boolean
     suspend fun updateGeoDatabase(): Boolean
 
@@ -582,6 +583,7 @@ class MainCoordinator(
         return withContext(ioDispatcher) {
             _isAddingProfile.value = true
             try {
+                val previousSelectedId = _profiles.value.find { it.isSelected }?.id
                 val result = action()
                 val newProfile = result.getOrElse { err ->
                     val msg = err.message ?: errorFallback
@@ -589,13 +591,35 @@ class MainCoordinator(
                     return@withContext Result.failure(IllegalStateException(msg, err))
                 }
                 val (updatedList, createdProfile) = newProfile
-                _profiles.value = updatedList
-                val applied = applyActiveProfilePath(createdProfile.filePath, profileId = createdProfile.id)
+                val applied = applyActiveProfilePath(
+                    filePath = createdProfile.filePath,
+                    profileId = createdProfile.id,
+                    toastOnFailure = false,
+                    onCoreLoaded = { _profiles.value = updatedList }
+                )
                 if (applied) {
                     env.showToast(successToast(createdProfile))
                     Result.success(Unit)
                 } else {
-                    Result.failure(IllegalStateException("配置已保存，但内核加载失败，请检查 YAML 内容"))
+                    val (afterDelete, fallbackActive) = profileStore.deleteProfile(createdProfile.id)
+                    val restoredList = if (
+                        previousSelectedId != null &&
+                        afterDelete.any { it.id == previousSelectedId } &&
+                        fallbackActive?.id != previousSelectedId
+                    ) {
+                        profileStore.selectProfile(previousSelectedId).first
+                    } else {
+                        afterDelete
+                    }
+                    _profiles.value = restoredList
+                    val detail = env.lastCoreLoadError()?.takeIf { it.isNotBlank() }
+                    val msg = if (detail != null) {
+                        "内核加载配置失败，未导入列表：$detail"
+                    } else {
+                        "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
+                    }
+                    env.showToast(msg, long = true)
+                    Result.failure(IllegalStateException(msg))
                 }
             } finally {
                 _isAddingProfile.value = false
@@ -728,17 +752,25 @@ class MainCoordinator(
     private suspend fun applyActiveProfilePath(
         filePath: String,
         profileId: String? = null,
-        toastOnFailure: Boolean = true
+        toastOnFailure: Boolean = true,
+        onCoreLoaded: (() -> Unit)? = null
     ): Boolean {
-        delayCoordinator.resetForConfigChange()
-        parseProxyGroupsFromYamlPath(filePath, profileId)
         val loaded = env.loadCoreConfig(filePath)
         if (!loaded) {
             if (toastOnFailure) {
-                env.showToast("内核加载配置失败，请检查 YAML 语法或代理节点字段", long = true)
+                val detail = env.lastCoreLoadError()?.takeIf { it.isNotBlank() }
+                val msg = if (detail != null) {
+                    "内核加载配置失败：$detail"
+                } else {
+                    "内核加载配置失败，请检查 YAML 语法或代理节点字段"
+                }
+                env.showToast(msg, long = true)
             }
             return false
         }
+        onCoreLoaded?.invoke()
+        delayCoordinator.resetForConfigChange()
+        parseProxyGroupsFromYamlPath(filePath, profileId)
         syncSelectorsToCore()
         syncLiveProxyGroupsFromCore()
         if (env.isVpnRunning) {

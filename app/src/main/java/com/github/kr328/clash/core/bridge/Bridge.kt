@@ -12,7 +12,7 @@ object Bridge {
         }
     }
 
-    external fun nativeInit(home: String, geoDir: String, uid: Int)
+    external fun nativeInit(home: String, versionName: String, sdkVersion: Int)
     external fun nativeCoreVersion(): String
     external fun nativeStartTun(
         fd: Int,

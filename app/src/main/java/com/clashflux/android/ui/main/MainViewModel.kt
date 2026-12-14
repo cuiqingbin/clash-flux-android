@@ -87,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         override suspend fun initCore() = MihomoCoreManager.initCore(appContext)
         override suspend fun loadCoreConfig(path: String) = MihomoCoreManager.loadConfig(appContext, path)
+        override fun lastCoreLoadError(): String? = MihomoCoreManager.lastLoadError
         override suspend fun applySettingsUpdate(settings: AppSettings): Boolean =
             MihomoCoreManager.applySettingsUpdate(appContext, settings)
 

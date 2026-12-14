@@ -1,11 +1,22 @@
 package com.clashflux.android.core
 
+import java.io.ByteArrayInputStream
+import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class MihomoCoreManagerParserTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun parseInetSocketAddress_handlesIpv4BracketedIpv6AndRejectsInvalidInputs() {
@@ -64,7 +75,7 @@ class MihomoCoreManagerParserTest {
         assertNotNull(epochMsEntry)
         assertEquals("WARN", epochMsEntry!!.type)
         assertEquals("[TCP] dial GLOBAL timeout", epochMsEntry.payload)
-        org.junit.Assert.assertTrue(
+        assertTrue(
             "Expected HH:mm:ss clock format, got ${epochMsEntry.timeText}",
             Regex("""^\d{2}:\d{2}:\d{2}$""").matches(epochMsEntry.timeText)
         )
@@ -77,5 +88,44 @@ class MihomoCoreManagerParserTest {
             "00:00:00",
             MihomoCoreManager.formatLogTime("", "00:00:00")
         )
+    }
+
+    @Test
+    fun syncGeoAssets_installsCanonicalGeoSiteDatRemovesLegacyLowercaseAndRecoversMissingFile() {
+        val homeDir = tempFolder.newFolder("clash_home")
+        File(homeDir, "geosite.dat").writeBytes("stale-lowercase".toByteArray())
+
+        val geoipBytes = "fake-geoip-metadb".toByteArray()
+        val geositeBytes = "fake-geosite-protobuf".toByteArray()
+        var openCalls = 0
+        val assetProvider: (String) -> ByteArrayInputStream = { name ->
+            openCalls++
+            when (name) {
+                MihomoCoreManager.GEOIP_ASSET_NAME -> ByteArrayInputStream(geoipBytes)
+                MihomoCoreManager.GEOSITE_ASSET_NAME -> ByteArrayInputStream(geositeBytes)
+                else -> error("Unexpected asset: $name")
+            }
+        }
+
+        assertTrue(MihomoCoreManager.syncGeoAssets(homeDir, "2-canonical-geosite", assetProvider))
+        val namesAfterFirstSync = homeDir.listFiles()?.map { it.name }.orEmpty().toSet()
+        assertTrue("Expected canonical GeoSite.dat", MihomoCoreManager.GEOSITE_TARGET_NAME in namesAfterFirstSync)
+        assertTrue("Expected geoip.metadb", MihomoCoreManager.GEOIP_ASSET_NAME in namesAfterFirstSync)
+        assertFalse("Legacy lowercase geosite.dat must be removed", MihomoCoreManager.GEOSITE_ASSET_NAME in namesAfterFirstSync)
+        assertArrayEquals(geoipBytes, File(homeDir, MihomoCoreManager.GEOIP_ASSET_NAME).readBytes())
+        assertArrayEquals(geositeBytes, File(homeDir, MihomoCoreManager.GEOSITE_TARGET_NAME).readBytes())
+        assertEquals("2-canonical-geosite", File(homeDir, MihomoCoreManager.GEO_ASSETS_VERSION_FILE).readText().trim())
+        assertEquals(2, openCalls)
+
+        // Second sync with matching version does not rewrite intact files
+        openCalls = 0
+        assertTrue(MihomoCoreManager.syncGeoAssets(homeDir, "2-canonical-geosite", assetProvider))
+        assertEquals(0, openCalls)
+
+        // Deleting GeoSite.dat forces recovery even when version marker matches
+        assertTrue(File(homeDir, MihomoCoreManager.GEOSITE_TARGET_NAME).delete())
+        assertTrue(MihomoCoreManager.syncGeoAssets(homeDir, "2-canonical-geosite", assetProvider))
+        assertEquals(1, openCalls)
+        assertArrayEquals(geositeBytes, File(homeDir, MihomoCoreManager.GEOSITE_TARGET_NAME).readBytes())
     }
 }

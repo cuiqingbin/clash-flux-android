@@ -16,8 +16,11 @@ import com.github.kr328.clash.core.bridge.LogcatInterface
 import com.github.kr328.clash.core.bridge.TunInterface
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +47,11 @@ object MihomoCoreManager {
     private const val IPV4_PORTAL = "172.19.0.2"
     private const val IPV6_GATEWAY = "fdfe:dcba:9876::1/126"
     private const val IPV6_PORTAL = "fdfe:dcba:9876::2"
+    internal const val GEOIP_ASSET_NAME = "geoip.metadb"
+    internal const val GEOSITE_ASSET_NAME = "geosite.dat"
+    internal const val GEOSITE_TARGET_NAME = "GeoSite.dat"
+    internal const val GEO_ASSETS_VERSION_FILE = "geo_assets.version"
+    internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
 
     private val coreMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,6 +65,10 @@ object MihomoCoreManager {
 
     @Volatile
     private var lastLoadedConfigPath: String? = null
+
+    @Volatile
+    var lastLoadError: String? = null
+        private set
 
     private val _logEvents = MutableSharedFlow<LogEntry>(
         replay = 0,
@@ -72,25 +84,9 @@ object MihomoCoreManager {
 
             val appContext = context.applicationContext
             val homeDir = File(appContext.filesDir, "clash").apply { mkdirs() }
-
-            val versionFile = File(homeDir, "geo_assets.version")
-            val currentVersion = BuildConfig.VERSION_CODE.toString()
-            val forceRefreshGeo = runCatching { versionFile.readText().trim() != currentVersion }.getOrDefault(true)
-
-            val geoipOk = copyAssetIfNeeded(
-                appContext,
-                "geoip.metadb",
-                File(homeDir, "geoip.metadb"),
-                overwrite = forceRefreshGeo
-            )
-            val geositeOk = copyAssetIfNeeded(
-                appContext,
-                "geosite.dat",
-                File(homeDir, "geosite.dat"),
-                overwrite = forceRefreshGeo
-            )
-            if (forceRefreshGeo && geoipOk && geositeOk) {
-                runCatching { ProfileRepository.writeTextAtomic(versionFile, currentVersion) }
+            val assetVersion = "${BuildConfig.VERSION_CODE}-canonical-geosite"
+            syncGeoAssets(homeDir, assetVersion) { assetName ->
+                appContext.assets.open(assetName)
             }
 
             val defaultConfigFile = File(homeDir, "config.yaml")
@@ -101,12 +97,13 @@ object MihomoCoreManager {
             try {
                 Bridge.nativeInit(
                     home = homeDir.absolutePath,
-                    geoDir = homeDir.absolutePath,
-                    uid = Process.myUid()
+                    versionName = BuildConfig.VERSION_NAME,
+                    sdkVersion = Build.VERSION.SDK_INT
                 )
                 subscribeLogcatOnce()
                 isInitialized = true
             } catch (e: Throwable) {
+                lastLoadError = e.message ?: "内核初始化失败"
                 Log.e(TAG, "Bridge.nativeInit failed", e)
             }
         }
@@ -132,17 +129,28 @@ object MihomoCoreManager {
         val appContext = context.applicationContext
         val configFile = File(configPath)
         if (!configFile.exists() || configFile.length() == 0L) {
+            lastLoadError = "配置文件不存在或为空"
             return@withContext false
         }
 
         initCore(appContext)
-        if (!isInitialized) return@withContext false
+        if (!isInitialized) {
+            if (lastLoadError.isNullOrBlank()) {
+                lastLoadError = "内核未初始化"
+            }
+            return@withContext false
+        }
 
         val settings = SettingsRepository.getInstance(appContext).getSnapshot()
         val homeDir = File(appContext.filesDir, "clash")
         val targetFile = File(homeDir, "config.yaml")
 
         coreMutex.withLock {
+            val previousRuntimeYaml = if (targetFile.exists()) {
+                runCatching { targetFile.readText() }.getOrNull()
+            } else {
+                null
+            }
             try {
                 val rawText = configFile.readText()
                 val runtimeYaml = ProfileRepository.prepareRuntimeYaml(
@@ -152,9 +160,13 @@ object MihomoCoreManager {
                     httpPort = settings.httpPort,
                     socksPort = settings.socksPort
                 )
-                if (runtimeYaml.isBlank()) return@withContext false
+                if (runtimeYaml.isBlank()) {
+                    lastLoadError = "生成的运行时配置为空"
+                    return@withContext false
+                }
                 ProfileRepository.writeTextAtomic(targetFile, runtimeYaml)
             } catch (e: Exception) {
+                lastLoadError = e.message ?: "生成运行时配置失败"
                 Log.e(TAG, "Failed preparing runtime config.yaml", e)
                 return@withContext false
             }
@@ -163,24 +175,36 @@ object MihomoCoreManager {
                 applySessionOverrideLocked(settings)
                 val deferred = CompletableDeferred<Unit>()
                 Bridge.nativeLoad(deferred, homeDir.absolutePath)
-                val completed = withTimeoutOrNull(5000) {
+                val completed = withTimeoutOrNull(NATIVE_LOAD_TIMEOUT_MS) {
                     deferred.await()
                     true
                 }
                 if (completed == true) {
                     lastLoadedConfigPath = configPath
+                    lastLoadError = null
                     Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}")
                     true
                 } else {
-                    Log.e(TAG, "Bridge.nativeLoad timed out")
+                    restorePreviousConfig(targetFile, previousRuntimeYaml)
+                    lastLoadError = "内核加载配置超时 (${NATIVE_LOAD_TIMEOUT_MS / 1000}s)"
+                    Log.e(TAG, "Bridge.nativeLoad timed out after ${NATIVE_LOAD_TIMEOUT_MS}ms")
                     false
                 }
             } catch (e: CancellationException) {
+                restorePreviousConfig(targetFile, previousRuntimeYaml)
                 throw e
             } catch (e: Throwable) {
+                restorePreviousConfig(targetFile, previousRuntimeYaml)
+                lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败"
                 Log.e(TAG, "Bridge.nativeLoad error", e)
                 false
             }
+        }
+    }
+
+    private fun restorePreviousConfig(targetFile: File, previousYaml: String?) {
+        if (!previousYaml.isNullOrBlank()) {
+            runCatching { ProfileRepository.writeTextAtomic(targetFile, previousYaml) }
         }
     }
 
@@ -416,23 +440,91 @@ object MihomoCoreManager {
         }
     }
 
+    /**
+     * Installs bundled GeoIP (`geoip.metadb`) and GeoSite (`GeoSite.dat`) assets into [homeDir]
+     * using atomic writes. Mihomo's `memconservative` loader opens `GeoSite.dat` by exact case,
+     * so writing canonical `GeoSite.dat` (and removing any stale lowercase `geosite.dat`) prevents
+     * first-load `Verify` failures and slow GitHub re-downloads on Android's case-sensitive storage.
+     */
+    internal fun syncGeoAssets(
+        homeDir: File,
+        assetVersion: String,
+        openAsset: (String) -> InputStream
+    ): Boolean {
+        homeDir.mkdirs()
+        val versionFile = File(homeDir, GEO_ASSETS_VERSION_FILE)
+        val forceRefreshGeo = runCatching { versionFile.readText().trim() != assetVersion }.getOrDefault(true)
+
+        val geoipTarget = File(homeDir, GEOIP_ASSET_NAME)
+        val geositeTarget = File(homeDir, GEOSITE_TARGET_NAME)
+
+        val geoipOk = copyAssetIfNeeded(
+            assetName = GEOIP_ASSET_NAME,
+            destFile = geoipTarget,
+            overwrite = forceRefreshGeo,
+            openAsset = openAsset
+        )
+        val geositeOk = copyAssetIfNeeded(
+            assetName = GEOSITE_ASSET_NAME,
+            destFile = geositeTarget,
+            overwrite = forceRefreshGeo,
+            openAsset = openAsset
+        )
+
+        if (geositeOk && geositeTarget.exists() && geositeTarget.length() > 0L) {
+            val legacyLowercase = File(homeDir, GEOSITE_ASSET_NAME)
+            val isDistinctFile = runCatching {
+                legacyLowercase.exists() && !Files.isSameFile(legacyLowercase.toPath(), geositeTarget.toPath())
+            }.getOrDefault(false)
+            if (isDistinctFile) {
+                runCatching { legacyLowercase.delete() }
+            }
+        }
+
+        if (forceRefreshGeo && geoipOk && geositeOk) {
+            runCatching { ProfileRepository.writeTextAtomic(versionFile, assetVersion) }
+        }
+        return geoipOk && geositeOk
+    }
+
     private fun copyAssetIfNeeded(
-        context: Context,
         assetName: String,
         destFile: File,
-        overwrite: Boolean = false
+        overwrite: Boolean = false,
+        openAsset: (String) -> InputStream
     ): Boolean {
-        if (!overwrite && destFile.exists() && destFile.length() > 0) return true
+        if (!overwrite && destFile.exists() && destFile.length() > 0L) return true
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
         return try {
-            context.assets.open(assetName).use { input ->
-                FileOutputStream(destFile).use { output ->
+            destFile.parentFile?.mkdirs()
+            openAsset(assetName).use { input ->
+                FileOutputStream(tmpFile).use { output ->
                     input.copyTo(output)
                 }
             }
+            if (!tmpFile.exists() || tmpFile.length() == 0L) {
+                runCatching { tmpFile.delete() }
+                return destFile.exists() && destFile.length() > 0L
+            }
+            try {
+                Files.move(
+                    tmpFile.toPath(),
+                    destFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: Exception) {
+                Files.move(
+                    tmpFile.toPath(),
+                    destFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
             true
         } catch (e: Throwable) {
-            Log.w(TAG, "copyAssetIfNeeded($assetName) failed: ${e.message}")
-            destFile.exists() && destFile.length() > 0
+            runCatching { tmpFile.delete() }
+            runCatching { Log.w(TAG, "copyAssetIfNeeded($assetName) failed: ${e.message}") }
+            destFile.exists() && destFile.length() > 0L
         }
     }
 
