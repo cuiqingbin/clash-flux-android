@@ -83,11 +83,13 @@
 ./gradlew assembleRelease
 ```
 
-生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.0-release.apk`。
+生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.1-release.apk`。
 
-### 正式签名配置（可选）
+### 正式签名配置
 
-若需使用正式证书签名 Release 包，可在工程根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，请勿提交到版本库），或通过环境变量传入：
+GitHub Releases 官方发布包使用固定正式证书签名（SHA-256 指纹：`CC:89:9E:06:E9:BC:CC:74:82:A2:4D:13:7F:D4:11:D5:72:CE:BF:5B:5A:B9:AD:67:B3:AC:C7:0C:3D:B6:D1:44`），且 Release 工作流通过 `RELEASE_REQUIRE_SIGNING=true` 与 `apksigner` 强制校验证书指纹，禁止回退到随机 Debug 签名。
+
+本地构建若需使用同一正式证书签名 Release 包，可在工程根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，请勿提交到版本库），或通过环境变量传入：
 
 ```properties
 storeFile=path/to/your.jks
@@ -96,7 +98,7 @@ keyAlias=your_key_alias
 keyPassword=your_key_password
 ```
 
-对应环境变量名称：`RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。未配置时默认回退使用 Debug 签名。
+对应环境变量名称：`RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（设置 `RELEASE_REQUIRE_SIGNING=true` 可在缺失配置时直接报错中断）。本地未配置时默认回退使用 Debug 签名。
 
 ---
 

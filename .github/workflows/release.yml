@@ -31,21 +31,62 @@ jobs:
       - name: Run unit tests and Lint
         run: ./gradlew testDebugUnitTest lintDebug --no-daemon
 
-      - name: Decode Release Keystore (if configured)
+      - name: Validate and Decode Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          set -euo pipefail
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required GitHub Actions signing secret: $var"
+              exit 1
+            fi
+          done
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/release.jks"
+          if [ ! -s "$RUNNER_TEMP/release.jks" ]; then
+            echo "::error::Decoded release keystore is empty"
+            exit 1
           fi
+          echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build Release APK
         env:
+          RELEASE_REQUIRE_SIGNING: "true"
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
+
+      - name: Verify Release APK Signature
+        env:
+          EXPECTED_SIGNING_CERT_SHA256: "cc899e06e9bccc7482a24d137fd411d572cebf5b5ab9ad67b3acc70c3db6d144"
+        run: |
+          set -euo pipefail
+          ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(ls -1 "${ANDROID_SDK_DIR}"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "::error::No release APK found"
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            echo "Verifying $apk"
+            cert_info="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "$cert_info"
+            if echo "$cert_info" | grep -q "CN=Android Debug"; then
+              echo "::error::Release APK was signed with a debug certificate!"
+              exit 1
+            fi
+            actual_sha256="$(echo "$cert_info" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
+            if [ "$actual_sha256" != "$EXPECTED_SIGNING_CERT_SHA256" ]; then
+              echo "::error::Unexpected signing certificate SHA-256: got '$actual_sha256', expected '$EXPECTED_SIGNING_CERT_SHA256'"
+              exit 1
+            fi
+          done
 
       - name: Generate SHA-256 Checksums
         run: |

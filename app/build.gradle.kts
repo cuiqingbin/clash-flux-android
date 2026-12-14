@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -22,22 +23,46 @@ android {
         }
     }
 
+    val requireReleaseSigning = System.getenv("RELEASE_REQUIRE_SIGNING")
+        ?.equals("true", ignoreCase = true) == true
+    val keystoreProps = Properties().apply {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.exists()) {
+            propsFile.inputStream().use { load(it) }
+        }
+    }
+    val releaseStorePath = keystoreProps.getProperty("storeFile")
+        ?: System.getenv("RELEASE_STORE_FILE")
+    val releaseStorePassword = keystoreProps.getProperty("storePassword")
+        ?: System.getenv("RELEASE_STORE_PASSWORD")
+    val releaseKeyAlias = keystoreProps.getProperty("keyAlias")
+        ?: System.getenv("RELEASE_KEY_ALIAS")
+    val releaseKeyPassword = keystoreProps.getProperty("keyPassword")
+        ?: System.getenv("RELEASE_KEY_PASSWORD")
+    val resolvedReleaseStore = releaseStorePath
+        ?.takeIf { it.isNotBlank() }
+        ?.let { path ->
+            val candidate = File(path)
+            if (candidate.isAbsolute) candidate else rootProject.file(path)
+        }
+    val hasCompleteReleaseSigning = resolvedReleaseStore?.isFile == true &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    if (requireReleaseSigning && !hasCompleteReleaseSigning) {
+        throw GradleException(
+            "RELEASE_REQUIRE_SIGNING=true but release signing configuration is incomplete or keystore file is missing."
+        )
+    }
+
     signingConfigs {
         create("release") {
-            val propsFile = rootProject.file("keystore.properties")
-            val props = Properties()
-            if (propsFile.exists()) {
-                propsFile.inputStream().use { props.load(it) }
-            }
-            val storePath = props.getProperty("storeFile") ?: System.getenv("RELEASE_STORE_FILE")
-            if (!storePath.isNullOrBlank()) {
-                val resolvedStore = rootProject.file(storePath)
-                if (resolvedStore.exists()) {
-                    storeFile = resolvedStore
-                    storePassword = props.getProperty("storePassword") ?: System.getenv("RELEASE_STORE_PASSWORD")
-                    keyAlias = props.getProperty("keyAlias") ?: System.getenv("RELEASE_KEY_ALIAS")
-                    keyPassword = props.getProperty("keyPassword") ?: System.getenv("RELEASE_KEY_PASSWORD")
-                }
+            if (hasCompleteReleaseSigning) {
+                storeFile = resolvedReleaseStore
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -46,9 +71,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val releaseSigning = signingConfigs.findByName("release")
-            signingConfig = if (releaseSigning?.storeFile != null) {
-                releaseSigning
+            signingConfig = if (hasCompleteReleaseSigning) {
+                signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
