@@ -51,9 +51,11 @@ internal fun ConnectionItemRow(
 ) {
     val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
     val port = item.metadata.destinationPort
-    val chain = item.chains.lastOrNull() ?: "DIRECT"
-    val isReject = chain.equals("REJECT", ignoreCase = true)
-    val isDirect = chain.equals("DIRECT", ignoreCase = true)
+    val finalOutbound = resolveFinalOutbound(item.chains)
+    val chainDisplay = formatConnectionChain(item.chains)
+    val isReject = finalOutbound.equals("REJECT", ignoreCase = true) ||
+        finalOutbound.equals("REJECT-DROP", ignoreCase = true)
+    val isDirect = finalOutbound.equals("DIRECT", ignoreCase = true)
     val chainColor = when {
         isReject -> Color(0xFFEF4444)
         isDirect -> TrafficDownload
@@ -156,7 +158,7 @@ internal fun ConnectionItemRow(
                     append("规则: ")
                     append(item.rule)
                     append(" ➔ ")
-                    append(chain)
+                    append(chainDisplay)
                 }
                 Text(
                     text = middleText,
@@ -292,6 +294,16 @@ internal fun lookupAppLabelForUid(pm: PackageManager, uid: Int): String {
             ""
         }
     }.getOrDefault("")
+}
+
+internal fun resolveFinalOutbound(chains: List<String>): String {
+    return chains.firstOrNull { it.isNotBlank() }?.trim() ?: "DIRECT"
+}
+
+internal fun formatConnectionChain(chains: List<String>): String {
+    val nonBlank = chains.map { it.trim() }.filter { it.isNotEmpty() }
+    if (nonBlank.isEmpty()) return "DIRECT"
+    return nonBlank.asReversed().joinToString(" ➔ ")
 }
 
 internal fun formatProcessLabel(

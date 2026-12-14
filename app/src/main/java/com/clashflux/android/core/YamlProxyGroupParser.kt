@@ -17,6 +17,10 @@ import org.yaml.snakeyaml.Yaml
  */
 object YamlProxyGroupParser {
 
+    const val GLOBAL_GROUP_NAME = "GLOBAL"
+
+    private val builtInDirectPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+
     data class ParsedProxyConfig(
         val groups: List<ProxyGroup>,
         val hostPortMap: Map<String, Pair<String, Int>>
@@ -30,12 +34,45 @@ object YamlProxyGroupParser {
     )
 
     /**
+     * Produces a profile-scoped SharedPreferences key for persisting selector choices without
+     * leaking a group's choice (e.g. `DIRECT`) across unrelated profiles that share group names.
+     */
+    fun scopedSelectorKey(profileId: String?, groupName: String): String {
+        val cleanProfileId = profileId?.trim().orEmpty()
+        return if (cleanProfileId.isEmpty()) groupName else "profile:$cleanProfileId:$groupName"
+    }
+
+    /**
      * Picks the primary user-facing selector group consistently across UI display and delay warmup.
      */
     fun selectPrimaryGroup(groups: List<ProxyGroup>): ProxyGroup? {
         return groups.find { it.name.contains("节点") }
+            ?: groups.find { it.type.equals("select", ignoreCase = true) && !it.name.equals(GLOBAL_GROUP_NAME, ignoreCase = true) }
             ?: groups.find { it.type.equals("select", ignoreCase = true) }
             ?: groups.firstOrNull()
+    }
+
+    /**
+     * Resolves the target proxy/group that Mihomo's built-in `GLOBAL` selector should point to so
+     * Global mode never stays stuck on Mihomo's default `DIRECT` entry.
+     */
+    fun resolveGlobalTarget(groups: List<ProxyGroup>): String? {
+        val explicitGlobal = groups.find { it.name.equals(GLOBAL_GROUP_NAME, ignoreCase = true) }
+        if (explicitGlobal != null && explicitGlobal.now.isNotBlank()) {
+            return explicitGlobal.now
+        }
+        val primary = selectPrimaryGroup(groups) ?: return null
+        val selectedNow = primary.now.trim()
+        if (selectedNow.isNotEmpty() && selectedNow.uppercase() !in builtInDirectPolicies) {
+            return selectedNow
+        }
+        val firstProxyCandidate = primary.all.firstOrNull { node ->
+            node.name.isNotBlank() && node.name.trim().uppercase() !in builtInDirectPolicies
+        }?.name
+        if (!firstProxyCandidate.isNullOrBlank()) {
+            return firstProxyCandidate
+        }
+        return selectedNow.ifEmpty { primary.name.takeIf { it.isNotBlank() } }
     }
 
     fun parse(

@@ -41,7 +41,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -64,12 +66,12 @@ interface MainRuntimeEnvironment {
 
     suspend fun initCore()
     suspend fun loadCoreConfig(path: String): Boolean
-    suspend fun applySettingsUpdate(settings: AppSettings)
+    suspend fun applySettingsUpdate(settings: AppSettings): Boolean
     suspend fun updateGeoDatabase(): Boolean
 
     fun getSelectorChoice(groupName: String): String?
     fun putSelectorChoice(groupName: String, nodeName: String)
-    fun patchNativeSelector(groupName: String, nodeName: String)
+    fun patchNativeSelector(groupName: String, nodeName: String): Boolean
 
     suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>?
     suspend fun queryNativeGroupNames(): List<String>
@@ -146,6 +148,7 @@ class MainCoordinator(
     val isUpdatingGeo = _isUpdatingGeo.asStateFlow()
 
     private val connectionsMonitoringActive = MutableStateFlow(false)
+    private val settingsApplyMutex = Mutex()
     private var connectWatchdogJob: Job? = null
     private var selectProfileJob: Job? = null
     private val selectProfileRequestSeq = AtomicLong(0L)
@@ -172,6 +175,7 @@ class MainCoordinator(
                         connectWatchdogJob = null
                         launch(ioDispatcher) {
                             syncLiveProxyGroupsFromCore()
+                            syncGlobalSelectorToCore()
                             delayCoordinator.warmUpPrimaryGroupDelays()
                         }
                     }
@@ -249,12 +253,13 @@ class MainCoordinator(
             val selected = list.find { it.isSelected } ?: list.firstOrNull()
             if (selected != null) {
                 if (fileExists(selected.filePath)) {
-                    parseProxyGroupsFromYamlPath(selected.filePath)
+                    parseProxyGroupsFromYamlPath(selected.filePath, selected.id)
                     if (env.serviceState.value == ConnectionStatus.Disconnected) {
                         env.loadCoreConfig(selected.filePath)
                         syncSelectorsToCore()
                     }
                     syncLiveProxyGroupsFromCore()
+                    syncGlobalSelectorToCore()
                     delayCoordinator.warmUpPrimaryGroupDelays()
                 } else if (selected.url.isNotBlank()) {
                     updateProfile(selected.id)
@@ -323,22 +328,34 @@ class MainCoordinator(
 
     fun setProxyMode(mode: ProxyMode) {
         scope.launch(ioDispatcher) {
-            settingsStore.setProxyMode(mode)
-            env.applySettingsUpdate(settingsStore.getSnapshot())
+            settingsApplyMutex.withLock {
+                val previousMode = settingsStore.getSnapshot().proxyMode
+                settingsStore.setProxyMode(mode)
+                applyRuntimeSettingsLocked()
+                syncSelectorsToCore()
+                if (previousMode != mode) {
+                    env.closeAllControllerConnections()
+                    _connections.value = emptyList()
+                }
+            }
         }
     }
 
     fun setAllowLan(enabled: Boolean) {
         scope.launch(ioDispatcher) {
-            settingsStore.setAllowLan(enabled)
-            env.applySettingsUpdate(settingsStore.getSnapshot())
+            settingsApplyMutex.withLock {
+                settingsStore.setAllowLan(enabled)
+                applyRuntimeSettingsLocked()
+            }
         }
     }
 
     fun setIpv6Enabled(enabled: Boolean) {
         scope.launch(ioDispatcher) {
-            settingsStore.setIpv6Enabled(enabled)
-            env.applySettingsUpdate(settingsStore.getSnapshot())
+            settingsApplyMutex.withLock {
+                settingsStore.setIpv6Enabled(enabled)
+                applyRuntimeSettingsLocked()
+            }
             if (env.isVpnRunning) {
                 env.showToast("IPv6 设置已保存，重连 VPN 后更新隧道路由")
             }
@@ -348,8 +365,21 @@ class MainCoordinator(
     fun setLogLevel(level: String) {
         val normalized = SettingsRepository.normalizeLogLevelSetting(level)
         scope.launch(ioDispatcher) {
-            settingsStore.setLogLevel(normalized)
-            env.applySettingsUpdate(settingsStore.getSnapshot())
+            settingsApplyMutex.withLock {
+                settingsStore.setLogLevel(normalized)
+                applyRuntimeSettingsLocked()
+            }
+        }
+    }
+
+    private suspend fun applyRuntimeSettingsLocked() {
+        val updated = settingsStore.getSnapshot()
+        val applied = env.applySettingsUpdate(updated)
+        if (!applied) {
+            val active = _profiles.value.find { it.isSelected }
+            if (active != null && fileExists(active.filePath)) {
+                env.loadCoreConfig(active.filePath)
+            }
         }
     }
 
@@ -384,9 +414,10 @@ class MainCoordinator(
         }
 
         withContext(ioDispatcher) {
-            settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
-            val updated = settingsStore.getSnapshot()
-            env.applySettingsUpdate(updated)
+            settingsApplyMutex.withLock {
+                settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
+                applyRuntimeSettingsLocked()
+            }
         }
         env.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
         return Result.success(Unit)
@@ -466,23 +497,31 @@ class MainCoordinator(
     // --- Proxy Selection & Delay Testing ---
 
     fun selectNode(groupName: String, nodeName: String) {
-        val targetGroup = _proxyGroups.value.find { it.name == groupName }
+        val currentGroups = _proxyGroups.value
+        val targetGroup = currentGroups.find { it.name == groupName }
         if (targetGroup != null && !targetGroup.type.equals("select", ignoreCase = true)) {
             scope.launch {
                 env.showToast("「$groupName」为 ${targetGroup.type} 自动策略组，请点击右上角测速触发重选")
             }
             return
         }
-        env.putSelectorChoice(groupName, nodeName)
+        val activeId = _profiles.value.find { it.isSelected }?.id
+        env.putSelectorChoice(YamlProxyGroupParser.scopedSelectorKey(activeId, groupName), nodeName)
         _proxyGroups.update { groups ->
             groups.map { group ->
                 if (group.name == groupName) group.copy(now = nodeName) else group
             }
         }
+        val primaryName = YamlProxyGroupParser.selectPrimaryGroup(_proxyGroups.value)?.name
+        val shouldSyncGlobal = groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true) ||
+            groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
         scope.launch(ioDispatcher) {
             runCatching { env.patchNativeSelector(groupName, nodeName) }
             env.selectControllerProxy(groupName, nodeName)
+            if (shouldSyncGlobal) {
+                syncGlobalSelectorToCore()
+            }
             if (epoch == delayCoordinator.currentEpoch()) {
                 syncLiveProxyGroupsFromCore()
             }
@@ -509,7 +548,7 @@ class MainCoordinator(
             _profiles.value = updatedList
             if (requestSeq != selectProfileRequestSeq.get()) return@launch
             if (selected != null && fileExists(selected.filePath)) {
-                applyActiveProfilePath(selected.filePath)
+                applyActiveProfilePath(selected.filePath, profileId = selected.id)
             }
         }
         selectProfileJob = nextJob
@@ -551,7 +590,7 @@ class MainCoordinator(
                 }
                 val (updatedList, createdProfile) = newProfile
                 _profiles.value = updatedList
-                val applied = applyActiveProfilePath(createdProfile.filePath)
+                val applied = applyActiveProfilePath(createdProfile.filePath, profileId = createdProfile.id)
                 if (applied) {
                     env.showToast(successToast(createdProfile))
                     Result.success(Unit)
@@ -604,7 +643,11 @@ class MainCoordinator(
                     }
                 }
                 val applied = if (updatedProfile.isSelected) {
-                    applyActiveProfilePath(updatedProfile.filePath, toastOnFailure = !silent)
+                    applyActiveProfilePath(
+                        updatedProfile.filePath,
+                        profileId = updatedProfile.id,
+                        toastOnFailure = !silent
+                    )
                 } else {
                     true
                 }
@@ -644,7 +687,7 @@ class MainCoordinator(
             val (updatedList, active) = profileStore.deleteProfile(profileId)
             _profiles.value = updatedList
             if (active != null && fileExists(active.filePath)) {
-                applyActiveProfilePath(active.filePath)
+                applyActiveProfilePath(active.filePath, profileId = active.id)
             } else {
                 delayCoordinator.resetForConfigChange()
                 nodeHostPortMap.clear()
@@ -672,7 +715,7 @@ class MainCoordinator(
             return@withContext false
         }
         val applied = if (restored.isSelected) {
-            applyActiveProfilePath(restored.filePath, toastOnFailure = true)
+            applyActiveProfilePath(restored.filePath, profileId = restored.id, toastOnFailure = true)
         } else {
             true
         }
@@ -684,10 +727,11 @@ class MainCoordinator(
 
     private suspend fun applyActiveProfilePath(
         filePath: String,
+        profileId: String? = null,
         toastOnFailure: Boolean = true
     ): Boolean {
         delayCoordinator.resetForConfigChange()
-        parseProxyGroupsFromYamlPath(filePath)
+        parseProxyGroupsFromYamlPath(filePath, profileId)
         val loaded = env.loadCoreConfig(filePath)
         if (!loaded) {
             if (toastOnFailure) {
@@ -697,6 +741,10 @@ class MainCoordinator(
         }
         syncSelectorsToCore()
         syncLiveProxyGroupsFromCore()
+        if (env.isVpnRunning) {
+            env.closeAllControllerConnections()
+            _connections.value = emptyList()
+        }
         delayCoordinator.warmUpPrimaryGroupDelays()
         return true
     }
@@ -741,13 +789,13 @@ class MainCoordinator(
         if (!savedProfile.isSelected) {
             return@withContext true
         }
-        val applied = applyActiveProfilePath(savedProfile.filePath, toastOnFailure = true)
+        val applied = applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = true)
         if (applied) {
             return@withContext true
         }
         val rolledBack = profileStore.restoreProfileBackup(profileId)
         if (rolledBack.isSuccess) {
-            applyActiveProfilePath(savedProfile.filePath, toastOnFailure = false)
+            applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = false)
             env.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
         }
         false
@@ -806,19 +854,44 @@ class MainCoordinator(
         _logs.value = emptyList()
     }
 
-    private fun syncSelectorsToCore() {
+    private suspend fun syncSelectorsToCore() {
         _proxyGroups.value.forEach { group ->
             if (group.type.equals("select", ignoreCase = true) && group.now.isNotEmpty()) {
                 runCatching { env.patchNativeSelector(group.name, group.now) }
             }
         }
+        syncGlobalSelectorToCore()
     }
 
-    private fun parseProxyGroupsFromYamlPath(filePath: String) {
+    private suspend fun syncGlobalSelectorToCore() {
+        val groups = _proxyGroups.value
+        val target = YamlProxyGroupParser.resolveGlobalTarget(groups) ?: return
+        val nativeOk = runCatching {
+            env.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
+        }.getOrDefault(false)
+        val controllerOk = env.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
+        if (!nativeOk && !controllerOk) {
+            val primaryName = YamlProxyGroupParser.selectPrimaryGroup(groups)?.name
+            if (!primaryName.isNullOrBlank() && primaryName != target) {
+                runCatching { env.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName) }
+                env.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+            }
+        }
+    }
+
+    private fun parseProxyGroupsFromYamlPath(filePath: String, profileId: String? = null) {
         try {
             if (!fileExists(filePath)) return
+            val resolvedProfileId = profileId ?: _profiles.value.find { it.filePath == filePath }?.id
             val parsed = YamlProxyGroupParser.parse(readFileText(filePath)) { groupName ->
-                env.getSelectorChoice(groupName)
+                val scopedKey = YamlProxyGroupParser.scopedSelectorKey(resolvedProfileId, groupName)
+                env.getSelectorChoice(scopedKey) ?: if (scopedKey != groupName) {
+                    env.getSelectorChoice(groupName)?.takeUnless {
+                        it.equals("DIRECT", ignoreCase = true) || it.equals("REJECT", ignoreCase = true)
+                    }
+                } else {
+                    null
+                }
             }
             delayCoordinator.resetForConfigChange()
             nodeHostPortMap.clear()

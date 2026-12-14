@@ -68,6 +68,10 @@ class ClashVpnService : VpnService() {
     private var latestStartId: Int = 0
     @Volatile
     private var trafficPersistDirty: Boolean = false
+    @Volatile
+    private var lastNotifiedDnsServers: List<String> = emptyList()
+    @Volatile
+    private var activeIpv6Enabled: Boolean = false
     private var tickerJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -114,6 +118,45 @@ class ClashVpnService : VpnService() {
             intervalMs: Long = TRAFFIC_PERSIST_INTERVAL_MS
         ): Boolean {
             return dirty && (forceFlush || elapsedSinceLastPersistMs >= intervalMs)
+        }
+
+        internal fun sanitizeUnderlyingDnsServers(
+            rawAddresses: List<String>,
+            ipv6Enabled: Boolean
+        ): List<String> {
+            val cleaned = rawAddresses
+                .asSequence()
+                .map { it.substringBefore('%').trim() }
+                .filter { addr ->
+                    addr.isNotEmpty() &&
+                        !addr.startsWith("172.19.") &&
+                        !addr.startsWith("fdfe:dcba:", ignoreCase = true) &&
+                        !addr.startsWith("fe80:", ignoreCase = true)
+                }
+                .distinct()
+                .toList()
+            if (ipv6Enabled) return cleaned
+            val ipv4Only = cleaned.filterNot { it.contains(':') }
+            return ipv4Only.ifEmpty { cleaned }
+        }
+
+        internal fun shouldNotifyDnsUpdate(previous: List<String>, next: List<String>): Boolean {
+            return next.isNotEmpty() && next != previous
+        }
+
+        internal fun shouldClearUnderlyingNetwork(currentHandle: Long?, lostHandle: Long): Boolean {
+            return currentHandle != null && currentHandle == lostHandle
+        }
+
+        internal fun shouldAcceptUnderlyingCandidate(
+            hasInternet: Boolean,
+            isNotVpn: Boolean,
+            isValidated: Boolean,
+            hasExistingDifferentNetwork: Boolean
+        ): Boolean {
+            if (!hasInternet || !isNotVpn) return false
+            if (hasExistingDifferentNetwork && !isValidated) return false
+            return true
         }
 
         @Volatile
@@ -331,12 +374,13 @@ class ClashVpnService : VpnService() {
             val appContext = applicationContext
             MihomoCoreManager.initCore(appContext)
 
-            val configToLoad = resolveActiveProfileConfig(appContext)
-            if (configToLoad == null) {
+            val resolvedProfile = resolveActiveProfileConfig(appContext)
+            if (resolvedProfile == null) {
                 _lastError.value = "未找到可用配置，请先导入订阅"
                 teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
                 return
             }
+            val (profileId, configToLoad) = resolvedProfile
 
             val loaded = MihomoCoreManager.loadConfig(appContext, configToLoad.absolutePath)
             if (!loaded) {
@@ -345,8 +389,12 @@ class ClashVpnService : VpnService() {
                 return
             }
 
-            applySavedSelectorsToCore(appContext)
+            applySavedSelectorsToCore(appContext, profileId, configToLoad)
             val settings = SettingsRepository.getInstance(appContext).getSnapshot()
+            activeIpv6Enabled = settings.ipv6Enabled
+
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val initialPhysicalNetwork = cm?.let { findInitialPhysicalNetwork(it) }
 
             val pfd = buildVpnInterface(settings).establish()
             if (pfd == null) {
@@ -381,7 +429,7 @@ class ClashVpnService : VpnService() {
             _connectedDurationSeconds.value = 0L
             _currentSpeed.value = TrafficStats(0, 0)
 
-            registerUnderlyingNetworkCallback()
+            registerUnderlyingNetworkCallback(initialPhysicalNetwork)
             _appliedRouteSnapshot.value = VpnRouteSnapshot(
                 perAppMode = settings.perAppMode,
                 perAppPackages = settings.perAppPackages,
@@ -491,94 +539,204 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private fun registerUnderlyingNetworkCallback() {
+    private fun findInitialPhysicalNetwork(cm: ConnectivityManager): Network? {
+        val active = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(active) ?: return null
+        return if (
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        ) {
+            active
+        } else {
+            null
+        }
+    }
+
+    private fun registerUnderlyingNetworkCallback(initialPhysicalNetwork: Network?) {
         unregisterUnderlyingNetworkCallback()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        initialPhysicalNetwork?.let { syncUnderlyingNetworkAndDns(cm, it, closeStaleOnSwitch = false) }
+
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = cm.getNetworkCapabilities(network) ?: return
+                if (shouldAcceptNetwork(network, caps)) {
+                    syncUnderlyingNetworkAndDns(cm, network, closeStaleOnSwitch = true)
+                }
+            }
+
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                syncUnderlyingNetworkAndDns(cm, network)
+                if (shouldAcceptNetwork(network, networkCapabilities)) {
+                    syncUnderlyingNetworkAndDns(cm, network, closeStaleOnSwitch = true)
+                }
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                updateUnderlyingDns(linkProperties)
+                if (currentUnderlyingNetwork == null || currentUnderlyingNetwork == network) {
+                    updateUnderlyingDns(linkProperties)
+                }
             }
 
             override fun onLost(network: Network) {
-                if (currentUnderlyingNetwork == network) {
+                val current = currentUnderlyingNetwork
+                if (shouldClearUnderlyingNetwork(current?.networkHandle, network.networkHandle)) {
                     currentUnderlyingNetwork = null
+                    lastNotifiedDnsServers = emptyList()
+                    runCatching { setUnderlyingNetworks(null) }
+                    serviceScope.launch {
+                        MihomoControllerClient.closeAllConnections()
+                    }
                 }
-                runCatching { setUnderlyingNetworks(null) }
             }
         }
 
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-
         runCatching {
-            cm.registerNetworkCallback(request, callback)
+            // Because this app is excluded from the VPN, the default network callback tracks
+            // Android's single active physical network (Wi-Fi / primary 5G SIM) rather than
+            // letting secondary or unvalidated interfaces hijack underlying VPN routing.
+            cm.registerDefaultNetworkCallback(callback)
             networkCallback = callback
-            cm.activeNetwork?.let { active ->
-                val caps = cm.getNetworkCapabilities(active)
-                if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true) {
-                    syncUnderlyingNetworkAndDns(cm, active)
-                }
-            }
         }.onFailure { e ->
-            Log.w(TAG, "registerNetworkCallback failed: ${e.message}")
+            Log.w(TAG, "registerDefaultNetworkCallback failed, falling back to validated request: ${e.message}")
+            val fallbackRequest = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                .build()
+            runCatching {
+                cm.registerNetworkCallback(fallbackRequest, callback)
+                networkCallback = callback
+            }.onFailure { fallbackErr ->
+                Log.w(TAG, "Fallback registerNetworkCallback failed: ${fallbackErr.message}")
+            }
         }
     }
 
-    private fun syncUnderlyingNetworkAndDns(cm: ConnectivityManager, network: Network) {
-        currentUnderlyingNetwork = network
-        runCatching { setUnderlyingNetworks(arrayOf(network)) }
+    private fun shouldAcceptNetwork(network: Network, caps: NetworkCapabilities): Boolean {
+        val current = currentUnderlyingNetwork
+        return shouldAcceptUnderlyingCandidate(
+            hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isNotVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            hasExistingDifferentNetwork = current != null && current != network
+        )
+    }
+
+    private fun syncUnderlyingNetworkAndDns(
+        cm: ConnectivityManager,
+        network: Network,
+        closeStaleOnSwitch: Boolean
+    ) {
+        val previous = currentUnderlyingNetwork
+        val switched = previous != network
+        if (switched) {
+            currentUnderlyingNetwork = network
+            runCatching { setUnderlyingNetworks(arrayOf(network)) }
+        }
         cm.getLinkProperties(network)?.let { updateUnderlyingDns(it) }
+        if (closeStaleOnSwitch && previous != null && switched) {
+            serviceScope.launch {
+                MihomoControllerClient.closeAllConnections()
+            }
+        }
     }
 
     private fun updateUnderlyingDns(linkProperties: LinkProperties) {
-        val dnsList = linkProperties.dnsServers
-            .mapNotNull { it.hostAddress?.takeIf { addr -> !addr.startsWith("172.19.") && !addr.startsWith("fdfe:dcba:") } }
-            .distinct()
-        if (dnsList.isNotEmpty()) {
+        val dnsList = sanitizeUnderlyingDnsServers(
+            rawAddresses = linkProperties.dnsServers.mapNotNull { it.hostAddress },
+            ipv6Enabled = activeIpv6Enabled
+        )
+        if (shouldNotifyDnsUpdate(lastNotifiedDnsServers, dnsList)) {
+            lastNotifiedDnsServers = dnsList
             MihomoCoreManager.notifyDnsChanged(dnsList)
         }
     }
 
     private fun unregisterUnderlyingNetworkCallback() {
         currentUnderlyingNetwork = null
+        lastNotifiedDnsServers = emptyList()
         val cb = networkCallback ?: return
         networkCallback = null
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
-    private suspend fun resolveActiveProfileConfig(context: Context): File? {
+    private suspend fun resolveActiveProfileConfig(context: Context): Pair<String?, File>? {
         val profiles = ProfileRepository.getInstance(context).loadProfiles()
         val selected = profiles.find { it.isSelected } ?: profiles.firstOrNull()
         if (selected != null) {
             val f = File(selected.filePath)
-            if (f.exists() && f.length() > 0L) return f
+            if (f.exists() && f.length() > 0L) return selected.id to f
         }
 
         val activeConfig = File(File(context.filesDir, "clash"), "config.yaml")
         if (activeConfig.exists() && activeConfig.length() > 0L) {
-            return activeConfig
+            return null to activeConfig
         }
 
         val profilesDir = File(context.filesDir, "profiles")
-        return profilesDir.listFiles()?.firstOrNull { it.extension == "yaml" && it.length() > 0L }
+        val fallbackFile = profilesDir.listFiles()?.firstOrNull { it.extension == "yaml" && it.length() > 0L }
+        return fallbackFile?.let { null to it }
     }
 
-    private fun applySavedSelectorsToCore(context: Context) {
+    private fun applySavedSelectorsToCore(context: Context, profileId: String?, configFile: File) {
         try {
             val prefs = context.getSharedPreferences(PREFS_SELECTORS, Context.MODE_PRIVATE)
-            for ((groupName, nodeNameObj) in prefs.all) {
-                val nodeName = nodeNameObj as? String
-                if (!groupName.isNullOrBlank() && !nodeName.isNullOrBlank()) {
-                    runCatching {
-                        com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(groupName, nodeName)
+            val rawYaml = runCatching { configFile.readText() }.getOrDefault("")
+            val parsed = YamlProxyGroupParser.parse(rawYaml) { groupName ->
+                val scopedKey = YamlProxyGroupParser.scopedSelectorKey(profileId, groupName)
+                prefs.getString(scopedKey, null) ?: if (scopedKey != groupName) {
+                    prefs.getString(groupName, null)?.takeUnless {
+                        it.equals("DIRECT", ignoreCase = true) || it.equals("REJECT", ignoreCase = true)
                     }
+                } else {
+                    null
+                }
+            }
+
+            if (parsed.groups.isNotEmpty()) {
+                for (group in parsed.groups) {
+                    if (group.type.equals("select", ignoreCase = true) && group.now.isNotBlank()) {
+                        runCatching {
+                            com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(group.name, group.now)
+                        }
+                    }
+                }
+                val globalTarget = YamlProxyGroupParser.resolveGlobalTarget(parsed.groups)
+                if (!globalTarget.isNullOrBlank()) {
+                    val patched = runCatching {
+                        com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(
+                            YamlProxyGroupParser.GLOBAL_GROUP_NAME,
+                            globalTarget
+                        )
+                    }.getOrDefault(false)
+                    if (!patched) {
+                        val primaryName = YamlProxyGroupParser.selectPrimaryGroup(parsed.groups)?.name
+                        if (!primaryName.isNullOrBlank() && primaryName != globalTarget) {
+                            runCatching {
+                                com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(
+                                    YamlProxyGroupParser.GLOBAL_GROUP_NAME,
+                                    primaryName
+                                )
+                            }
+                        }
+                    }
+                }
+                return
+            }
+
+            // Fallback for configs without parseable groups (e.g. proxy-providers-only YAML)
+            for ((key, nodeNameObj) in prefs.all) {
+                val nodeName = nodeNameObj as? String ?: continue
+                if (key.isNullOrBlank() || nodeName.isBlank()) continue
+                val groupName = when {
+                    !profileId.isNullOrBlank() && key.startsWith("profile:$profileId:") ->
+                        key.removePrefix("profile:$profileId:")
+                    !key.startsWith("profile:") -> key
+                    else -> continue
+                }
+                runCatching {
+                    com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(groupName, nodeName)
                 }
             }
         } catch (_: Exception) {}

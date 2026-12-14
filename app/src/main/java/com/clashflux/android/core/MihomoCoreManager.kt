@@ -55,6 +55,9 @@ object MihomoCoreManager {
     @Volatile
     private var tunActive = false
 
+    @Volatile
+    private var lastLoadedConfigPath: String? = null
+
     private val _logEvents = MutableSharedFlow<LogEntry>(
         replay = 0,
         extraBufferCapacity = 128,
@@ -165,6 +168,7 @@ object MihomoCoreManager {
                     true
                 }
                 if (completed == true) {
+                    lastLoadedConfigPath = configPath
                     Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}")
                     true
                 } else {
@@ -180,13 +184,14 @@ object MihomoCoreManager {
         }
     }
 
-    suspend fun applySettingsUpdate(context: Context, settings: AppSettings) = withContext(Dispatchers.IO) {
-        initCore(context.applicationContext)
-        if (!isInitialized) return@withContext
+    suspend fun applySettingsUpdate(context: Context, settings: AppSettings): Boolean = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        initCore(appContext)
+        if (!isInitialized) return@withContext false
         coreMutex.withLock {
             applySessionOverrideLocked(settings)
         }
-        MihomoControllerClient.patchConfig(
+        val patched = MihomoControllerClient.patchConfig(
             mode = settings.proxyMode,
             allowLan = settings.allowLan,
             ipv6 = settings.ipv6Enabled,
@@ -195,6 +200,14 @@ object MihomoCoreManager {
             port = settings.httpPort,
             socksPort = settings.socksPort
         )
+        if (patched) return@withContext true
+
+        val fallbackPath = lastLoadedConfigPath
+        if (!fallbackPath.isNullOrBlank()) {
+            Log.w(TAG, "Controller patchConfig failed; reloading active config to apply override")
+            return@withContext loadConfig(appContext, fallbackPath)
+        }
+        false
     }
 
     suspend fun updateGeoDatabase(): Boolean = MihomoControllerClient.updateGeoDatabase()
@@ -343,7 +356,8 @@ object MihomoCoreManager {
                 val payload = (obj["payload"] as? JsonPrimitive)?.contentOrNull
                     ?: (obj["message"] as? JsonPrimitive)?.contentOrNull
                     ?: trimmed
-                val time = (obj["time"] as? JsonPrimitive)?.contentOrNull?.ifBlank { nowText } ?: nowText
+                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
+                val time = formatLogTime(rawTime, nowText)
                 if (payload.isBlank() || payload.contains("Skip once health check")) return null
                 return LogEntry(
                     type = normalizeLogLevel(rawLevel),
@@ -361,6 +375,25 @@ object MihomoCoreManager {
         val payload = if (bracketMatch != null) bracketMatch.groupValues[2].trim() else trimmed
         if (payload.isEmpty() || payload.contains("Skip once health check")) return null
         return LogEntry(type = level, payload = payload, timeText = nowText)
+    }
+
+    internal fun formatLogTime(rawTime: String?, fallback: String): String {
+        val clean = rawTime?.trim().orEmpty()
+        if (clean.isEmpty()) return fallback
+        val numeric = clean.toLongOrNull()
+        if (numeric != null) {
+            val epochMs = when {
+                numeric >= 100_000_000_000L -> numeric
+                numeric >= 1_000_000_000L -> numeric * 1000L
+                else -> return fallback
+            }
+            return SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(epochMs))
+        }
+        val tIdx = clean.indexOf('T')
+        if (tIdx != -1 && clean.length >= tIdx + 9) {
+            return clean.substring(tIdx + 1, tIdx + 9)
+        }
+        return clean
     }
 
     private fun normalizeLogLevel(raw: String): String {

@@ -667,6 +667,122 @@ class MainCoordinatorTest {
         assertTrue(env.toasts.any { it.contains("已删除最后一份配置") })
     }
 
+    @Test
+    fun setProxyMode_globalSyncsGlobalSelectorClosesConnectionsAndFallsBackOnPatchFailure() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "GlobalTest", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val settingsStore = FakeSettingsStore(AppSettings(proxyMode = ProxyMode.Rule))
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1),
+            initialYamls = mapOf("p1" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            applySettingsResult = false
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        env.loadedConfigPaths.clear()
+        env.nativeSelectorPatches.clear()
+        env.controllerSelectorPatches.clear()
+        env.closeAllConnectionsCalls = 0
+
+        coordinator.setProxyMode(ProxyMode.Global)
+        runCurrent()
+
+        assertEquals(ProxyMode.Global, settingsStore.getSnapshot().proxyMode)
+        assertEquals(listOf("/fake/p1.yaml"), env.loadedConfigPaths)
+        assertTrue(env.nativeSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeA") })
+        assertTrue(env.controllerSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeA") })
+        assertEquals(1, env.closeAllConnectionsCalls)
+    }
+
+    @Test
+    fun selectNode_syncsGlobalAndIsolatesSavedSelectorsAcrossProfiles() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "P1", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val p2 = Profile(id = "p2", name = "P2", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+        val yaml2 = sampleYaml.replace("NodeA", "NodeC")
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1, p2),
+            initialYamls = mapOf("p1" to sampleYaml, "p2" to yaml2)
+        )
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { path -> if (path == "/fake/p2.yaml") yaml2 else sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        env.nativeSelectorPatches.clear()
+        env.controllerSelectorPatches.clear()
+
+        // Selecting DIRECT on profile p1 must not leak to profile p2's Proxy group
+        coordinator.selectNode("Proxy", "DIRECT")
+        runCurrent()
+        assertEquals("DIRECT", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
+        // GLOBAL target still prefers real proxy/group over DIRECT
+        assertTrue(env.nativeSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "Auto") })
+
+        coordinator.selectProfile("p2")
+        runCurrent()
+        assertEquals("NodeC", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
+    }
+
+    @Test
+    fun testNodeDelay_doesNotFallbackToRawTcpWhenControllerIsReachableOrVpnConnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "DelayGuard", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1),
+            initialYamls = mapOf("p1" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            tcpConnectDelays["10.0.0.2:8388"] = 45
+            liveProxiesResult = mapOf(
+                "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "DIRECT"), -1)
+            )
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+
+        // Real proxy delay test returns null (timed out), so UI must report -1 instead of fake 45ms raw TCP
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+
+        val nodeA = coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "NodeA" }
+        assertEquals(-1, nodeA.delay)
+        assertFalse(nodeA.isTesting)
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -811,9 +927,14 @@ class MainCoordinatorTest {
         val groupDelayCalls = mutableListOf<String>()
         val tcpConnectDelays = mutableMapOf<String, Int>()
         val toasts = mutableListOf<String>()
+        val nativeSelectorPatches = mutableListOf<Pair<String, String>>()
+        val controllerSelectorPatches = mutableListOf<Pair<String, String>>()
         private val selectors = mutableMapOf<String, String>()
         var stopVpnCalls = 0
+        var closeAllConnectionsCalls = 0
         var directDelayResult = -1
+        var applySettingsResult = true
+        var liveProxiesResult: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
         var loadCoreConfigHandler: ((String) -> Boolean)? = null
         var testGroupDelayHandler: (suspend (String) -> Map<String, Int>?)? = null
         var geoHandler: (suspend () -> Boolean)? = null
@@ -831,17 +952,24 @@ class MainCoordinatorTest {
             loadedConfigPaths.add(path)
             return loadCoreConfigHandler?.invoke(path) ?: true
         }
-        override suspend fun applySettingsUpdate(settings: AppSettings) {
+        override suspend fun applySettingsUpdate(settings: AppSettings): Boolean {
             appliedSettings.add(settings)
+            return applySettingsResult
         }
         override suspend fun updateGeoDatabase(): Boolean = geoHandler?.invoke() ?: false
         override fun getSelectorChoice(groupName: String): String? = selectors[groupName]
         override fun putSelectorChoice(groupName: String, nodeName: String) { selectors[groupName] = nodeName }
-        override fun patchNativeSelector(groupName: String, nodeName: String) = Unit
-        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+        override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+            nativeSelectorPatches.add(groupName to nodeName)
+            return true
+        }
+        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = liveProxiesResult
         override suspend fun queryNativeGroupNames(): List<String> = emptyList()
         override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
-        override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
+        override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean {
+            controllerSelectorPatches.add(groupName to nodeName)
+            return true
+        }
         override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? {
             groupDelayCalls.add(groupName)
             return testGroupDelayHandler?.invoke(groupName)
@@ -854,7 +982,10 @@ class MainCoordinatorTest {
         }
         override suspend fun getLiveConnections(): List<ConnectionItem>? = emptyList()
         override suspend fun closeControllerConnection(id: String): Boolean = true
-        override suspend fun closeAllControllerConnections(): Boolean = true
+        override suspend fun closeAllControllerConnections(): Boolean {
+            closeAllConnectionsCalls++
+            return true
+        }
         override suspend fun showToast(message: String, long: Boolean) {
             toasts.add(message)
         }

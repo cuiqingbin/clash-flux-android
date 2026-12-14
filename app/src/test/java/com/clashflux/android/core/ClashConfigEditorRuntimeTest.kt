@@ -38,6 +38,9 @@ class ClashConfigEditorRuntimeTest {
         assertTrue(result.contains("mixed-port: 8892"))
         assertTrue(result.contains("dns:"))
         assertTrue(result.contains("enhanced-mode: fake-ip"))
+        assertTrue(result.contains("proxy-server-nameserver:"))
+        assertTrue(result.contains("sniffer:"))
+        assertTrue(result.contains("override-destination: true"))
         assertTrue(result.contains("Node-1"))
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(result))
     }

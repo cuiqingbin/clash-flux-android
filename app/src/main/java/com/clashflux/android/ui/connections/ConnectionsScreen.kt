@@ -421,7 +421,7 @@ fun ConnectionsScreen(
                                 } else {
                                     target
                                 }
-                                val outbound = item.chains.lastOrNull() ?: "DIRECT"
+                                val outboundPath = formatConnectionChain(item.chains)
                                 val summary = buildString {
                                     append(addr)
                                     append(" | ")
@@ -433,7 +433,7 @@ fun ConnectionsScreen(
                                     append(" | 规则: ")
                                     append(item.rule)
                                     append(" -> ")
-                                    append(outbound)
+                                    append(outboundPath)
                                 }
                                 copyToClipboard(context, "connection_info", summary, "已复制连接信息")
                             },

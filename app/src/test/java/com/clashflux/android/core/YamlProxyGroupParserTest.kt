@@ -152,4 +152,32 @@ class YamlProxyGroupParserTest {
         assertEquals("Auto", YamlProxyGroupParser.selectPrimaryGroup(listOf(urlTestFirst))?.name)
         assertEquals(null, YamlProxyGroupParser.selectPrimaryGroup(emptyList()))
     }
+
+    @Test
+    fun `resolveGlobalTarget picks active proxy avoids DIRECT fallback and scopes keys by profile`() {
+        val primaryWithProxy = ProxyGroup(
+            name = "🚀 节点选择",
+            type = "select",
+            now = "TW-Taiwan-GCP",
+            all = listOf(
+                ProxyNode("TW-Taiwan-GCP", "vless"),
+                ProxyNode("DIRECT", "DIRECT")
+            )
+        )
+        assertEquals("TW-Taiwan-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryWithProxy)))
+
+        val primaryOnDirect = primaryWithProxy.copy(now = "DIRECT")
+        assertEquals("TW-Taiwan-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryOnDirect)))
+
+        val explicitGlobal = ProxyGroup(
+            name = "GLOBAL",
+            type = "select",
+            now = "US-West-Oregon-GCP",
+            all = listOf(ProxyNode("US-West-Oregon-GCP", "vless"))
+        )
+        assertEquals("US-West-Oregon-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryWithProxy, explicitGlobal)))
+
+        assertEquals("profile:p1:Proxy", YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy"))
+        assertEquals("Proxy", YamlProxyGroupParser.scopedSelectorKey(null, "Proxy"))
+    }
 }

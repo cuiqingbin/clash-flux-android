@@ -119,12 +119,18 @@ internal class ProxyDelayCoordinator(
             env.showToast("正在测试「$groupName」延迟...")
 
             val delayMap = mutableMapOf<String, Int>()
-            env.testControllerGroupDelay(groupName)?.let { delayMap.putAll(it) }
+            val controllerGroupDelays = env.testControllerGroupDelay(groupName)
+            controllerGroupDelays?.let { delayMap.putAll(it) }
             if (epoch != profileEpoch.get()) return@launch
             if (delayMap.isEmpty()) {
                 delayMap.putAll(env.nativeHealthCheckGroup(groupName))
                 if (epoch != profileEpoch.get()) return@launch
             }
+            val controllerReachable = controllerGroupDelays != null ||
+                delayMap.isNotEmpty() ||
+                env.queryLiveProxies() != null
+            val allowRawTcpFallback = !controllerReachable &&
+                env.serviceState.value != ConnectionStatus.Connected
 
             val groupsSnapshot = proxyGroups.value
             val nodesToTest = groupsSnapshot.find { it.name == groupName }?.all.orEmpty()
@@ -139,7 +145,11 @@ internal class ProxyDelayCoordinator(
                     remaining.map { node ->
                         async {
                             semaphore.withPermit {
-                                node.name to measureSingleNodeDelay(node.name, groupsSnapshot)
+                                node.name to measureSingleNodeDelay(
+                                    nodeName = node.name,
+                                    groupsSnapshot = groupsSnapshot,
+                                    allowRawTcpFallback = allowRawTcpFallback
+                                )
                             }
                         }
                     }.awaitAll().forEach { (name, d) ->
@@ -180,7 +190,14 @@ internal class ProxyDelayCoordinator(
                 }
             }
 
-            val delay = measureSingleNodeDelay(nodeName, proxyGroups.value)
+            val controllerReachable = env.queryLiveProxies() != null
+            val allowRawTcpFallback = !controllerReachable &&
+                env.serviceState.value != ConnectionStatus.Connected
+            val delay = measureSingleNodeDelay(
+                nodeName = nodeName,
+                groupsSnapshot = proxyGroups.value,
+                allowRawTcpFallback = allowRawTcpFallback
+            )
             if (epoch != profileEpoch.get()) return@launch
 
             proxyGroups.update { groups ->
@@ -205,7 +222,11 @@ internal class ProxyDelayCoordinator(
         job.invokeOnCompletion { nodeDelayJobs.remove(key, job) }
     }
 
-    private suspend fun measureSingleNodeDelay(nodeName: String, groupsSnapshot: List<ProxyGroup>): Int {
+    private suspend fun measureSingleNodeDelay(
+        nodeName: String,
+        groupsSnapshot: List<ProxyGroup>,
+        allowRawTcpFallback: Boolean
+    ): Int {
         if (nodeName.equals("REJECT", ignoreCase = true)) return -1
 
         env.testControllerProxyDelay(nodeName)?.let { d ->
@@ -214,6 +235,10 @@ internal class ProxyDelayCoordinator(
 
         if (nodeName.equals("DIRECT", ignoreCase = true)) {
             return env.measureDirectHttpDelay()
+        }
+
+        if (!allowRawTcpFallback) {
+            return -1
         }
 
         val subGroup = groupsSnapshot.find { it.name == nodeName }

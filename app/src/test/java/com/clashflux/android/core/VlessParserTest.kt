@@ -34,6 +34,15 @@ class VlessParserTest {
         assertNotNull(realityOpts)
         assertEquals("PUBKEY123", realityOpts?.get("public-key"))
         assertEquals("ab12", realityOpts?.get("short-id"))
+
+        val root = Yaml().load<Map<String, Any>>(yamlText)
+        val dns = root["dns"] as? Map<*, *>
+        assertNotNull(dns?.get("proxy-server-nameserver"))
+        val sniffer = root["sniffer"] as? Map<*, *>
+        assertEquals(true, sniffer?.get("override-destination"))
+        val sniffProtocols = sniffer?.get("sniff") as? Map<*, *>
+        assertEquals(true, (sniffProtocols?.get("TLS") as? Map<*, *>)?.get("override-destination"))
+        assertEquals(true, (sniffProtocols?.get("QUIC") as? Map<*, *>)?.get("override-destination"))
     }
 
     @Test

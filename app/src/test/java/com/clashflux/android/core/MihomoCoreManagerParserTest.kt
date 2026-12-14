@@ -55,4 +55,27 @@ class MihomoCoreManagerParserTest {
         assertNull(MihomoCoreManager.parseLogMessage("""{"level":"info","payload":"Skip once health check"}"""))
         assertNull(MihomoCoreManager.parseLogMessage("[info] Skip once health check on group"))
     }
+
+    @Test
+    fun parseLogMessage_formatsNumericEpochAndIsoTimestampsToClockString() {
+        val epochMsEntry = MihomoCoreManager.parseLogMessage(
+            """{"level":"warning","message":"[TCP] dial GLOBAL timeout","time":1797203658657}"""
+        )
+        assertNotNull(epochMsEntry)
+        assertEquals("WARN", epochMsEntry!!.type)
+        assertEquals("[TCP] dial GLOBAL timeout", epochMsEntry.payload)
+        org.junit.Assert.assertTrue(
+            "Expected HH:mm:ss clock format, got ${epochMsEntry.timeText}",
+            Regex("""^\d{2}:\d{2}:\d{2}$""").matches(epochMsEntry.timeText)
+        )
+
+        assertEquals(
+            "10:15:30",
+            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00")
+        )
+        assertEquals(
+            "00:00:00",
+            MihomoCoreManager.formatLogTime("", "00:00:00")
+        )
+    }
 }

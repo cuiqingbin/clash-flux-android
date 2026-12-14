@@ -87,7 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         override suspend fun initCore() = MihomoCoreManager.initCore(appContext)
         override suspend fun loadCoreConfig(path: String) = MihomoCoreManager.loadConfig(appContext, path)
-        override suspend fun applySettingsUpdate(settings: AppSettings) =
+        override suspend fun applySettingsUpdate(settings: AppSettings): Boolean =
             MihomoCoreManager.applySettingsUpdate(appContext, settings)
 
         override suspend fun updateGeoDatabase() = MihomoCoreManager.updateGeoDatabase()
@@ -97,8 +97,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectorPrefs.edit { putString(groupName, nodeName) }
         }
 
-        override fun patchNativeSelector(groupName: String, nodeName: String) {
-            Bridge.nativePatchSelector(groupName, nodeName)
+        override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+            return runCatching { Bridge.nativePatchSelector(groupName, nodeName) }.getOrDefault(false)
         }
 
         override suspend fun queryLiveProxies() = MihomoControllerClient.getProxies()
