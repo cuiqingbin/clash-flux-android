@@ -81,11 +81,17 @@ jobs:
               echo "::error::Release APK was signed with a debug certificate!"
               exit 1
             fi
-            actual_sha256="$(echo "$cert_info" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
-            if [ "$actual_sha256" != "$EXPECTED_SIGNING_CERT_SHA256" ]; then
-              echo "::error::Unexpected signing certificate SHA-256: got '$actual_sha256', expected '$EXPECTED_SIGNING_CERT_SHA256'"
+            mapfile -t sha256_list < <(echo "$cert_info" | sed -n 's/^.*certificate SHA-256 digest:[[:space:]]*//p' | tr '[:upper:]' '[:lower:]' | tr -d ' \t\r')
+            if [ "${#sha256_list[@]}" -eq 0 ]; then
+              echo "::error::Failed to parse signing certificate SHA-256 digest from apksigner output"
               exit 1
             fi
+            for actual_sha256 in "${sha256_list[@]}"; do
+              if [ "$actual_sha256" != "$EXPECTED_SIGNING_CERT_SHA256" ]; then
+                echo "::error::Unexpected signing certificate SHA-256: got '$actual_sha256', expected '$EXPECTED_SIGNING_CERT_SHA256'"
+                exit 1
+              fi
+            done
           done
 
       - name: Generate SHA-256 Checksums
