@@ -69,9 +69,87 @@ object ClashConfigEditor {
         return yaml.dump(linkedMapOf(sectionKey to value)).trimEnd()
     }
 
+    private val legacyDomesticOnlyDnsServers = setOf(
+        "https://dns.alidns.com/dns-query",
+        "https://doh.pub/dns-query",
+        "223.5.5.5",
+        "119.29.29.29"
+    )
+
+    /**
+     * Split mobile DNS config for Mihomo:
+     * - `proxy-server-nameserver` & `direct-nameserver` always resolve directly via domestic DoH
+     * - `nameserver-policy` keeps `geosite:cn,private` on domestic DoH (`#DIRECT`, even in GLOBAL mode)
+     * - `nameserver` uses pure-IP foreign DoH routed by `respect-rules: true` so proxied UDP/QUIC
+     *   (`Base.ResolveUDP`, e.g. X `api.x.com:443`) resolves via proxy instead of GFW-poisoned local DNS.
+     */
+    fun buildDefaultMobileDnsSection(): String = """
+        dns:
+          enable: true
+          ipv6: false
+          enhanced-mode: fake-ip
+          fake-ip-range: 198.18.0.1/16
+          respect-rules: true
+          fake-ip-filter:
+            - "+.lan"
+            - "+.local"
+            - "localhost.ptlogin2.qq.com"
+            - "+.msftconnecttest.com"
+            - "+.msftncsi.com"
+            - "time.*.com"
+            - "ntp.*.com"
+            - "+.stun.*.*"
+            - "+.stun.*.*.*"
+            - "+.stun.*.*.*.*"
+            - "*.mcdn.bilivideo.cn"
+            - "WORKGROUP"
+          default-nameserver:
+            - 223.5.5.5
+            - 119.29.29.29
+          proxy-server-nameserver:
+            - https://dns.alidns.com/dns-query
+            - https://doh.pub/dns-query
+          direct-nameserver:
+            - https://dns.alidns.com/dns-query
+            - https://doh.pub/dns-query
+          nameserver-policy:
+            "geosite:cn,private":
+              - https://dns.alidns.com/dns-query#DIRECT
+              - https://doh.pub/dns-query#DIRECT
+          nameserver:
+            - https://1.1.1.1/dns-query
+            - https://8.8.8.8/dns-query
+    """.trimIndent()
+
+    fun buildDefaultMobileSnifferSection(): String = """
+        sniffer:
+          enable: true
+          force-dns-mapping: true
+          parse-pure-ip: true
+          override-destination: true
+          sniff:
+            HTTP:
+              ports: [80, 8080-8880]
+              override-destination: true
+            TLS:
+              ports: [443, 8443]
+              override-destination: true
+            QUIC:
+              ports: [443, 8443]
+              override-destination: true
+          skip-domain:
+            - "Mijia Cloud"
+            - "+.push.apple.com"
+            - "+.qq.com"
+            - "+.tencent.com"
+            - "+.wechat.com"
+            - "+.weixin.qq.com"
+    """.trimIndent()
+
     /**
      * Removes any desktop-style `tun:` block that conflicts with Android's `VpnService` TUN fd,
-     * and ensures missing port/DNS defaults are populated for minimal subscription YAMLs.
+     * populates missing port/DNS/sniffer defaults for minimal subscription YAMLs, and seamlessly
+     * upgrades legacy ClashFlux-generated domestic-only DNS/sniffer blocks at runtime.
      */
     fun ensureMobileRuntimeDefaults(
         yamlContent: String,
@@ -82,64 +160,71 @@ object ClashConfigEditor {
         val sanitized = sanitizeYaml(yamlContent)
         if (sanitized.isBlank()) return sanitized
 
-        val withoutDesktopTun = replaceTopLevelSection(sanitized, "tun", "").trim()
-        val topLevelKeys = collectTopLevelKeys(withoutDesktopTun)
+        var working = replaceTopLevelSection(sanitized, "tun", "").trim()
+        val parsedRoot = runCatching { Yaml().load<Any>(working) as? Map<*, *> }.getOrNull()
+        if (parsedRoot != null) {
+            if (isLegacyClashFluxDomesticOnlyDns(parsedRoot["dns"] as? Map<*, *>)) {
+                working = replaceTopLevelSection(working, "dns", buildDefaultMobileDnsSection()).trim()
+            }
+            if (isLegacyClashFluxSnifferWithoutExclusions(parsedRoot["sniffer"] as? Map<*, *>)) {
+                working = replaceTopLevelSection(working, "sniffer", buildDefaultMobileSnifferSection()).trim()
+            }
+        }
+
+        val topLevelKeys = collectTopLevelKeys(working)
 
         val missingHeader = buildString {
             if ("port" !in topLevelKeys) appendLine("port: $httpPort")
             if ("socks-port" !in topLevelKeys) appendLine("socks-port: $socksPort")
             if ("mixed-port" !in topLevelKeys) appendLine("mixed-port: $mixedPort")
             if ("dns" !in topLevelKeys) {
-                appendLine("dns:")
-                appendLine("  enable: true")
-                appendLine("  ipv6: false")
-                appendLine("  enhanced-mode: fake-ip")
-                appendLine("  fake-ip-range: 198.18.0.1/16")
-                appendLine("  fake-ip-filter:")
-                appendLine("    - \"+.lan\"")
-                appendLine("    - \"+.local\"")
-                appendLine("    - \"localhost.ptlogin2.qq.com\"")
-                appendLine("    - \"+.msftconnecttest.com\"")
-                appendLine("    - \"+.msftncsi.com\"")
-                appendLine("    - \"connectivitycheck.gstatic.com\"")
-                appendLine("    - \"+.mtalk.google.com\"")
-                appendLine("    - \"mtalk.google.com\"")
-                appendLine("    - \"time.*.com\"")
-                appendLine("    - \"+.stun.*.*\"")
-                appendLine("  default-nameserver: [223.5.5.5, 119.29.29.29]")
-                appendLine("  proxy-server-nameserver:")
-                appendLine("    - https://dns.alidns.com/dns-query")
-                appendLine("    - https://doh.pub/dns-query")
-                appendLine("  nameserver:")
-                appendLine("    - https://dns.alidns.com/dns-query")
-                appendLine("    - https://doh.pub/dns-query")
+                appendLine(buildDefaultMobileDnsSection())
             }
             if ("sniffer" !in topLevelKeys) {
-                appendLine("sniffer:")
-                appendLine("  enable: true")
-                appendLine("  force-dns-mapping: true")
-                appendLine("  parse-pure-ip: true")
-                appendLine("  override-destination: true")
-                appendLine("  sniff:")
-                appendLine("    HTTP:")
-                appendLine("      ports: [80, 8080-8880]")
-                appendLine("      override-destination: true")
-                appendLine("    TLS:")
-                appendLine("      ports: [443, 8443]")
-                appendLine("      override-destination: true")
-                appendLine("    QUIC:")
-                appendLine("      ports: [443, 8443]")
-                appendLine("      override-destination: true")
+                appendLine(buildDefaultMobileSnifferSection())
             }
         }.trimEnd()
 
         return if (missingHeader.isEmpty()) {
-            withoutDesktopTun
-        } else if (withoutDesktopTun.isEmpty()) {
+            working
+        } else if (working.isEmpty()) {
             missingHeader
         } else {
-            "$missingHeader\n$withoutDesktopTun"
+            "$missingHeader\n$working"
         }
+    }
+
+    private fun isLegacyClashFluxDomesticOnlyDns(dns: Map<*, *>?): Boolean {
+        if (dns == null) return false
+        if (dns["enable"] != true) return false
+        val enhancedMode = (dns["enhanced-mode"] as? String)?.trim()
+        if (!enhancedMode.equals("fake-ip", ignoreCase = true)) return false
+        if (dns["fallback"] != null ||
+            dns["nameserver-policy"] != null ||
+            dns["respect-rules"] != null ||
+            dns["direct-nameserver"] != null
+        ) {
+            return false
+        }
+        val nameservers = (dns["nameserver"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?: return false
+        return nameservers.isNotEmpty() && nameservers.all { it in legacyDomesticOnlyDnsServers }
+    }
+
+    private fun isLegacyClashFluxSnifferWithoutExclusions(sniffer: Map<*, *>?): Boolean {
+        if (sniffer == null) return false
+        if (sniffer["enable"] != true) return false
+        if (sniffer["override-destination"] != true || sniffer["parse-pure-ip"] != true) return false
+        if (sniffer["skip-domain"] != null || sniffer["skip-dst-address"] != null) return false
+        val sniff = sniffer["sniff"] as? Map<*, *> ?: return false
+        val httpPorts = (sniff["HTTP"] as? Map<*, *>)?.get("ports") as? List<*> ?: return false
+        val tls = sniff["TLS"] as? Map<*, *> ?: return false
+        val quic = sniff["QUIC"] as? Map<*, *> ?: return false
+        return httpPorts.any { it.toString() == "8080-8880" } &&
+            tls["override-destination"] == true &&
+            quic["override-destination"] == true
     }
 
     private fun collectTopLevelKeys(yamlContent: String): Set<String> {

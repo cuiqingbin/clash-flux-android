@@ -85,6 +85,8 @@ class ClashVpnService : VpnService() {
         private const val PREFS_TRAFFIC = "clash_flux_traffic"
         const val PREFS_SELECTORS = "clash_flux_selectors"
         internal const val TRAFFIC_PERSIST_INTERVAL_MS = 20_000L
+        /** Must match `MTU: 9000` hardcoded in embedded `libclash.so` (`cfa/native/tun/tun.go`). */
+        internal const val TUN_MTU = 9000
 
         internal fun shouldIgnoreDuplicateStart(
             restartExisting: Boolean,
@@ -120,24 +122,51 @@ class ClashVpnService : VpnService() {
             return dirty && (forceFlush || elapsedSinceLastPersistMs >= intervalMs)
         }
 
+        /**
+         * Sanitizes underlying physical-network DNS servers and formats them as `host:53` (IPv4)
+         * or `[host]:53` (IPv6), matching `net.SplitHostPort` expected by Mihomo `dns.UpdateSystemDNS`.
+         */
         internal fun sanitizeUnderlyingDnsServers(
             rawAddresses: List<String>,
             ipv6Enabled: Boolean
         ): List<String> {
             val cleaned = rawAddresses
                 .asSequence()
-                .map { it.substringBefore('%').trim() }
-                .filter { addr ->
-                    addr.isNotEmpty() &&
-                        !addr.startsWith("172.19.") &&
-                        !addr.startsWith("fdfe:dcba:", ignoreCase = true) &&
-                        !addr.startsWith("fe80:", ignoreCase = true)
+                .mapNotNull { normalizeDnsHost(it) }
+                .filter { host ->
+                    host.isNotEmpty() &&
+                        !host.startsWith("172.19.") &&
+                        !host.startsWith("fdfe:dcba:", ignoreCase = true) &&
+                        !host.startsWith("fe80:", ignoreCase = true)
                 }
                 .distinct()
                 .toList()
-            if (ipv6Enabled) return cleaned
-            val ipv4Only = cleaned.filterNot { it.contains(':') }
-            return ipv4Only.ifEmpty { cleaned }
+            val selected = if (ipv6Enabled) {
+                cleaned
+            } else {
+                cleaned.filterNot { it.contains(':') }.ifEmpty { cleaned }
+            }
+            return selected.map { host ->
+                if (host.contains(':')) "[$host]:53" else "$host:53"
+            }
+        }
+
+        private fun normalizeDnsHost(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val withoutBracketsOrPort = when {
+                trimmed.startsWith("[") -> {
+                    val closeIdx = trimmed.indexOf(']')
+                    if (closeIdx <= 1) return null
+                    trimmed.substring(1, closeIdx)
+                }
+                trimmed.count { it == ':' } == 1 -> {
+                    // IPv4 with explicit port like "223.5.5.5:53"
+                    trimmed.substringBefore(':')
+                }
+                else -> trimmed
+            }
+            return withoutBracketsOrPort.substringBefore('%').trim().takeIf { it.isNotEmpty() }
         }
 
         internal fun shouldNotifyDnsUpdate(previous: List<String>, next: List<String>): Boolean {
@@ -146,6 +175,13 @@ class ClashVpnService : VpnService() {
 
         internal fun shouldClearUnderlyingNetwork(currentHandle: Long?, lostHandle: Long): Boolean {
             return currentHandle != null && currentHandle == lostHandle
+        }
+
+        internal fun shouldManageUnderlyingNetworksExplicitly(sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+            // Matches ClashMetaForAndroid: Android 10+ (API 29+) tracks the default physical
+            // network automatically when underlying networks remain unset, avoiding stale pins
+            // or NET_CAPABILITY_VALIDATED drift across dual-SIM 5G / Wi-Fi transitions.
+            return sdkInt < Build.VERSION_CODES.Q
         }
 
         internal fun shouldAcceptUnderlyingCandidate(
@@ -373,6 +409,7 @@ class ClashVpnService : VpnService() {
         try {
             val appContext = applicationContext
             MihomoCoreManager.initCore(appContext)
+            MihomoCoreManager.syncTimeZone()
 
             val resolvedProfile = resolveActiveProfileConfig(appContext)
             if (resolvedProfile == null) {
@@ -453,9 +490,11 @@ class ClashVpnService : VpnService() {
     private fun buildVpnInterface(settings: AppSettings): Builder {
         val builder = Builder()
             .setSession("ClashFlux")
-            .setMtu(1500)
+            .setBlocking(false)
+            .setMtu(TUN_MTU)
             .addAddress("172.19.0.1", 30)
             .addDnsServer("172.19.0.2")
+            .allowBypass()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -582,7 +621,9 @@ class ClashVpnService : VpnService() {
                 if (shouldClearUnderlyingNetwork(current?.networkHandle, network.networkHandle)) {
                     currentUnderlyingNetwork = null
                     lastNotifiedDnsServers = emptyList()
-                    runCatching { setUnderlyingNetworks(null) }
+                    if (shouldManageUnderlyingNetworksExplicitly()) {
+                        runCatching { setUnderlyingNetworks(null) }
+                    }
                     serviceScope.launch {
                         MihomoControllerClient.closeAllConnections()
                     }
@@ -631,7 +672,9 @@ class ClashVpnService : VpnService() {
         val switched = previous != network
         if (switched) {
             currentUnderlyingNetwork = network
-            runCatching { setUnderlyingNetworks(arrayOf(network)) }
+            if (shouldManageUnderlyingNetworksExplicitly()) {
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+            }
         }
         cm.getLinkProperties(network)?.let { updateUnderlyingDns(it) }
         if (closeStaleOnSwitch && previous != null && switched) {

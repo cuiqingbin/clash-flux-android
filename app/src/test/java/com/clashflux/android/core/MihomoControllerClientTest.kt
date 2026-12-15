@@ -68,7 +68,7 @@ class MihomoControllerClientTest {
             }
         """.trimIndent()
 
-        val items = MihomoControllerClient.parseConnectionsJson(payload)
+        val items = MihomoControllerClient.parseConnectionsJson(payload, java.time.ZoneId.of("UTC"))
         assertEquals(1, items.size)
         val first = items.single()
         assertEquals("conn-1", first.id)
@@ -85,6 +85,13 @@ class MihomoControllerClientTest {
         assertEquals("com.android.chrome", first.metadata.process)
         assertEquals("/data/app/chrome", first.metadata.processPath)
         assertEquals(10248, first.metadata.uid)
+
+        val shanghaiItems = MihomoControllerClient.parseConnectionsJson(payload, java.time.ZoneId.of("Asia/Shanghai"))
+        assertEquals("18:15:30", shanghaiItems.single().start)
+        assertEquals(
+            "18:55:21",
+            MihomoControllerClient.formatStartTime("2026-12-15T10:55:21.456Z", java.time.ZoneId.of("Asia/Shanghai"))
+        )
     }
 
     @Test

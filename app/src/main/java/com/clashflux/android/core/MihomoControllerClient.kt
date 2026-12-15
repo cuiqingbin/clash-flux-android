@@ -5,6 +5,9 @@ import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ProxyMode
 import java.net.URLEncoder
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +258,12 @@ object MihomoControllerClient {
         }
     }
 
-    internal fun parseConnectionsJson(jsonStr: String): List<ConnectionItem> {
+    private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    internal fun parseConnectionsJson(
+        jsonStr: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<ConnectionItem> {
         val root = json.parseToJsonElement(jsonStr).jsonObject
         val array = root["connections"] as? JsonArray ?: return emptyList()
         return array.mapNotNull { elem ->
@@ -283,7 +291,7 @@ object MihomoControllerClient {
                 metadata = metadata,
                 upload = obj["upload"]?.jsonPrimitive?.longOrNull ?: 0L,
                 download = obj["download"]?.jsonPrimitive?.longOrNull ?: 0L,
-                start = formatStartTime(obj.str("start")),
+                start = formatStartTime(obj.str("start"), zoneId),
                 rule = obj.str("rule"),
                 rulePayload = obj.str("rulePayload"),
                 chains = chains
@@ -325,13 +333,20 @@ object MihomoControllerClient {
         return (this[key] as? JsonPrimitive)?.contentOrNull ?: ""
     }
 
-    private fun formatStartTime(raw: String): String {
-        if (raw.isBlank()) return ""
-        val tIdx = raw.indexOf('T')
-        return if (tIdx != -1 && raw.length >= tIdx + 9) {
-            raw.substring(tIdx + 1, tIdx + 9)
+    internal fun formatStartTime(
+        raw: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return ""
+        runCatching {
+            return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(clockFormatter)
+        }
+        val tIdx = clean.indexOf('T')
+        return if (tIdx != -1 && clean.length >= tIdx + 9) {
+            clean.substring(tIdx + 1, tIdx + 9)
         } else {
-            raw.take(19)
+            clean.take(19)
         }
     }
 

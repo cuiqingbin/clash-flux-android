@@ -22,8 +22,13 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -47,11 +52,24 @@ object MihomoCoreManager {
     private const val IPV4_PORTAL = "172.19.0.2"
     private const val IPV6_GATEWAY = "fdfe:dcba:9876::1/126"
     private const val IPV6_PORTAL = "fdfe:dcba:9876::2"
+    /**
+     * `gvisor` handles the TCP/IP stack in Go userspace directly over `tunFd`, which works safely
+     * alongside `addDisallowedApplication(packageName)` once `VpnService.Builder.setMtu(9000)`
+     * matches the `MTU: 9000` hardcoded in `libclash.so`.
+     */
+    internal const val TUN_STACK = "gvisor"
+    /**
+     * Matches ClashMetaForAndroid `dnsHijacking = true` (`0.0.0.0:53`), intercepting all UDP/TCP
+     * port-53 DNS traffic including apps that hardcode public DNS servers like 119.29.29.29 or 8.8.8.8.
+     */
+    internal const val TUN_DNS_HIJACK_ANY = "0.0.0.0"
     internal const val GEOIP_ASSET_NAME = "geoip.metadb"
     internal const val GEOSITE_ASSET_NAME = "geosite.dat"
     internal const val GEOSITE_TARGET_NAME = "GeoSite.dat"
     internal const val GEO_ASSETS_VERSION_FILE = "geo_assets.version"
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
+
+    private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
     private val coreMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -100,12 +118,21 @@ object MihomoCoreManager {
                     versionName = BuildConfig.VERSION_NAME,
                     sdkVersion = Build.VERSION.SDK_INT
                 )
+                syncTimeZone()
                 subscribeLogcatOnce()
                 isInitialized = true
             } catch (e: Throwable) {
                 lastLoadError = e.message ?: "内核初始化失败"
                 Log.e(TAG, "Bridge.nativeInit failed", e)
             }
+        }
+    }
+
+    fun syncTimeZone(timeZone: TimeZone = TimeZone.getDefault()) {
+        try {
+            Bridge.nativeNotifyTimeZoneChanged(timeZone.id, timeZone.rawOffset / 1000)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Bridge.nativeNotifyTimeZoneChanged failed: ${e.message}")
         }
     }
 
@@ -259,13 +286,13 @@ object MihomoCoreManager {
 
         val gateway = if (ipv6Enabled) "$IPV4_GATEWAY,$IPV6_GATEWAY" else IPV4_GATEWAY
         val portal = if (ipv6Enabled) "$IPV4_PORTAL,$IPV6_PORTAL" else IPV4_PORTAL
-        val dns = portal
+        val dns = TUN_DNS_HIJACK_ANY
 
         return try {
-            Log.d(TAG, "Starting TUN: fd=$fd, ipv6=$ipv6Enabled, stack=gvisor")
+            Log.d(TAG, "Starting TUN: fd=$fd, ipv6=$ipv6Enabled, stack=$TUN_STACK, dns=$dns")
             Bridge.nativeStartTun(
                 fd = fd,
-                stack = "gvisor",
+                stack = TUN_STACK,
                 gateway = gateway,
                 portal = portal,
                 dns = dns,
@@ -335,14 +362,14 @@ object MihomoCoreManager {
         source: String,
         target: String
     ): Int {
-        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
         return try {
-            val srcAddr = parseInetSocketAddress(source) ?: return 0
-            val dstAddr = parseInetSocketAddress(target) ?: return 0
+            val srcAddr = parseInetSocketAddress(source) ?: return -1
+            val dstAddr = parseInetSocketAddress(target) ?: return -1
             val uid = cm.getConnectionOwnerUid(protocol, srcAddr, dstAddr)
-            if (uid == Process.INVALID_UID) 0 else uid
+            if (uid == Process.INVALID_UID) -1 else uid
         } catch (_: Throwable) {
-            0
+            -1
         }
     }
 
@@ -401,7 +428,11 @@ object MihomoCoreManager {
         return LogEntry(type = level, payload = payload, timeText = nowText)
     }
 
-    internal fun formatLogTime(rawTime: String?, fallback: String): String {
+    internal fun formatLogTime(
+        rawTime: String?,
+        fallback: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
         val clean = rawTime?.trim().orEmpty()
         if (clean.isEmpty()) return fallback
         val numeric = clean.toLongOrNull()
@@ -411,7 +442,10 @@ object MihomoCoreManager {
                 numeric >= 1_000_000_000L -> numeric * 1000L
                 else -> return fallback
             }
-            return SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(epochMs))
+            return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(clockFormatter)
+        }
+        runCatching {
+            return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(clockFormatter)
         }
         val tIdx = clean.indexOf('T')
         if (tIdx != -1 && clean.length >= tIdx + 9) {
@@ -529,32 +563,24 @@ object MihomoCoreManager {
     }
 
     private fun getDefaultConfig(): String {
-        return """
-port: 7890
-socks-port: 7891
-mixed-port: 7892
-allow-lan: false
-mode: rule
-log-level: info
-unified-delay: true
-tcp-concurrent: true
-dns:
-  enable: true
-  ipv6: false
-  default-nameserver: [223.5.5.5, 119.29.29.29]
-  enhanced-mode: fake-ip
-  fake-ip-range: 198.18.0.1/16
-  nameserver:
-    - https://dns.alidns.com/dns-query
-    - https://doh.pub/dns-query
-proxies: []
-proxy-groups:
-  - name: 🚀 节点选择
-    type: select
-    proxies:
-      - DIRECT
-rules:
-  - MATCH,🚀 节点选择
-""".trimIndent()
+        return buildString {
+            appendLine("port: 7890")
+            appendLine("socks-port: 7891")
+            appendLine("mixed-port: 7892")
+            appendLine("allow-lan: false")
+            appendLine("mode: rule")
+            appendLine("log-level: info")
+            appendLine("unified-delay: true")
+            appendLine("tcp-concurrent: true")
+            appendLine(ClashConfigEditor.buildDefaultMobileDnsSection())
+            appendLine("proxies: []")
+            appendLine("proxy-groups:")
+            appendLine("  - name: 🚀 节点选择")
+            appendLine("    type: select")
+            appendLine("    proxies:")
+            appendLine("      - DIRECT")
+            appendLine("rules:")
+            append("  - MATCH,🚀 节点选择")
+        }
     }
 }

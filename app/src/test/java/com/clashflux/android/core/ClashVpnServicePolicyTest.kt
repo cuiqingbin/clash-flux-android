@@ -212,36 +212,45 @@ class ClashVpnServicePolicyTest {
     }
 
     @Test
-    fun sanitizeUnderlyingDnsServers_filtersTunLinkLocalAndRespectsIpv6Setting() {
+    fun sanitizeUnderlyingDnsServers_filtersTunLinkLocalFormatsPort53AndRespectsIpv6Setting() {
         val mixed = listOf(
             "172.19.0.2",
             "fdfe:dcba:9876::2",
             "fe80::1%wlan0",
             "2409:8000::1%rmnet_data0",
             "223.5.5.5",
-            "223.5.5.5",
+            "223.5.5.5:53",
             "119.29.29.29"
         )
         org.junit.Assert.assertEquals(
-            listOf("223.5.5.5", "119.29.29.29"),
+            listOf("223.5.5.5:53", "119.29.29.29:53"),
             ClashVpnService.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = false)
         )
         org.junit.Assert.assertEquals(
-            listOf("2409:8000::1", "223.5.5.5", "119.29.29.29"),
+            listOf("[2409:8000::1]:53", "223.5.5.5:53", "119.29.29.29:53"),
             ClashVpnService.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = true)
         )
         // IPv6-only cellular DNS still preserved as fallback when no IPv4 DNS exists
         org.junit.Assert.assertEquals(
-            listOf("2409:8000::1"),
-            ClashVpnService.sanitizeUnderlyingDnsServers(listOf("2409:8000::1%rmnet0"), ipv6Enabled = false)
+            listOf("[2409:8000::1]:53"),
+            ClashVpnService.sanitizeUnderlyingDnsServers(listOf("[2409:8000::1%rmnet0]:53"), ipv6Enabled = false)
         )
     }
 
     @Test
+    fun tunMtuAndUnderlyingNetworkManagement_matchClashMetaForAndroid() {
+        org.junit.Assert.assertEquals(9000, ClashVpnService.TUN_MTU)
+        assertTrue(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 26))
+        assertTrue(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 28))
+        assertFalse(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 29))
+        assertFalse(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 35))
+    }
+
+    @Test
     fun underlyingNetworkPolicies_dedupDnsProtectActiveNetworkAndRequireValidatedSwitch() {
-        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5"), listOf("223.5.5.5")))
-        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5"), emptyList()))
-        assertTrue(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5"), listOf("119.29.29.29")))
+        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("223.5.5.5:53")))
+        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), emptyList()))
+        assertTrue(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("119.29.29.29:53")))
 
         assertFalse(ClashVpnService.shouldClearUnderlyingNetwork(currentHandle = 100L, lostHandle = 200L))
         assertFalse(ClashVpnService.shouldClearUnderlyingNetwork(currentHandle = null, lostHandle = 200L))

@@ -37,12 +37,21 @@ class VlessParserTest {
 
         val root = Yaml().load<Map<String, Any>>(yamlText)
         val dns = root["dns"] as? Map<*, *>
+        assertEquals(true, dns?.get("respect-rules"))
         assertNotNull(dns?.get("proxy-server-nameserver"))
+        assertNotNull(dns?.get("direct-nameserver"))
+        assertNotNull(dns?.get("nameserver-policy"))
+        val nameservers = dns?.get("nameserver") as? List<*>
+        assertTrue(nameservers?.contains("https://1.1.1.1/dns-query") == true)
+        val fakeIpFilter = dns?.get("fake-ip-filter") as? List<*>
+        assertFalse(fakeIpFilter?.contains("connectivitycheck.gstatic.com") == true)
         val sniffer = root["sniffer"] as? Map<*, *>
         assertEquals(true, sniffer?.get("override-destination"))
         val sniffProtocols = sniffer?.get("sniff") as? Map<*, *>
         assertEquals(true, (sniffProtocols?.get("TLS") as? Map<*, *>)?.get("override-destination"))
         assertEquals(true, (sniffProtocols?.get("QUIC") as? Map<*, *>)?.get("override-destination"))
+        val skipDomains = sniffer?.get("skip-domain") as? List<*>
+        assertTrue(skipDomains?.contains("+.qq.com") == true)
     }
 
     @Test

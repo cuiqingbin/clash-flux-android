@@ -80,9 +80,15 @@ class MihomoCoreManagerParserTest {
             Regex("""^\d{2}:\d{2}:\d{2}$""").matches(epochMsEntry.timeText)
         )
 
+        assertEquals("0.0.0.0", MihomoCoreManager.TUN_DNS_HIJACK_ANY)
+        assertEquals("gvisor", MihomoCoreManager.TUN_STACK)
         assertEquals(
             "10:15:30",
-            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00")
+            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("UTC"))
+        )
+        assertEquals(
+            "18:15:30",
+            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("Asia/Shanghai"))
         )
         assertEquals(
             "00:00:00",
