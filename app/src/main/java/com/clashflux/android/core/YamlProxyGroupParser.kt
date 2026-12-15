@@ -43,12 +43,21 @@ object YamlProxyGroupParser {
     }
 
     /**
+     * Returns true when [groupType] represents a manual selector group, accepting both
+     * YAML (`select`) and Mihomo live REST / JNI bridge (`Selector`) type names.
+     */
+    fun isManualSelectorType(groupType: String): Boolean {
+        val normalized = groupType.trim().lowercase()
+        return normalized == "select" || normalized == "selector"
+    }
+
+    /**
      * Picks the primary user-facing selector group consistently across UI display and delay warmup.
      */
     fun selectPrimaryGroup(groups: List<ProxyGroup>): ProxyGroup? {
         return groups.find { it.name.contains("节点") }
-            ?: groups.find { it.type.equals("select", ignoreCase = true) && !it.name.equals(GLOBAL_GROUP_NAME, ignoreCase = true) }
-            ?: groups.find { it.type.equals("select", ignoreCase = true) }
+            ?: groups.find { isManualSelectorType(it.type) && !it.name.equals(GLOBAL_GROUP_NAME, ignoreCase = true) }
+            ?: groups.find { isManualSelectorType(it.type) }
             ?: groups.firstOrNull()
     }
 

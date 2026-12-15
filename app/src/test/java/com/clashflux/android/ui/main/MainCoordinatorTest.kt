@@ -870,6 +870,65 @@ class MainCoordinatorTest {
         assertFalse(coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.any { it.name == "BrokenNode" })
     }
 
+    @Test
+    fun selectNode_allowsLiveSelectorGroupAndBlocksAutoUrlTestGroup() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "LiveSelector", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1),
+            initialYamls = mapOf("p1" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            liveProxiesResult = mapOf(
+                "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "NodeB", "Auto", "DIRECT"), -1),
+                "Auto" to MihomoControllerClient.LiveProxyInfo("Auto", "URLTest", "NodeB", listOf("NodeB"), -1)
+            )
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings(proxyMode = ProxyMode.Rule)),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        assertEquals("Selector", coordinator.proxyGroups.value.first { it.name == "Proxy" }.type)
+        assertEquals("URLTest", coordinator.proxyGroups.value.first { it.name == "Auto" }.type)
+
+        env.nativeSelectorPatches.clear()
+        env.controllerSelectorPatches.clear()
+        env.toasts.clear()
+        // Update live mock response to reflect core switch when syncLiveProxyGroupsFromCore refreshes
+        env.liveProxiesResult = mapOf(
+            "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeB", listOf("NodeA", "NodeB", "Auto", "DIRECT"), -1),
+            "Auto" to MihomoControllerClient.LiveProxyInfo("Auto", "URLTest", "NodeB", listOf("NodeB"), -1)
+        )
+
+        coordinator.selectNode("Proxy", "NodeB")
+        runCurrent()
+
+        assertEquals("NodeB", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
+        assertTrue(env.nativeSelectorPatches.any { it == ("Proxy" to "NodeB") })
+        assertTrue(env.controllerSelectorPatches.any { it == ("Proxy" to "NodeB") })
+        assertTrue(env.nativeSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeB") })
+        assertTrue("Selector group must not show auto-group warning toast", env.toasts.isEmpty())
+
+        // Mode change must still sync live Selector groups back to core
+        env.nativeSelectorPatches.clear()
+        coordinator.setProxyMode(ProxyMode.Global)
+        runCurrent()
+        assertTrue(env.nativeSelectorPatches.any { it == ("Proxy" to "NodeB") })
+
+        // True automatic group (URLTest) must remain guarded
+        coordinator.selectNode("Auto", "NodeB")
+        runCurrent()
+        assertTrue(env.toasts.any { it.contains("URLTest 自动策略组") })
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow

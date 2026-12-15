@@ -180,4 +180,21 @@ class YamlProxyGroupParserTest {
         assertEquals("profile:p1:Proxy", YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy"))
         assertEquals("Proxy", YamlProxyGroupParser.scopedSelectorKey(null, "Proxy"))
     }
+
+    @Test
+    fun `isManualSelectorType accepts YAML select and Mihomo live Selector and rejects auto groups`() {
+        org.junit.Assert.assertTrue(YamlProxyGroupParser.isManualSelectorType("select"))
+        org.junit.Assert.assertTrue(YamlProxyGroupParser.isManualSelectorType("SELECT"))
+        org.junit.Assert.assertTrue(YamlProxyGroupParser.isManualSelectorType("Selector"))
+        org.junit.Assert.assertTrue(YamlProxyGroupParser.isManualSelectorType(" selector "))
+        org.junit.Assert.assertFalse(YamlProxyGroupParser.isManualSelectorType("url-test"))
+        org.junit.Assert.assertFalse(YamlProxyGroupParser.isManualSelectorType("URLTest"))
+        org.junit.Assert.assertFalse(YamlProxyGroupParser.isManualSelectorType("Fallback"))
+        org.junit.Assert.assertFalse(YamlProxyGroupParser.isManualSelectorType("LoadBalance"))
+        org.junit.Assert.assertFalse(YamlProxyGroupParser.isManualSelectorType(""))
+
+        val autoGroup = ProxyGroup(name = "Auto", type = "URLTest", now = "HK-01", all = emptyList())
+        val liveSelector = ProxyGroup(name = "Proxy", type = "Selector", now = "HK-01", all = emptyList())
+        assertEquals("Proxy", YamlProxyGroupParser.selectPrimaryGroup(listOf(autoGroup, liveSelector))?.name)
+    }
 }

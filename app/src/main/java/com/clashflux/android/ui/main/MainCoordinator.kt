@@ -500,7 +500,7 @@ class MainCoordinator(
     fun selectNode(groupName: String, nodeName: String) {
         val currentGroups = _proxyGroups.value
         val targetGroup = currentGroups.find { it.name == groupName }
-        if (targetGroup != null && !targetGroup.type.equals("select", ignoreCase = true)) {
+        if (targetGroup != null && !YamlProxyGroupParser.isManualSelectorType(targetGroup.type)) {
             scope.launch {
                 env.showToast("「$groupName」为 ${targetGroup.type} 自动策略组，请点击右上角测速触发重选")
             }
@@ -888,7 +888,7 @@ class MainCoordinator(
 
     private suspend fun syncSelectorsToCore() {
         _proxyGroups.value.forEach { group ->
-            if (group.type.equals("select", ignoreCase = true) && group.now.isNotEmpty()) {
+            if (YamlProxyGroupParser.isManualSelectorType(group.type) && group.now.isNotEmpty()) {
                 runCatching { env.patchNativeSelector(group.name, group.now) }
             }
         }

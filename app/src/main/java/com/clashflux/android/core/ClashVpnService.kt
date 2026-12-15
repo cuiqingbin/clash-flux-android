@@ -696,7 +696,7 @@ class ClashVpnService : VpnService() {
 
             if (parsed.groups.isNotEmpty()) {
                 for (group in parsed.groups) {
-                    if (group.type.equals("select", ignoreCase = true) && group.now.isNotBlank()) {
+                    if (YamlProxyGroupParser.isManualSelectorType(group.type) && group.now.isNotBlank()) {
                         runCatching {
                             com.github.kr328.clash.core.bridge.Bridge.nativePatchSelector(group.name, group.now)
                         }

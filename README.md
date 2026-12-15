@@ -83,7 +83,7 @@
 ./gradlew assembleRelease
 ```
 
-生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.2-release.apk`。
+生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.3-release.apk`。
 
 ### 正式签名配置
 
