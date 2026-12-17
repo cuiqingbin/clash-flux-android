@@ -76,10 +76,23 @@ object ClashConfigEditor {
         "119.29.29.29"
     )
 
+    private val legacyDirectTaggedDomesticDnsServers = setOf(
+        "https://dns.alidns.com/dns-query#direct",
+        "https://doh.pub/dns-query#direct"
+    )
+
+    private val defaultForeignDohServers = setOf(
+        "https://1.1.1.1/dns-query",
+        "https://8.8.8.8/dns-query"
+    )
+
     /**
      * Split mobile DNS config for Mihomo:
      * - `proxy-server-nameserver` & `direct-nameserver` always resolve directly via domestic DoH
-     * - `nameserver-policy` keeps `geosite:cn,private` on domestic DoH (`#DIRECT`, even in GLOBAL mode)
+     * - `nameserver-policy` places `geosite:google` BEFORE `geosite:cn,private` so Google's `.cn`
+     *   domains (`services.googleapis.cn`, `googleapis.cn`, `gstatic.cn`, etc.) and `gvt2-cn.com`
+     *   do not get resolved to mainland China IPs during local/UDP lookups (e.g. Google Play QUIC)
+     * - `nameserver-policy` keeps remaining `geosite:cn,private` on domestic DoH (`#DIRECT`, even in GLOBAL mode)
      * - `nameserver` uses pure-IP foreign DoH routed by `respect-rules: true` so proxied UDP/QUIC
      *   (`Base.ResolveUDP`, e.g. X `api.x.com:443`) resolves via proxy instead of GFW-poisoned local DNS.
      */
@@ -113,6 +126,9 @@ object ClashConfigEditor {
             - https://dns.alidns.com/dns-query
             - https://doh.pub/dns-query
           nameserver-policy:
+            "geosite:google":
+              - https://1.1.1.1/dns-query
+              - https://8.8.8.8/dns-query
             "geosite:cn,private":
               - https://dns.alidns.com/dns-query#DIRECT
               - https://doh.pub/dns-query#DIRECT
@@ -149,7 +165,8 @@ object ClashConfigEditor {
     /**
      * Removes any desktop-style `tun:` block that conflicts with Android's `VpnService` TUN fd,
      * populates missing port/DNS/sniffer defaults for minimal subscription YAMLs, and seamlessly
-     * upgrades legacy ClashFlux-generated domestic-only DNS/sniffer blocks at runtime.
+     * upgrades legacy ClashFlux-generated DNS/sniffer blocks at runtime while leaving custom
+     * third-party subscription configs intact.
      */
     fun ensureMobileRuntimeDefaults(
         yamlContent: String,
@@ -163,7 +180,7 @@ object ClashConfigEditor {
         var working = replaceTopLevelSection(sanitized, "tun", "").trim()
         val parsedRoot = runCatching { Yaml().load<Any>(working) as? Map<*, *> }.getOrNull()
         if (parsedRoot != null) {
-            if (isLegacyClashFluxDomesticOnlyDns(parsedRoot["dns"] as? Map<*, *>)) {
+            if (shouldUpgradeLegacyClashFluxDns(parsedRoot["dns"] as? Map<*, *>)) {
                 working = replaceTopLevelSection(working, "dns", buildDefaultMobileDnsSection()).trim()
             }
             if (isLegacyClashFluxSnifferWithoutExclusions(parsedRoot["sniffer"] as? Map<*, *>)) {
@@ -194,23 +211,43 @@ object ClashConfigEditor {
         }
     }
 
-    private fun isLegacyClashFluxDomesticOnlyDns(dns: Map<*, *>?): Boolean {
-        if (dns == null) return false
-        if (dns["enable"] != true) return false
+    private fun shouldUpgradeLegacyClashFluxDns(dns: Map<*, *>?): Boolean {
+        if (dns == null || dns["enable"] != true) return false
         val enhancedMode = (dns["enhanced-mode"] as? String)?.trim()
         if (!enhancedMode.equals("fake-ip", ignoreCase = true)) return false
-        if (dns["fallback"] != null ||
-            dns["nameserver-policy"] != null ||
-            dns["respect-rules"] != null ||
-            dns["direct-nameserver"] != null
+        if (dns["fallback"] != null) return false
+
+        val nameservers = normalizedStringList(dns["nameserver"]) ?: return false
+        if (nameservers.isEmpty()) return false
+
+        // v1.0.0 - v1.0.3: domestic-only fake-ip DNS without split policy or respect-rules
+        if (dns["nameserver-policy"] == null &&
+            dns["respect-rules"] == null &&
+            dns["direct-nameserver"] == null
         ) {
-            return false
+            return nameservers.all { it in legacyDomesticOnlyDnsServers }
         }
-        val nameservers = (dns["nameserver"] as? List<*>)
-            ?.mapNotNull { (it as? String)?.trim()?.lowercase() }
-            ?.filter { it.isNotEmpty() }
-            ?: return false
-        return nameservers.isNotEmpty() && nameservers.all { it in legacyDomesticOnlyDnsServers }
+
+        // v1.0.4: split DNS whose nameserver-policy only had `geosite:cn,private` (missing `geosite:google`)
+        if (dns["respect-rules"] != true) return false
+        if (nameservers.toSet() != defaultForeignDohServers) return false
+        val proxyNs = normalizedStringList(dns["proxy-server-nameserver"]) ?: return false
+        val directNs = normalizedStringList(dns["direct-nameserver"]) ?: return false
+        if (proxyNs.isEmpty() || !proxyNs.all { it in legacyDomesticOnlyDnsServers }) return false
+        if (directNs.isEmpty() || !directNs.all { it in legacyDomesticOnlyDnsServers }) return false
+
+        val policy = dns["nameserver-policy"] as? Map<*, *> ?: return false
+        if (policy.size != 1) return false
+        val onlyEntry = policy.entries.single()
+        val onlyKey = (onlyEntry.key as? String)?.trim()?.lowercase() ?: return false
+        if (onlyKey != "geosite:cn,private") return false
+        val policyServers = normalizedStringList(onlyEntry.value) ?: return false
+        return policyServers.isNotEmpty() && policyServers.all { it in legacyDirectTaggedDomesticDnsServers }
+    }
+
+    private fun normalizedStringList(value: Any?): List<String>? {
+        val list = value as? List<*> ?: return null
+        return list.mapNotNull { (it as? String)?.trim()?.lowercase() }.filter { it.isNotEmpty() }
     }
 
     private fun isLegacyClashFluxSnifferWithoutExclusions(sniffer: Map<*, *>?): Boolean {

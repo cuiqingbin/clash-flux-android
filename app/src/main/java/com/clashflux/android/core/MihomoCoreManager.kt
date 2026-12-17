@@ -1,6 +1,7 @@
 package com.clashflux.android.core
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
@@ -47,6 +48,12 @@ import kotlinx.serialization.json.contentOrNull
 
 object MihomoCoreManager {
 
+    internal data class InstalledAppEntry(
+        val uid: Int,
+        val packageName: String,
+        val sharedUserId: String? = null
+    )
+
     private const val TAG = "MihomoCoreManager"
     private const val IPV4_GATEWAY = "172.19.0.1/30"
     private const val IPV4_PORTAL = "172.19.0.2"
@@ -83,6 +90,9 @@ object MihomoCoreManager {
 
     @Volatile
     private var lastLoadedConfigPath: String? = null
+
+    @Volatile
+    private var lastNotifiedAppsPayload: String? = null
 
     @Volatile
     var lastLoadError: String? = null
@@ -134,6 +144,70 @@ object MihomoCoreManager {
         } catch (e: Throwable) {
             Log.w(TAG, "Bridge.nativeNotifyTimeZoneChanged failed: ${e.message}")
         }
+    }
+
+    /**
+     * Pushes the installed UID -> package/sharedUserId mapping into Mihomo via
+     * [Bridge.nativeNotifyInstalledAppChanged] (matching ClashMetaForAndroid `AppListCacheModule`),
+     * enabling `PROCESS-NAME` rule matching and process-name reporting on Android.
+     */
+    fun syncInstalledApps(context: Context) {
+        if (!isInitialized) return
+        try {
+            val pm = context.applicationContext.packageManager
+            val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            val entries = packages.mapNotNull { pkg ->
+                val appInfo = pkg.applicationInfo ?: return@mapNotNull null
+                @Suppress("DEPRECATION")
+                InstalledAppEntry(
+                    uid = appInfo.uid,
+                    packageName = pkg.packageName,
+                    sharedUserId = pkg.sharedUserId
+                )
+            }
+            val payload = formatInstalledAppsUidList(entries)
+            if (payload == lastNotifiedAppsPayload) return
+            Bridge.nativeNotifyInstalledAppChanged(payload)
+            lastNotifiedAppsPayload = payload
+            Log.d(TAG, "Synced ${entries.size} installed packages to Mihomo core")
+        } catch (e: Throwable) {
+            Log.w(TAG, "syncInstalledApps failed: ${e.message}")
+        }
+    }
+
+    internal fun formatInstalledAppsUidList(entries: List<InstalledAppEntry>): String {
+        val sanitized = entries.mapNotNull { entry ->
+            if (entry.uid < 0) return@mapNotNull null
+            val cleanPkg = sanitizeAppToken(entry.packageName) ?: return@mapNotNull null
+            val cleanShared = entry.sharedUserId?.let { sanitizeAppToken(it) }
+            InstalledAppEntry(uid = entry.uid, packageName = cleanPkg, sharedUserId = cleanShared)
+        }
+        val uidToName = linkedMapOf<Int, String>()
+        sanitized
+            .groupBy { it.sharedUserId ?: it.packageName }
+            .forEach { (groupKey, groupEntries) ->
+                val resolvedName = if (groupEntries.size == 1) {
+                    // Use the concrete package name when only one app claims a sharedUserId (e.g. Firefox).
+                    groupEntries.first().packageName
+                } else {
+                    groupKey
+                }
+                val uid = groupEntries.first().uid
+                uidToName.putIfAbsent(uid, resolvedName)
+            }
+        return uidToName.entries
+            .sortedBy { it.key }
+            .joinToString(",") { (uid, name) -> "$uid:$name" }
+    }
+
+    private fun sanitizeAppToken(raw: String): String? {
+        val cleaned = raw.trim().filter { ch -> ch > ' ' && ch != ',' && ch != ':' }
+        return cleaned.takeIf { it.isNotEmpty() }
     }
 
     private fun subscribeLogcatOnce() {

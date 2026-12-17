@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.IpPrefix
@@ -19,6 +21,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.clashflux.android.MainActivity
 import com.clashflux.android.R
@@ -73,6 +76,8 @@ class ClashVpnService : VpnService() {
     @Volatile
     private var activeIpv6Enabled: Boolean = false
     private var tickerJob: Job? = null
+    private var packageSyncJob: Job? = null
+    private var packageChangeReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     companion object {
@@ -410,6 +415,8 @@ class ClashVpnService : VpnService() {
             val appContext = applicationContext
             MihomoCoreManager.initCore(appContext)
             MihomoCoreManager.syncTimeZone()
+            MihomoCoreManager.syncInstalledApps(appContext)
+            registerPackageChangeReceiver()
 
             val resolvedProfile = resolveActiveProfileConfig(appContext)
             if (resolvedProfile == null) {
@@ -704,6 +711,40 @@ class ClashVpnService : VpnService() {
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
+    private fun registerPackageChangeReceiver() {
+        if (packageChangeReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                if (action != Intent.ACTION_PACKAGE_ADDED && action != Intent.ACTION_PACKAGE_REMOVED) return
+                packageSyncJob?.cancel()
+                packageSyncJob = serviceScope.launch {
+                    delay(2_000L)
+                    MihomoCoreManager.syncInstalledApps(applicationContext)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            packageChangeReceiver = receiver
+        }.onFailure { e ->
+            Log.w(TAG, "registerPackageChangeReceiver failed: ${e.message}")
+        }
+    }
+
+    private fun unregisterPackageChangeReceiver() {
+        packageSyncJob?.cancel()
+        packageSyncJob = null
+        val receiver = packageChangeReceiver ?: return
+        packageChangeReceiver = null
+        runCatching { unregisterReceiver(receiver) }
+    }
+
     private suspend fun resolveActiveProfileConfig(context: Context): Pair<String?, File>? {
         val profiles = ProfileRepository.getInstance(context).loadProfiles()
         val selected = profiles.find { it.isSelected } ?: profiles.firstOrNull()
@@ -859,6 +900,7 @@ class ClashVpnService : VpnService() {
         tickerJob = null
         persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
         unregisterUnderlyingNetworkCallback()
+        unregisterPackageChangeReceiver()
 
         val wasActive = _isRunning.value || vpnInterface != null
         if (targetState == ConnectionStatus.Disconnected) {
@@ -942,6 +984,7 @@ class ClashVpnService : VpnService() {
         tickerJob = null
         persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
         unregisterUnderlyingNetworkCallback()
+        unregisterPackageChangeReceiver()
 
         val lingeringInterface = vpnInterface
         vpnInterface = null

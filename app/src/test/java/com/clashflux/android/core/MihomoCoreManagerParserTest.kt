@@ -134,4 +134,29 @@ class MihomoCoreManagerParserTest {
         assertEquals(1, openCalls)
         assertArrayEquals(geositeBytes, File(homeDir, MihomoCoreManager.GEOSITE_TARGET_NAME).readBytes())
     }
+
+    @Test
+    fun formatInstalledAppsUidList_groupsSharedUidsSanitizesDelimitersAndSortsByUid() {
+        val entries = listOf(
+            MihomoCoreManager.InstalledAppEntry(uid = 10248, packageName = "com.android.vending"),
+            // Single app with sharedUserId should keep its concrete package name (e.g. Firefox)
+            MihomoCoreManager.InstalledAppEntry(
+                uid = 10199,
+                packageName = "org.mozilla.firefox",
+                sharedUserId = "org.mozilla.firefox.sharedID"
+            ),
+            // Multiple apps sharing a sharedUserId should emit the sharedUserId once
+            MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "android", sharedUserId = "android.uid.system"),
+            MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "com.android.settings", sharedUserId = "android.uid.system"),
+            // Invalid / delimiter-bearing entries handled safely
+            MihomoCoreManager.InstalledAppEntry(uid = -1, packageName = "com.invalid.neg"),
+            MihomoCoreManager.InstalledAppEntry(uid = 10300, packageName = "   "),
+            MihomoCoreManager.InstalledAppEntry(uid = 10301, packageName = "com.weird:pkg,name")
+        )
+
+        assertEquals(
+            "1000:android.uid.system,10199:org.mozilla.firefox,10248:com.android.vending,10301:com.weirdpkgname",
+            MihomoCoreManager.formatInstalledAppsUidList(entries)
+        )
+    }
 }

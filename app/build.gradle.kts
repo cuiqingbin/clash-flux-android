@@ -14,9 +14,9 @@ android {
         applicationId = "com.clashflux.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.4"
-        base.archivesName.set("ClashFlux-Android-v1.0.4")
+        versionCode = 6
+        versionName = "1.0.5"
+        base.archivesName.set("ClashFlux-Android-v1.0.5")
 
         ndk {
             abiFilters += listOf("arm64-v8a")

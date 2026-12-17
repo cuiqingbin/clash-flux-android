@@ -104,7 +104,87 @@ class ClashConfigEditorRuntimeTest {
         assertTrue(result.contains("+.qq.com"))
         assertFalse(result.contains("connectivitycheck.gstatic.com"))
         assertTrue(result.contains("TW-Taiwan-GCP"))
+        val googlePolicyIdx = result.indexOf("\"geosite:google\":")
+        val cnPolicyIdx = result.indexOf("\"geosite:cn,private\":")
+        assertTrue("Expected geosite:google policy ahead of geosite:cn,private", googlePolicyIdx in 0 until cnPolicyIdx)
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(result))
+    }
+
+    @Test
+    fun ensureMobileRuntimeDefaults_upgradesV104DnsMissingGeositeGoogleAndPreservesCustomPolicy() {
+        val v104Yaml = """
+            port: 7890
+            socks-port: 7891
+            mixed-port: 7892
+            dns:
+              enable: true
+              ipv6: false
+              enhanced-mode: fake-ip
+              fake-ip-range: 198.18.0.1/16
+              respect-rules: true
+              default-nameserver:
+                - 223.5.5.5
+                - 119.29.29.29
+              proxy-server-nameserver:
+                - https://dns.alidns.com/dns-query
+                - https://doh.pub/dns-query
+              direct-nameserver:
+                - https://dns.alidns.com/dns-query
+                - https://doh.pub/dns-query
+              nameserver-policy:
+                "geosite:cn,private":
+                  - https://dns.alidns.com/dns-query#DIRECT
+                  - https://doh.pub/dns-query#DIRECT
+              nameserver:
+                - https://1.1.1.1/dns-query
+                - https://8.8.8.8/dns-query
+            proxies:
+              - name: Node-V104
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: secret
+        """.trimIndent()
+
+        val upgraded = ClashConfigEditor.ensureMobileRuntimeDefaults(v104Yaml)
+        val googleIdx = upgraded.indexOf("\"geosite:google\":")
+        val cnIdx = upgraded.indexOf("\"geosite:cn,private\":")
+        assertTrue("v1.0.4 DNS must be upgraded with geosite:google ahead of geosite:cn,private", googleIdx in 0 until cnIdx)
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(upgraded))
+
+        // Running again must be idempotent
+        assertEquals(upgraded, ClashConfigEditor.ensureMobileRuntimeDefaults(upgraded))
+
+        // Custom user nameserver-policy must NOT be overwritten
+        val customPolicyYaml = """
+            dns:
+              enable: true
+              enhanced-mode: fake-ip
+              respect-rules: true
+              proxy-server-nameserver:
+                - https://dns.alidns.com/dns-query
+              direct-nameserver:
+                - https://dns.alidns.com/dns-query
+              nameserver-policy:
+                "geosite:cn,private":
+                  - https://dns.alidns.com/dns-query#DIRECT
+                "+.corp.internal":
+                  - 10.0.0.53#DIRECT
+              nameserver:
+                - https://1.1.1.1/dns-query
+                - https://8.8.8.8/dns-query
+            proxies:
+              - name: Node-Custom
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: secret
+        """.trimIndent()
+        val preserved = ClashConfigEditor.ensureMobileRuntimeDefaults(customPolicyYaml)
+        assertTrue(preserved.contains("10.0.0.53#DIRECT"))
+        assertFalse(preserved.contains("\"geosite:google\":"))
     }
 
     @Test

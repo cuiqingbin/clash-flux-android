@@ -40,7 +40,9 @@ class VlessParserTest {
         assertEquals(true, dns?.get("respect-rules"))
         assertNotNull(dns?.get("proxy-server-nameserver"))
         assertNotNull(dns?.get("direct-nameserver"))
-        assertNotNull(dns?.get("nameserver-policy"))
+        val policy = dns?.get("nameserver-policy") as? Map<*, *>
+        assertNotNull(policy)
+        assertEquals(listOf("geosite:google", "geosite:cn,private"), policy?.keys?.toList())
         val nameservers = dns?.get("nameserver") as? List<*>
         assertTrue(nameservers?.contains("https://1.1.1.1/dns-query") == true)
         val fakeIpFilter = dns?.get("fake-ip-filter") as? List<*>
