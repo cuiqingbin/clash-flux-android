@@ -4,10 +4,16 @@ import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.VpnRouteSnapshot
 import com.clashflux.android.model.ConnectionStatus
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ClashVpnServicePolicyTest {
 
     @Test
@@ -280,5 +286,63 @@ class ClashVpnServicePolicyTest {
                 hasExistingDifferentNetwork = true
             )
         )
+    }
+
+    @Test
+    fun schedulePackageSync_dispatchesAsynchronouslyCoalescesBroadcastsAndCancelsOnTeardown() = runTest {
+        var syncRuns = 0
+
+        // Startup dispatch with delayMs = 0L must not block caller synchronously
+        val startupJob = ClashVpnService.schedulePackageSync(
+            scope = this,
+            previousJob = null,
+            delayMs = 0L
+        ) {
+            syncRuns++
+        }
+        assertEquals(0, syncRuns)
+        runCurrent()
+        assertEquals(1, syncRuns)
+        assertTrue(startupJob.isCompleted)
+
+        // Rapid package broadcasts coalesce into a single sync after debounce window
+        var activeJob = ClashVpnService.schedulePackageSync(
+            scope = this,
+            previousJob = startupJob,
+            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+        ) {
+            syncRuns++
+        }
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(1, syncRuns)
+
+        activeJob = ClashVpnService.schedulePackageSync(
+            scope = this,
+            previousJob = activeJob,
+            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+        ) {
+            syncRuns++
+        }
+        advanceTimeBy(1_999L)
+        runCurrent()
+        assertEquals(1, syncRuns)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(2, syncRuns)
+
+        // Cancellation during teardown prevents pending sync from running
+        val teardownJob = ClashVpnService.schedulePackageSync(
+            scope = this,
+            previousJob = activeJob,
+            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+        ) {
+            syncRuns++
+        }
+        teardownJob.cancel()
+        advanceTimeBy(ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS + 500L)
+        runCurrent()
+        assertEquals(2, syncRuns)
     }
 }

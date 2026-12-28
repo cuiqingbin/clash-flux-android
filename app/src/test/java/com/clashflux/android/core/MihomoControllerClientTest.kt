@@ -2,11 +2,20 @@ package com.clashflux.android.core
 
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MihomoControllerClientTest {
@@ -133,5 +142,95 @@ class MihomoControllerClientTest {
         assertEquals(listOf("HK-01", "JP-02", "DIRECT"), group?.all)
         assertEquals(86, parsed["HK-01"]?.delay)
         assertEquals(-1, parsed["JP-02"]?.delay)
+    }
+
+    @Test
+    fun `executeProxyDelayRequest distinguishes Success ProbeFailed ControllerUnreachable and Cancellation`() {
+        val request = Request.Builder()
+            .url("${MihomoControllerClient.BASE_URL}/proxies/HK-01/delay?timeout=5000&url=https://www.gstatic.com/generate_204")
+            .get()
+            .build()
+
+        fun fakeClient(handler: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain -> handler(chain.request()) }
+            .build()
+
+        fun jsonResponse(req: Request, code: Int, body: String): Response = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code in 200..299) "OK" else "Error")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+        // Valid HTTP 200 with delay in 1..65534 -> Success
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.Success(123),
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 200, """{"delay":123}""") }
+            )
+        )
+
+        // HTTP error (e.g. 504 timeout from controller) -> ProbeFailed
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 504, """{"message":"An error occurred in the delay test"}""") }
+            )
+        )
+
+        // Out-of-range delay (0 or 65535) or missing field -> ProbeFailed
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 200, """{"delay":0}""") }
+            )
+        )
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 200, """{"delay":65535}""") }
+            )
+        )
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 200, """{}""") }
+            )
+        )
+
+        // Malformed JSON -> ProbeFailed
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { req -> jsonResponse(req, 200, "not-json") }
+            )
+        )
+
+        // IOException before receiving HTTP response -> ControllerUnreachable
+        assertEquals(
+            MihomoControllerClient.ProxyDelayResult.ControllerUnreachable,
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { throw IOException("Connection refused") }
+            )
+        )
+
+        // CancellationException must not be swallowed
+        try {
+            MihomoControllerClient.executeProxyDelayRequest(
+                request,
+                fakeClient { throw CancellationException("Cancelled probe") }
+            )
+            fail("Expected CancellationException to be rethrown")
+        } catch (_: CancellationException) {
+            // Expected
+        }
     }
 }

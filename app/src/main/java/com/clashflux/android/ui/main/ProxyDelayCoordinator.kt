@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.main
 
+import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyGroup
@@ -190,9 +191,7 @@ internal class ProxyDelayCoordinator(
                 }
             }
 
-            val controllerReachable = env.queryLiveProxies() != null
-            val allowRawTcpFallback = !controllerReachable &&
-                env.serviceState.value != ConnectionStatus.Connected
+            val allowRawTcpFallback = env.serviceState.value != ConnectionStatus.Connected
             val delay = measureSingleNodeDelay(
                 nodeName = nodeName,
                 groupsSnapshot = proxyGroups.value,
@@ -229,15 +228,20 @@ internal class ProxyDelayCoordinator(
     ): Int {
         if (nodeName.equals("REJECT", ignoreCase = true)) return -1
 
-        env.testControllerProxyDelay(nodeName)?.let { d ->
-            if (d in 1..65534) return d
+        val controllerResult = env.testControllerProxyDelay(nodeName)
+        if (controllerResult is MihomoControllerClient.ProxyDelayResult.Success &&
+            controllerResult.delayMs in 1..65534
+        ) {
+            return controllerResult.delayMs
         }
 
         if (nodeName.equals("DIRECT", ignoreCase = true)) {
             return env.measureDirectHttpDelay()
         }
 
-        if (!allowRawTcpFallback) {
+        if (controllerResult !is MihomoControllerClient.ProxyDelayResult.ControllerUnreachable ||
+            !allowRawTcpFallback
+        ) {
             return -1
         }
 

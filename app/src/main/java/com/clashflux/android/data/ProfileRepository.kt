@@ -21,6 +21,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
@@ -53,17 +55,16 @@ interface ProfileStore {
     suspend fun restoreProfileBackup(profileId: String): Result<Profile>
 }
 
-class ProfileRepository internal constructor(private val baseDir: File) : ProfileStore {
+class ProfileRepository @JvmOverloads internal constructor(
+    private val baseDir: File,
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val allowCleartextForTesting: Boolean = false
+) : ProfileStore {
 
     private constructor(context: Context) : this(context.applicationContext.filesDir)
 
     private val json = Json { ignoreUnknownKeys = true }
     private val storageMutex = Mutex()
-
-    private val httpClient: OkHttpClient = NetworkClients.baseClient.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
 
     private val profilesIndexFile: File
         get() = File(baseDir, "profiles.json")
@@ -325,15 +326,89 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
         }
 
         if (input.startsWith("http://", ignoreCase = true) || input.startsWith("https://", ignoreCase = true)) {
-            return try {
+            if (!allowCleartextForTesting && input.startsWith("http://", ignoreCase = true)) {
+                return ResolvedConfigPayload(
+                    yamlContent = "",
+                    inferredName = null,
+                    errorMessage = "为保障传输安全，远程订阅仅支持 HTTPS 链接，请使用 https:// 开头"
+                )
+            }
+            val initialUrl = input.toHttpUrlOrNull() ?: return ResolvedConfigPayload(
+                yamlContent = "",
+                inferredName = null,
+                errorMessage = "订阅链接格式无效"
+            )
+            return fetchRemoteSubscription(initialUrl, defaultName)
+        }
+
+        return ResolvedConfigPayload(
+            yamlContent = VlessParser.parseToClashYaml(input, defaultName),
+            inferredName = null
+        )
+    }
+
+    private fun fetchRemoteSubscription(initialUrl: HttpUrl, defaultName: String): ResolvedConfigPayload {
+        try {
+            var currentUrl = initialUrl
+            var redirectCount = 0
+
+            while (true) {
                 val request = Request.Builder()
-                    .url(input)
+                    .url(currentUrl)
                     .header("User-Agent", "ClashMeta/1.18.0 ClashFlux/1.0.0 clash")
                     .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                var nextRedirectUrl: HttpUrl? = null
+                val finalPayload: ResolvedConfigPayload? = httpClient.newCall(request).execute().use { response ->
+                    if (response.code in REDIRECT_STATUS_CODES) {
+                        if (redirectCount >= MAX_REDIRECT_HOPS) {
+                            return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "订阅重定向次数过多（超过 $MAX_REDIRECT_HOPS 次）"
+                            )
+                        }
+                        val location = response.header("Location")?.trim()
+                        if (location.isNullOrEmpty()) {
+                            return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "订阅重定向缺少目标地址"
+                            )
+                        }
+                        val resolvedUrl = currentUrl.resolve(location)
+                            ?: return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "订阅重定向目标地址无效"
+                            )
+                        if (resolvedUrl.scheme != "https" && resolvedUrl.scheme != "http") {
+                            return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "不支持的订阅重定向协议: ${resolvedUrl.scheme}"
+                            )
+                        }
+                        if (currentUrl.isHttps && !resolvedUrl.isHttps) {
+                            return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "已拦截不安全的 HTTPS 到 HTTP 降级重定向"
+                            )
+                        }
+                        if (!allowCleartextForTesting && !resolvedUrl.isHttps) {
+                            return@use ResolvedConfigPayload(
+                                yamlContent = "",
+                                inferredName = null,
+                                errorMessage = "为保障传输安全，订阅重定向仅支持 HTTPS 链接"
+                            )
+                        }
+                        nextRedirectUrl = resolvedUrl
+                        return@use null
+                    }
+
                     if (!response.isSuccessful) {
-                        return ResolvedConfigPayload(
+                        return@use ResolvedConfigPayload(
                             yamlContent = "",
                             inferredName = null,
                             errorMessage = "订阅请求失败: HTTP ${response.code}"
@@ -341,7 +416,7 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
                     }
 
                     val body = readBoundedUtf8(response.body).getOrElse { err ->
-                        return ResolvedConfigPayload(
+                        return@use ResolvedConfigPayload(
                             yamlContent = "",
                             inferredName = null,
                             errorMessage = err.message ?: "读取订阅响应失败"
@@ -361,19 +436,24 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
                         errorMessage = if (yaml.isBlank()) "订阅内容不包含有效的节点或 Clash 配置" else null
                     )
                 }
-            } catch (e: Exception) {
-                ResolvedConfigPayload(
+
+                if (finalPayload != null) {
+                    return finalPayload
+                }
+                currentUrl = nextRedirectUrl ?: return ResolvedConfigPayload(
                     yamlContent = "",
                     inferredName = null,
-                    errorMessage = "网络错误: ${e.message}"
+                    errorMessage = "订阅重定向处理异常"
                 )
+                redirectCount++
             }
+        } catch (e: Exception) {
+            return ResolvedConfigPayload(
+                yamlContent = "",
+                inferredName = null,
+                errorMessage = "网络错误: ${e.message}"
+            )
         }
-
-        return ResolvedConfigPayload(
-            yamlContent = VlessParser.parseToClashYaml(input, defaultName),
-            inferredName = null
-        )
     }
 
     private fun readProfilesUnlocked(): List<Profile> {
@@ -416,6 +496,17 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
 
     companion object {
         const val MAX_SUBSCRIPTION_BYTES = 16L * 1024L * 1024L
+        const val MAX_REDIRECT_HOPS = 5
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+
+        internal fun defaultHttpClient(): OkHttpClient = NetworkClients.baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(NetworkClients.publicOnlyDns())
+            .addInterceptor(NetworkClients.publicOnlyHostInterceptor())
+            .build()
 
         fun readBoundedUtf8Stream(
             stream: InputStream,
@@ -559,25 +650,7 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
                 httpPort = httpPort,
                 socksPort = socksPort
             )
-            var yaml = ClashConfigEditor.normalizeSubscriptionRules(mobileCompatible)
-            if (bypassLan && yaml.isNotBlank()) {
-                val rules = ClashConfigEditor.parseRules(yaml)
-                if (rules.isNotEmpty()) {
-                    val lanRules = listOf(
-                        ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
-                    )
-                    val existingKeys = rules.map { "${it.type.uppercase()}:${it.payload.lowercase()}" }.toSet()
-                    val missingLan = lanRules.filter { "${it.type}:${it.payload.lowercase()}" !in existingKeys }
-                    if (missingLan.isNotEmpty()) {
-                        yaml = ClashConfigEditor.saveRules(yaml, missingLan + rules)
-                    }
-                }
-            }
-            return yaml
+            return ClashConfigEditor.prepareRuntimeRules(mobileCompatible, bypassLan = bypassLan)
         }
     }
 }

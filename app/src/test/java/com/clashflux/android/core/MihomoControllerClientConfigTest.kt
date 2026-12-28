@@ -29,15 +29,28 @@ class MihomoControllerClientConfigTest {
         val root = Json.parseToJsonElement(MihomoControllerClient.buildOverrideJson(settings)).jsonObject
 
         assertEquals(MihomoControllerClient.CONTROLLER_ADDRESS, root["external-controller"]!!.jsonPrimitive.content)
+        assertEquals("", root["external-controller-tls"]!!.jsonPrimitive.content)
+        assertEquals("", root["external-controller-unix"]!!.jsonPrimitive.content)
+        assertEquals("", root["external-ui"]!!.jsonPrimitive.content)
+        assertEquals("", root["external-ui-url"]!!.jsonPrimitive.content)
         assertTrue(root["secret"]!!.jsonPrimitive.content.isNotBlank())
         assertEquals(true, root["allow-lan"]!!.jsonPrimitive.boolean)
+        assertEquals("*", root["bind-address"]!!.jsonPrimitive.content)
         assertEquals(true, root["ipv6"]!!.jsonPrimitive.boolean)
         assertEquals("debug", root["log-level"]!!.jsonPrimitive.content)
         assertEquals(altMode.coreValue, root["mode"]!!.jsonPrimitive.content)
         assertEquals(9002, root["mixed-port"]!!.jsonPrimitive.int)
         assertEquals(9000, root["port"]!!.jsonPrimitive.int)
         assertEquals(9001, root["socks-port"]!!.jsonPrimitive.int)
+        assertEquals(0, root["redir-port"]!!.jsonPrimitive.int)
+        assertEquals(0, root["tproxy-port"]!!.jsonPrimitive.int)
+        assertEquals(false, root["geo-auto-update"]!!.jsonPrimitive.boolean)
         assertEquals("strict", root["find-process-mode"]!!.jsonPrimitive.content)
         assertEquals(true, root["dns"]!!.jsonObject["ipv6"]!!.jsonPrimitive.boolean)
+
+        val localOnlyRoot = Json.parseToJsonElement(
+            MihomoControllerClient.buildOverrideJson(settings.copy(allowLan = false))
+        ).jsonObject
+        assertEquals(MihomoControllerClient.CONTROLLER_HOST, localOnlyRoot["bind-address"]!!.jsonPrimitive.content)
     }
 }
