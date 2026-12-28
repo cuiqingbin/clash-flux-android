@@ -1,12 +1,69 @@
 package com.clashflux.android.core
 
 import com.clashflux.android.model.ClashRule
+import java.net.InetAddress
+import java.net.URI
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import org.yaml.snakeyaml.DumperOptions
+import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.representer.Representer
 
 object ClashConfigEditor {
+
+    private const val MAX_YAML_CODE_POINTS = 16 * 1024 * 1024
+    private const val MAX_YAML_ALIASES = 50
+    private const val MAX_YAML_NESTING_DEPTH = 50
+
+    internal val fullDocumentParseCount = AtomicInteger(0)
+    internal val sectionParseCount = AtomicInteger(0)
+    internal val rulesParseCount = AtomicInteger(0)
+
+    internal fun resetParseCountersForTesting() {
+        fullDocumentParseCount.set(0)
+        sectionParseCount.set(0)
+        rulesParseCount.set(0)
+    }
+
+    internal val disallowedRuntimeDirectives = setOf(
+        "tun",
+        "listeners",
+        "tunnels",
+        "external-controller",
+        "external-controller-tls",
+        "external-controller-unix",
+        "external-controller-pipe",
+        "external-controller-cors",
+        "external-ui",
+        "external-ui-url",
+        "external-ui-name",
+        "external-doh-server",
+        "secret",
+        "allow-lan",
+        "geox-url",
+        "geo-auto-update",
+        "geo-update-interval",
+        "bind-address",
+        "redir-port",
+        "tproxy-port",
+        "ebpf",
+        "hosts",
+        "authentication",
+        "interface-name",
+        "routing-mark"
+    )
+
+    private val specialRuntimeSections = setOf(
+        "dns",
+        "sniffer",
+        "proxy-providers",
+        "rule-providers"
+    )
 
     private val legacyRedundantGoogleSuffixes = setOf(
         "googleapis.cn", "googleapis.com", "xn--ngstr-lra8j.com",
@@ -17,19 +74,60 @@ object ClashConfigEditor {
 
     private val builtInPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
 
+    private val blockedHostNames = setOf(
+        "localhost",
+        "ip6-localhost",
+        "ip6-loopback"
+    )
+
+    private val blockedHostSuffixes = listOf(
+        ".localhost",
+        ".local",
+        ".internal",
+        ".home.arpa"
+    )
+
+    internal fun createSafeYaml(): Yaml {
+        val loaderOptions = LoaderOptions().apply {
+            maxAliasesForCollections = MAX_YAML_ALIASES
+            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+            codePointLimit = MAX_YAML_CODE_POINTS
+        }
+        return Yaml(SafeConstructor(loaderOptions))
+    }
+
+    private fun createDumperYaml(): Yaml {
+        val dumperOptions = DumperOptions().apply {
+            defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
+            indent = 4
+            indicatorIndent = 2
+            isPrettyFlow = true
+            isAllowUnicode = true
+            splitLines = false
+            width = 4096
+        }
+        val loaderOptions = LoaderOptions().apply {
+            maxAliasesForCollections = MAX_YAML_ALIASES
+            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+            codePointLimit = MAX_YAML_CODE_POINTS
+        }
+        return Yaml(SafeConstructor(loaderOptions), Representer(dumperOptions), dumperOptions)
+    }
+
     fun sanitizeYaml(yamlContent: String): String {
         return yamlContent.filter { ch -> ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t' }
     }
 
     /**
-     * Validates that [yamlContent] parses into a non-empty YAML mapping.
+     * Validates that [yamlContent] parses into a non-empty YAML mapping using SnakeYAML's [SafeConstructor].
      * Returns `null` when valid, or a descriptive error message otherwise.
      */
     fun validateYamlSyntax(yamlContent: String): String? {
         val sanitized = sanitizeYaml(yamlContent).trim()
         if (sanitized.isEmpty()) return "配置内容不能为空"
         return try {
-            val loaded = Yaml().load<Any>(sanitized)
+            fullDocumentParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(sanitized)
             if (loaded is Map<*, *>) null else "根节点必须为 YAML 键值映射"
         } catch (e: Exception) {
             "YAML 语法错误: ${e.message ?: "格式无效"}"
@@ -56,17 +154,11 @@ object ClashConfigEditor {
      * characters in strings are escaped safely.
      */
     fun dumpYamlSection(sectionKey: String, value: Any): String {
-        val options = DumperOptions().apply {
-            defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
-            indent = 4
-            indicatorIndent = 2
-            isPrettyFlow = true
-            isAllowUnicode = true
-            splitLines = false
-            width = 4096
-        }
-        val yaml = Yaml(options)
-        return yaml.dump(linkedMapOf(sectionKey to value)).trimEnd()
+        return createDumperYaml().dump(linkedMapOf(sectionKey to value)).trimEnd()
+    }
+
+    private fun dumpYamlMap(root: Map<String, Any?>): String {
+        return createDumperYaml().dump(root).trimEnd()
     }
 
     private val legacyDomesticOnlyDnsServers = setOf(
@@ -163,10 +255,14 @@ object ClashConfigEditor {
     """.trimIndent()
 
     /**
-     * Removes any desktop-style `tun:` block that conflicts with Android's `VpnService` TUN fd,
-     * populates missing port/DNS/sniffer defaults for minimal subscription YAMLs, and seamlessly
-     * upgrades legacy ClashFlux-generated DNS/sniffer blocks at runtime while leaving custom
-     * third-party subscription configs intact.
+     * Strips dangerous host, listener, tunnel, controller, UI, and geo-download directives
+     * (including quoted keys and flow-style root maps), validates `proxy-providers` / `rule-providers`
+     * to HTTPS non-private URLs with sandboxed `./providers/` paths, strips `dns.listen`, upgrades
+     * legacy ClashFlux DNS/sniffer blocks, and populates missing mobile runtime defaults.
+     *
+     * Uses section-scoped SnakeYAML [SafeConstructor] parsing on standard block-style YAML so large
+     * rule lists are never parsed unnecessarily, falling back to full-document AST rewriting for
+     * flow-style roots, merge/complex keys, duplicate special sections, or cross-section anchors.
      */
     fun ensureMobileRuntimeDefaults(
         yamlContent: String,
@@ -177,37 +273,341 @@ object ClashConfigEditor {
         val sanitized = sanitizeYaml(yamlContent)
         if (sanitized.isBlank()) return sanitized
 
-        var working = replaceTopLevelSection(sanitized, "tun", "").trim()
-        val parsedRoot = runCatching { Yaml().load<Any>(working) as? Map<*, *> }.getOrNull()
-        if (parsedRoot != null) {
-            if (shouldUpgradeLegacyClashFluxDns(parsedRoot["dns"] as? Map<*, *>)) {
-                working = replaceTopLevelSection(working, "dns", buildDefaultMobileDnsSection()).trim()
+        if (needsFullAstRewrite(sanitized)) {
+            return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+        }
+
+        val lines = sanitized.lines()
+        val leadingLines = mutableListOf<String>()
+        val sections = mutableListOf<TopLevelSection>()
+        var currentKey: String? = null
+        var currentLines = mutableListOf<String>()
+
+        for (line in lines) {
+            val key = extractTopLevelKey(line)
+            if (key != null) {
+                if (currentKey != null) {
+                    sections.add(TopLevelSection(currentKey, currentLines))
+                }
+                currentKey = key
+                currentLines = mutableListOf(line)
+            } else if (currentKey == null) {
+                leadingLines.add(line)
+            } else {
+                currentLines.add(line)
             }
-            if (isLegacyClashFluxSnifferWithoutExclusions(parsedRoot["sniffer"] as? Map<*, *>)) {
-                working = replaceTopLevelSection(working, "sniffer", buildDefaultMobileSnifferSection()).trim()
+        }
+        if (currentKey != null) {
+            sections.add(TopLevelSection(currentKey, currentLines))
+        }
+
+        val outputChunks = mutableListOf<String>()
+        val leadingText = leadingLines.joinToString("\n").trimEnd()
+        if (leadingText.isNotBlank()) {
+            outputChunks.add(leadingText)
+        }
+
+        val presentKeys = hashSetOf<String>()
+        for (section in sections) {
+            val lowerKey = section.key.lowercase(Locale.ROOT)
+            if (lowerKey in disallowedRuntimeDirectives) {
+                continue
+            }
+
+            val rawSection = section.lines.joinToString("\n").trimEnd()
+            when (lowerKey) {
+                "dns" -> {
+                    val parsedDns = parseSingleSectionValue(rawSection, "dns")
+                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                    val dnsMap = parsedDns as? Map<*, *>
+                    when {
+                        shouldUpgradeLegacyClashFluxDns(dnsMap) -> {
+                            outputChunks.add(buildDefaultMobileDnsSection())
+                        }
+                        dnsMap != null && dnsMap.keys.any { it?.toString()?.equals("listen", ignoreCase = true) == true } -> {
+                            val cleanedDns = stripDnsListen(dnsMap)
+                            outputChunks.add(dumpYamlSection("dns", cleanedDns))
+                        }
+                        else -> outputChunks.add(rawSection)
+                    }
+                    presentKeys.add("dns")
+                }
+
+                "sniffer" -> {
+                    val parsedSniffer = parseSingleSectionValue(rawSection, "sniffer")
+                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                    val snifferMap = parsedSniffer as? Map<*, *>
+                    if (isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
+                        outputChunks.add(buildDefaultMobileSnifferSection())
+                    } else {
+                        outputChunks.add(rawSection)
+                    }
+                    presentKeys.add("sniffer")
+                }
+
+                "proxy-providers", "rule-providers" -> {
+                    val parsedProviders = parseSingleSectionValue(rawSection, lowerKey)
+                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                    val sanitizedProviders = sanitizeProvidersMap(lowerKey, parsedProviders)
+                    if (!sanitizedProviders.isNullOrEmpty()) {
+                        outputChunks.add(dumpYamlSection(lowerKey, sanitizedProviders))
+                        presentKeys.add(lowerKey)
+                    }
+                }
+
+                else -> {
+                    outputChunks.add(rawSection)
+                    presentKeys.add(lowerKey)
+                }
             }
         }
 
-        val topLevelKeys = collectTopLevelKeys(working)
-
+        val working = outputChunks.joinToString("\n").trim()
         val missingHeader = buildString {
-            if ("port" !in topLevelKeys) appendLine("port: $httpPort")
-            if ("socks-port" !in topLevelKeys) appendLine("socks-port: $socksPort")
-            if ("mixed-port" !in topLevelKeys) appendLine("mixed-port: $mixedPort")
-            if ("dns" !in topLevelKeys) {
-                appendLine(buildDefaultMobileDnsSection())
-            }
-            if ("sniffer" !in topLevelKeys) {
-                appendLine(buildDefaultMobileSnifferSection())
-            }
+            if ("port" !in presentKeys) appendLine("port: $httpPort")
+            if ("socks-port" !in presentKeys) appendLine("socks-port: $socksPort")
+            if ("mixed-port" !in presentKeys) appendLine("mixed-port: $mixedPort")
+            if ("allow-lan" !in presentKeys) appendLine("allow-lan: false")
+            if ("dns" !in presentKeys) appendLine(buildDefaultMobileDnsSection())
+            if ("sniffer" !in presentKeys) appendLine(buildDefaultMobileSnifferSection())
         }.trimEnd()
 
-        return if (missingHeader.isEmpty()) {
-            working
-        } else if (working.isEmpty()) {
-            missingHeader
+        return when {
+            missingHeader.isEmpty() -> working
+            working.isEmpty() -> missingHeader
+            else -> "$missingHeader\n$working"
+        }
+    }
+
+    private fun ensureMobileRuntimeDefaultsViaFullAst(
+        sanitized: String,
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int
+    ): String {
+        val loaded = loadYamlMapFullDocument(sanitized) ?: return sanitized
+        val cleaned = linkedMapOf<String, Any>()
+
+        for ((rawKey, value) in loaded) {
+            val lowerKey = rawKey.lowercase(Locale.ROOT)
+            if (lowerKey in disallowedRuntimeDirectives) continue
+
+            when (lowerKey) {
+                "dns" -> {
+                    val dnsMap = value as? Map<*, *>
+                    val nextDns = when {
+                        shouldUpgradeLegacyClashFluxDns(dnsMap) -> parseDefaultSectionMap(buildDefaultMobileDnsSection(), "dns")
+                        dnsMap != null -> stripDnsListen(dnsMap)
+                        else -> value
+                    }
+                    if (nextDns != null) cleaned["dns"] = nextDns
+                }
+
+                "sniffer" -> {
+                    val snifferMap = value as? Map<*, *>
+                    val nextSniffer = if (isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
+                        parseDefaultSectionMap(buildDefaultMobileSnifferSection(), "sniffer")
+                    } else {
+                        value
+                    }
+                    if (nextSniffer != null) cleaned["sniffer"] = nextSniffer
+                }
+
+                "proxy-providers", "rule-providers" -> {
+                    val sanitizedProviders = sanitizeProvidersMap(lowerKey, value)
+                    if (!sanitizedProviders.isNullOrEmpty()) {
+                        cleaned[lowerKey] = sanitizedProviders
+                    }
+                }
+
+                else -> cleaned[rawKey] = value
+            }
+        }
+
+        val finalRoot = linkedMapOf<String, Any>()
+        val existingLower = cleaned.keys.map { it.lowercase(Locale.ROOT) }.toSet()
+        if ("port" !in existingLower) finalRoot["port"] = httpPort
+        if ("socks-port" !in existingLower) finalRoot["socks-port"] = socksPort
+        if ("mixed-port" !in existingLower) finalRoot["mixed-port"] = mixedPort
+        if ("allow-lan" !in existingLower) finalRoot["allow-lan"] = false
+        if ("dns" !in existingLower) {
+            parseDefaultSectionMap(buildDefaultMobileDnsSection(), "dns")?.let { finalRoot["dns"] = it }
+        }
+        if ("sniffer" !in existingLower) {
+            parseDefaultSectionMap(buildDefaultMobileSnifferSection(), "sniffer")?.let { finalRoot["sniffer"] = it }
+        }
+        finalRoot.putAll(cleaned)
+
+        return dumpYamlMap(finalRoot)
+    }
+
+    private fun parseDefaultSectionMap(sectionYaml: String, sectionKey: String): Map<String, Any>? {
+        val loaded = runCatching { createSafeYaml().load<Any>(sectionYaml) }.getOrNull()
+        val root = normalizeYamlMap(loaded) ?: return null
+        return normalizeYamlMap(root[sectionKey])
+    }
+
+    private fun stripDnsListen(dnsMap: Map<*, *>): Map<String, Any> {
+        val out = linkedMapOf<String, Any>()
+        for ((k, v) in dnsMap) {
+            val keyStr = k?.toString() ?: continue
+            if (keyStr.equals("listen", ignoreCase = true)) continue
+            normalizeYamlValue(v)?.let { out[keyStr] = it }
+        }
+        return out
+    }
+
+    internal fun sanitizeProvidersMap(sectionKey: String, raw: Any?): Map<String, Any>? {
+        val map = raw as? Map<*, *> ?: return null
+        val sanitized = linkedMapOf<String, Any>()
+        for ((nameObj, entryObj) in map) {
+            val providerName = nameObj?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val entryMap = normalizeYamlMap(entryObj)?.toMutableMap() ?: continue
+            val type = entryMap["type"]?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
+            if (type != "http") continue
+            val url = entryMap["url"]?.toString()?.trim() ?: continue
+            if (!isSafeProviderHttpsUrl(url)) continue
+
+            entryMap["type"] = "http"
+            entryMap["url"] = url
+            entryMap["path"] = buildSafeProviderPath(sectionKey, providerName)
+            sanitized[providerName] = entryMap
+        }
+        return sanitized
+    }
+
+    internal fun buildSafeProviderPath(sectionKey: String, providerName: String): String {
+        val safeBase = providerName
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .trim('_')
+            .take(32)
+            .ifEmpty { "provider" }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$sectionKey:$providerName".toByteArray(Charsets.UTF_8))
+        val shortHash = digest.take(4).joinToString("") { "%02x".format(it) }
+        return "./providers/$safeBase-$shortHash.yaml"
+    }
+
+    internal fun isSafeProviderHttpsUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.any { it <= ' ' }) return false
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.userInfo != null) return false
+
+        val rawHost = uri.host?.trim()?.removeSuffix(".")?.lowercase(Locale.ROOT) ?: return false
+        if (rawHost.isEmpty()) return false
+        if (rawHost in blockedHostNames || blockedHostSuffixes.any { rawHost.endsWith(it) }) {
+            return false
+        }
+
+        val unbracketed = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+            rawHost.substring(1, rawHost.length - 1)
         } else {
-            "$missingHeader\n$working"
+            rawHost
+        }
+        if (unbracketed.isEmpty()) return false
+
+        // Reject non-standard numeric/octal/hex IPv4 obfuscations (e.g. 2130706433, 0x7f000001, 127.1, 0177.0.0.1)
+        if (isSuspiciousNumericHost(unbracketed)) {
+            return false
+        }
+
+        if (isIpv4Literal(unbracketed) || isIpv6Literal(unbracketed)) {
+            val addr = try {
+                InetAddress.getByName(unbracketed)
+            } catch (_: Exception) {
+                return false
+            }
+            return !isPrivateOrReservedAddress(addr)
+        }
+
+        // Standard hostname must contain at least one dot and valid LDH characters
+        if (!unbracketed.contains('.')) return false
+        if (!unbracketed.all { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '-' }) return false
+        if (unbracketed.startsWith('.') || unbracketed.startsWith('-') || unbracketed.endsWith('-')) return false
+        return true
+    }
+
+    private fun isIpv4Literal(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            if (part.isEmpty() || part.length > 3) return false
+            if (part.length > 1 && part.startsWith('0')) return false
+            val num = part.toIntOrNull() ?: return false
+            num in 0..255
+        }
+    }
+
+    private fun isIpv6Literal(host: String): Boolean {
+        return host.contains(':') && host.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
+    }
+
+    private fun isSuspiciousNumericHost(host: String): Boolean {
+        if (host.contains(':')) return false
+        val parts = host.split('.')
+        if (parts.isEmpty()) return true
+        val allNumericLike = parts.all { part ->
+            part.isNotEmpty() && (
+                part.all { it in '0'..'9' } ||
+                    (part.startsWith("0x") && part.length > 2 && part.drop(2).all { it in '0'..'9' || it in 'a'..'f' })
+                )
+        }
+        if (!allNumericLike) return false
+        // Only allow standard 4-octet decimal IPv4 without leading zeros
+        return !isIpv4Literal(host)
+    }
+
+    private fun isPrivateOrReservedAddress(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress ||
+            addr.isAnyLocalAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (bytes.size == 4) {
+            return isPrivateOrReservedIpv4Bytes(bytes, 0)
+        }
+        if (bytes.size == 16) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            // Unique local IPv6 fc00::/7
+            if ((b0 and 0xFE) == 0xFC) return true
+            // Link-local fe80::/10
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
+            // IPv4-mapped IPv6 ::ffff:0:0/96
+            val isIpv4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF &&
+                (bytes[11].toInt() and 0xFF) == 0xFF
+            if (isIpv4Mapped) {
+                return isPrivateOrReservedIpv4Bytes(bytes, 12)
+            }
+        }
+        return false
+    }
+
+    private fun isPrivateOrReservedIpv4Bytes(bytes: ByteArray, offset: Int): Boolean {
+        val b0 = bytes[offset].toInt() and 0xFF
+        val b1 = bytes[offset + 1].toInt() and 0xFF
+        return when {
+            b0 == 0 -> true // 0.0.0.0/8
+            b0 == 10 -> true // 10.0.0.0/8
+            b0 == 100 && (b1 and 0xC0) == 64 -> true // 100.64.0.0/10 (CGNAT)
+            b0 == 127 -> true // 127.0.0.0/8
+            b0 == 169 && b1 == 254 -> true // 169.254.0.0/16
+            b0 == 172 && b1 in 16..31 -> true // 172.16.0.0/12
+            b0 == 192 && b1 == 168 -> true // 192.168.0.0/16
+            b0 == 198 && (b1 == 18 || b1 == 19) -> true // 198.18.0.0/15 (Fake-IP / benchmark)
+            b0 >= 224 -> true // Multicast / reserved
+            else -> false
         }
     }
 
@@ -264,26 +664,180 @@ object ClashConfigEditor {
             quic["override-destination"] == true
     }
 
-    private fun collectTopLevelKeys(yamlContent: String): Set<String> {
-        val keys = hashSetOf<String>()
+    private data class TopLevelSection(
+        val key: String,
+        val lines: List<String>
+    )
+
+    internal fun isFlowStyleRoot(yamlContent: String): Boolean {
         for (line in yamlContent.lines()) {
             val trimmed = line.trim()
-            val isTopLevelKey = line.isNotEmpty() &&
-                !line.startsWith(" ") &&
-                !line.startsWith("\t") &&
-                !trimmed.startsWith("#") &&
-                !trimmed.startsWith("-") &&
-                trimmed.contains(":")
-            if (isTopLevelKey) {
-                keys.add(trimmed.substringBefore(":").trim())
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed == "---") continue
+            return trimmed.startsWith("{")
+        }
+        return false
+    }
+
+    private fun needsFullAstRewrite(yamlContent: String): Boolean {
+        if (isFlowStyleRoot(yamlContent)) return true
+        val seenSpecial = hashSetOf<String>()
+        for (line in yamlContent.lines()) {
+            if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') continue
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.startsWith("?") || trimmed.startsWith("<<:") || trimmed.startsWith("<< ")) {
+                return true
+            }
+            val key = extractTopLevelKey(line) ?: continue
+            val lower = key.lowercase(Locale.ROOT)
+            if (lower in specialRuntimeSections && !seenSpecial.add(lower)) {
+                return true
             }
         }
-        return keys
+        return false
+    }
+
+    internal fun extractTopLevelKey(line: String): String? {
+        return extractTopLevelKeyAndRest(line)?.first
+    }
+
+    private fun extractTopLevelKeyAndRest(line: String): Pair<String, String>? {
+        if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') return null
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() ||
+            trimmed.startsWith("#") ||
+            trimmed.startsWith("-") ||
+            trimmed.startsWith("?") ||
+            trimmed.startsWith("{") ||
+            trimmed.startsWith("[") ||
+            trimmed == "---" ||
+            trimmed == "..."
+        ) {
+            return null
+        }
+
+        return when (line[0]) {
+            '"' -> {
+                var i = 1
+                var escaped = false
+                var closeIdx = -1
+                while (i < line.length) {
+                    val c = line[i]
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        closeIdx = i
+                        break
+                    }
+                    i++
+                }
+                if (closeIdx <= 0) return null
+                var colonIdx = closeIdx + 1
+                while (colonIdx < line.length && (line[colonIdx] == ' ' || line[colonIdx] == '\t')) {
+                    colonIdx++
+                }
+                if (colonIdx >= line.length || line[colonIdx] != ':') return null
+                if (colonIdx + 1 < line.length && line[colonIdx + 1] != ' ' && line[colonIdx + 1] != '\t') return null
+                val rawScalar = line.substring(0, closeIdx + 1)
+                val decoded = runCatching { createSafeYaml().load<Any>(rawScalar)?.toString() }.getOrNull()
+                    ?: line.substring(1, closeIdx)
+                decoded to line.substring(colonIdx + 1).trim()
+            }
+
+            '\'' -> {
+                var i = 1
+                var closeIdx = -1
+                while (i < line.length) {
+                    if (line[i] == '\'') {
+                        if (i + 1 < line.length && line[i + 1] == '\'') {
+                            i += 2
+                            continue
+                        }
+                        closeIdx = i
+                        break
+                    }
+                    i++
+                }
+                if (closeIdx <= 0) return null
+                var colonIdx = closeIdx + 1
+                while (colonIdx < line.length && (line[colonIdx] == ' ' || line[colonIdx] == '\t')) {
+                    colonIdx++
+                }
+                if (colonIdx >= line.length || line[colonIdx] != ':') return null
+                if (colonIdx + 1 < line.length && line[colonIdx + 1] != ' ' && line[colonIdx + 1] != '\t') return null
+                val decoded = line.substring(1, closeIdx).replace("''", "'")
+                decoded to line.substring(colonIdx + 1).trim()
+            }
+
+            else -> {
+                var colonIdx = -1
+                for (i in line.indices) {
+                    if (line[i] == ':' && (i + 1 == line.length || line[i + 1] == ' ' || line[i + 1] == '\t')) {
+                        colonIdx = i
+                        break
+                    }
+                }
+                if (colonIdx <= 0) {
+                    colonIdx = line.indexOf(':')
+                }
+                if (colonIdx <= 0) return null
+                val key = line.substring(0, colonIdx).trim()
+                if (key.isEmpty()) return null
+                key to line.substring(colonIdx + 1).trim()
+            }
+        }
     }
 
     /**
-     * Replaces a top-level YAML section (e.g. `rules`, `proxies`, `proxy-groups`) while
-     * preserving comments and formatting in unrelated sections.
+     * Extracts a single top-level YAML section (e.g. `proxies`, `proxy-groups`, `dns`, `sniffer`)
+     * without parsing unrelated sections such as large `rules:` lists.
+     * Supports unquoted, double-quoted, and single-quoted top-level keys.
+     * Returns `null` for flow-style root maps or when [sectionKey] is absent.
+     */
+    internal fun extractTopLevelSection(yamlContent: String, sectionKey: String): String? {
+        val sanitized = sanitizeYaml(yamlContent)
+        if (sanitized.isBlank() || isFlowStyleRoot(sanitized)) return null
+
+        var inTarget = false
+        var latestSection: MutableList<String>? = null
+        var currentSection: MutableList<String>? = null
+
+        for (line in sanitized.lines()) {
+            val key = extractTopLevelKey(line)
+            if (key != null) {
+                if (key == sectionKey) {
+                    inTarget = true
+                    currentSection = mutableListOf(line)
+                    latestSection = currentSection
+                } else {
+                    inTarget = false
+                    currentSection = null
+                }
+            } else if (inTarget) {
+                currentSection?.add(line)
+            }
+        }
+
+        return latestSection?.joinToString("\n")?.trimEnd()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun parseSingleSectionValue(sectionYaml: String, expectedKey: String): Any? {
+        return try {
+            sectionParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(sectionYaml) as? Map<*, *> ?: return null
+            val entry = loaded.entries.firstOrNull { it.key?.toString()?.equals(expectedKey, ignoreCase = true) == true }
+                ?: return null
+            normalizeYamlValue(entry.value) ?: emptyMap<String, Any>()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Replaces all occurrences of a top-level YAML section (including quoted key variants)
+     * while preserving comments and formatting in unrelated sections.
      */
     private fun replaceTopLevelSection(
         yamlContent: String,
@@ -291,31 +845,38 @@ object ClashConfigEditor {
         renderedSection: String
     ): String {
         val sanitized = sanitizeYaml(yamlContent)
+        if (isFlowStyleRoot(sanitized)) {
+            val root = loadYamlMapFullDocument(sanitized)?.toMutableMap() ?: return sanitized
+            if (renderedSection.isBlank()) {
+                root.remove(sectionKey)
+            } else {
+                val parsedSection = runCatching { createSafeYaml().load<Any>(renderedSection) as? Map<*, *> }.getOrNull()
+                val sectionValue = parsedSection?.get(sectionKey)?.let { normalizeYamlValue(it) }
+                if (sectionValue != null) {
+                    root[sectionKey] = sectionValue
+                }
+            }
+            return dumpYamlMap(root)
+        }
+
         val lines = sanitized.lines()
         val result = mutableListOf<String>()
         var inTargetSection = false
         var sectionWritten = false
 
         for (line in lines) {
-            val trimmed = line.trim()
-            val isTopLevelKey = line.isNotEmpty() &&
-                !line.startsWith(" ") &&
-                !line.startsWith("\t") &&
-                !trimmed.startsWith("#") &&
-                !trimmed.startsWith("-") &&
-                trimmed.contains(":")
-
-            if (isTopLevelKey && trimmed.substringBefore(":").trim() == sectionKey) {
+            val key = extractTopLevelKey(line)
+            if (key != null && key == sectionKey) {
                 inTargetSection = true
-                if (renderedSection.isNotBlank()) {
+                if (!sectionWritten && renderedSection.isNotBlank()) {
                     result.addAll(renderedSection.lines())
+                    sectionWritten = true
                 }
-                sectionWritten = true
                 continue
             }
 
             if (inTargetSection) {
-                if (isTopLevelKey) {
+                if (key != null) {
                     inTargetSection = false
                     result.add(line)
                 }
@@ -342,63 +903,108 @@ object ClashConfigEditor {
      */
     fun normalizeSubscriptionRules(rawYaml: String): String {
         val sanitized = sanitizeYaml(rawYaml)
-        val rules = parseRules(sanitized)
+        val rules = parseRules(sanitized, generateIds = false)
         if (rules.isEmpty()) return sanitized
 
+        val cleaned = deduplicateRedundantGoogleRules(rules)
+        return if (cleaned !== rules) saveRules(sanitized, cleaned) else sanitized
+    }
+
+    /**
+     * Combines legacy Google rule deduplication and optional `bypassLan` rule injection into a
+     * single rule-parsing pass with zero UUID allocations.
+     */
+    internal fun prepareRuntimeRules(rawYaml: String, bypassLan: Boolean): String {
+        val sanitized = sanitizeYaml(rawYaml)
+        if (sanitized.isBlank()) return sanitized
+
+        val rules = parseRules(sanitized, generateIds = false)
+        if (rules.isEmpty()) return sanitized
+
+        val normalized = deduplicateRedundantGoogleRules(rules)
+        var finalRules = normalized
+        var changed = normalized !== rules
+
+        if (bypassLan) {
+            val lanRules = listOf(
+                ClashRule(id = "", type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
+            )
+            val existingKeys = finalRules.map { "${it.type.uppercase()}:${it.payload.lowercase()}" }.toSet()
+            val missingLan = lanRules.filter { "${it.type}:${it.payload.lowercase()}" !in existingKeys }
+            if (missingLan.isNotEmpty()) {
+                finalRules = missingLan + finalRules
+                changed = true
+            }
+        }
+
+        return if (changed) saveRules(sanitized, finalRules) else sanitized
+    }
+
+    private fun deduplicateRedundantGoogleRules(rules: List<ClashRule>): List<ClashRule> {
         val hasGoogleGeosite = rules.any {
             it.type.equals("GEOSITE", ignoreCase = true) && it.payload.equals("google", ignoreCase = true)
         }
-        if (!hasGoogleGeosite) return sanitized
+        if (!hasGoogleGeosite) return rules
 
         val cleaned = rules.filterNot { rule ->
             !rule.isCustom &&
                 rule.type.equals("DOMAIN-SUFFIX", ignoreCase = true) &&
                 rule.payload.lowercase() in legacyRedundantGoogleSuffixes
         }
-
-        return if (cleaned != rules) saveRules(sanitized, cleaned) else sanitized
+        return if (cleaned.size != rules.size) cleaned else rules
     }
 
-    fun parseRules(yamlContent: String): List<ClashRule> {
+    fun parseRules(yamlContent: String, generateIds: Boolean = true): List<ClashRule> {
+        rulesParseCount.incrementAndGet()
+        val sanitized = sanitizeYaml(yamlContent)
+        if (sanitized.isBlank()) return emptyList()
+
+        if (isFlowStyleRoot(sanitized)) {
+            val root = loadYamlMapFullDocument(sanitized) ?: return emptyList()
+            val rawRules = root["rules"] as? List<*> ?: return emptyList()
+            return rawRules.mapNotNull { item ->
+                item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) }
+            }
+        }
+
         val rules = mutableListOf<ClashRule>()
         var inRulesSection = false
 
-        for (line in sanitizeYaml(yamlContent).lines()) {
-            val trimmed = line.trim()
-            val isTopLevelKey = line.isNotEmpty() &&
-                !line.startsWith(" ") &&
-                !line.startsWith("\t") &&
-                !trimmed.startsWith("#") &&
-                !trimmed.startsWith("-") &&
-                trimmed.contains(":")
-
-            if (isTopLevelKey && trimmed.substringBefore(":").trim() == "rules") {
-                inRulesSection = true
-                val inlineRest = trimmed.substringAfter(":").trim()
-                if (inlineRest.startsWith("[") && inlineRest.endsWith("]")) {
-                    parseInlineRulesList(inlineRest).forEach { rules.add(it) }
+        for (line in sanitized.lines()) {
+            val keyAndRest = extractTopLevelKeyAndRest(line)
+            if (keyAndRest != null) {
+                if (keyAndRest.first == "rules") {
+                    inRulesSection = true
+                    val inlineRest = keyAndRest.second
+                    if (inlineRest.startsWith("[") && inlineRest.endsWith("]")) {
+                        parseInlineRulesList(inlineRest, generateIds).forEach { rules.add(it) }
+                        inRulesSection = false
+                    }
+                } else {
                     inRulesSection = false
                 }
                 continue
             }
 
             if (inRulesSection) {
-                if (isTopLevelKey) {
-                    inRulesSection = false
-                    continue
-                }
+                val trimmed = line.trim()
                 if (trimmed.startsWith("-")) {
-                    ClashRule.fromLine(trimmed)?.let { rules.add(it) }
+                    ClashRule.fromLine(trimmed, generateId = generateIds)?.let { rules.add(it) }
                 }
             }
         }
         return rules
     }
 
-    private fun parseInlineRulesList(inlineList: String): List<ClashRule> {
+    private fun parseInlineRulesList(inlineList: String, generateIds: Boolean): List<ClashRule> {
         return try {
-            val loaded = Yaml().load<Any>(inlineList) as? List<*> ?: return emptyList()
-            loaded.mapNotNull { item -> item?.toString()?.let { ClashRule.fromLine(it) } }
+            sectionParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(inlineList) as? List<*> ?: return emptyList()
+            loaded.mapNotNull { item -> item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) } }
         } catch (_: Exception) {
             emptyList()
         }
@@ -416,13 +1022,16 @@ object ClashConfigEditor {
 
     fun extractAvailablePolicies(yamlContent: String): List<String> {
         val policies = linkedSetOf("DIRECT", "REJECT")
-        val root = loadYamlMap(yamlContent)
-        if (root != null) {
-            (root["proxy-groups"] as? List<*>)?.forEach { group ->
+        val sanitized = sanitizeYaml(yamlContent)
+
+        val groupsList = parseListSectionWithFallback(sanitized, "proxy-groups")
+        val proxiesList = parseListSectionWithFallback(sanitized, "proxies")
+        if (groupsList != null || proxiesList != null) {
+            groupsList?.forEach { group ->
                 val name = (group as? Map<*, *>)?.get("name")?.toString()?.trim()
                 if (!name.isNullOrEmpty()) policies.add(name)
             }
-            (root["proxies"] as? List<*>)?.forEach { proxy ->
+            proxiesList?.forEach { proxy ->
                 val name = (proxy as? Map<*, *>)?.get("name")?.toString()?.trim()
                 if (!name.isNullOrEmpty()) policies.add(name)
             }
@@ -431,12 +1040,13 @@ object ClashConfigEditor {
 
         // Fallback line scanner for incomplete YAML
         var currentSection = ""
-        for (line in sanitizeYaml(yamlContent).lines()) {
-            val trimmed = line.trim()
-            if (line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t") && trimmed.contains(":")) {
-                currentSection = trimmed.substringBefore(":").trim()
+        for (line in sanitized.lines()) {
+            val key = extractTopLevelKey(line)
+            if (key != null) {
+                currentSection = key
                 continue
             }
+            val trimmed = line.trim()
             if ((currentSection == "proxy-groups" || currentSection == "proxies") &&
                 (trimmed.startsWith("- name:") || trimmed.startsWith("name:"))
             ) {
@@ -449,11 +1059,11 @@ object ClashConfigEditor {
 
     /**
      * Extracts proxy definitions while preserving nested maps (`ws-opts`, `reality-opts`, `grpc-opts`, `headers`)
-     * and typed scalar values.
+     * and typed scalar values. Parses only the `proxies` section when possible, falling back to full-document
+     * parsing only if isolated parsing fails (e.g. YAML anchors defined outside `proxies`).
      */
     fun extractProxies(yamlContent: String): List<Map<String, Any>> {
-        val root = loadYamlMap(yamlContent) ?: return emptyList()
-        val rawProxies = root["proxies"] as? List<*> ?: return emptyList()
+        val rawProxies = parseListSectionWithFallback(sanitizeYaml(yamlContent), "proxies") ?: return emptyList()
         return rawProxies.mapNotNull { entry ->
             normalizeYamlMap(entry)
         }
@@ -500,8 +1110,7 @@ object ClashConfigEditor {
         val addedNames = newNames.filter { it !in oldSet && it !in renameMap.values }
         if (renameMap.isEmpty() && removedNames.isEmpty() && addedNames.isEmpty()) return yamlContent
 
-        val root = loadYamlMap(yamlContent) ?: return yamlContent
-        val rawGroups = root["proxy-groups"] as? List<*> ?: return yamlContent
+        val rawGroups = parseListSectionWithFallback(yamlContent, "proxy-groups") ?: return yamlContent
         val normalizedGroups = rawGroups.mapNotNull { normalizeYamlMap(it)?.toMutableMap() }
         if (normalizedGroups.isEmpty()) return yamlContent
 
@@ -557,9 +1166,28 @@ object ClashConfigEditor {
         return replaceTopLevelSection(yamlContent, "proxy-groups", groupsSection)
     }
 
-    private fun loadYamlMap(yamlContent: String): Map<String, Any>? {
+    internal fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? {
+        if (sanitizedYaml.isBlank()) return null
+        if (!isFlowStyleRoot(sanitizedYaml)) {
+            val sectionText = extractTopLevelSection(sanitizedYaml, sectionKey)
+                ?: return null
+            val parsed = try {
+                sectionParseCount.incrementAndGet()
+                val loaded = createSafeYaml().load<Any>(sectionText) as? Map<*, *>
+                loaded?.get(sectionKey) as? List<*>
+            } catch (_: Exception) {
+                null
+            }
+            if (parsed != null) return parsed
+        }
+        val root = loadYamlMapFullDocument(sanitizedYaml) ?: return null
+        return root[sectionKey] as? List<*>
+    }
+
+    internal fun loadYamlMapFullDocument(yamlContent: String): Map<String, Any>? {
         return try {
-            val loaded = Yaml().load<Any>(sanitizeYaml(yamlContent))
+            fullDocumentParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(sanitizeYaml(yamlContent))
             normalizeYamlMap(loaded)
         } catch (_: Exception) {
             null

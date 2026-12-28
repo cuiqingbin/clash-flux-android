@@ -850,12 +850,13 @@ class MainCoordinator(
             rules to policies.toList()
         }
 
-    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
@@ -863,12 +864,13 @@ class MainCoordinator(
             ClashConfigEditor.extractProxies(yaml)
         }
 
-    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     // --- Connections & Logs ---
 
@@ -945,7 +947,7 @@ class MainCoordinator(
         try {
             if (!fileExists(filePath)) return
             val resolvedProfileId = profileId ?: _profiles.value.find { it.filePath == filePath }?.id
-            val parsed = YamlProxyGroupParser.parse(readFileText(filePath)) { groupName ->
+            val selectorReader: (String) -> String? = { groupName ->
                 val scopedKey = YamlProxyGroupParser.scopedSelectorKey(resolvedProfileId, groupName)
                 env.getSelectorChoice(scopedKey) ?: if (scopedKey != groupName) {
                     env.getSelectorChoice(groupName)?.takeUnless {
@@ -954,6 +956,16 @@ class MainCoordinator(
                 } else {
                     null
                 }
+            }
+            val diskFile = File(filePath)
+            val parsed = if (diskFile.isFile) {
+                YamlProxyGroupParser.parseFile(
+                    file = diskFile,
+                    readText = { readFileText(filePath) },
+                    readSavedSelector = selectorReader
+                )
+            } else {
+                YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
             }
             delayCoordinator.resetForConfigChange()
             nodeHostPortMap.clear()

@@ -84,14 +84,22 @@ object MihomoControllerClient {
     fun buildOverrideJson(settings: AppSettings): String {
         return buildJsonObject {
             put("external-controller", CONTROLLER_ADDRESS)
+            put("external-controller-tls", "")
+            put("external-controller-unix", "")
+            put("external-ui", "")
+            put("external-ui-url", "")
             put("secret", sessionSecret)
             put("allow-lan", settings.allowLan)
+            put("bind-address", if (settings.allowLan) "*" else CONTROLLER_HOST)
             put("ipv6", settings.ipv6Enabled)
             put("log-level", settings.logLevel)
             put("mode", settings.proxyMode.coreValue)
             put("mixed-port", settings.mixedPort)
             put("port", settings.httpPort)
             put("socks-port", settings.socksPort)
+            put("redir-port", 0)
+            put("tproxy-port", 0)
+            put("geo-auto-update", false)
             put("find-process-mode", "strict")
             putJsonObject("dns") {
                 put("ipv6", settings.ipv6Enabled)

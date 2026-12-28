@@ -9,14 +9,18 @@ import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.SettingsStore
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.data.VpnRouteSnapshot
+import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionItem
+import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyMode
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1081,6 +1085,131 @@ class MainCoordinatorTest {
         collectorJob.cancel()
     }
 
+    @Test
+    fun connectionsPolling_doesNotPollWhenMonitoringInactive_andPollsImmediatelyWhenActive() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment()
+        val liveConn = ConnectionItem(
+            id = "conn-1",
+            metadata = ConnectionMetadata(
+                network = "tcp",
+                type = "HTTPS",
+                sourceIP = "127.0.0.1",
+                destinationIP = "1.1.1.1",
+                sourcePort = "12345",
+                destinationPort = "443",
+                host = "example.com"
+            ),
+            upload = 128,
+            download = 512,
+            start = "2026-01-01T00:00:00Z",
+            chains = listOf("Proxy", "NodeA"),
+            rule = "MATCH",
+            rulePayload = ""
+        )
+        env.liveConnectionsResult = listOf(liveConn)
+
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env
+        )
+        coordinator.start(autoLoadSavedProfiles = false)
+        env.serviceStateFlow.value = ConnectionStatus.Connected
+        runCurrent()
+
+        // While connected on Dashboard or Logs sub-tab (monitoring inactive): 0 polls over 60 seconds
+        coordinator.setConnectionsMonitoringActive(false)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, env.getLiveConnectionsCalls)
+        assertTrue(coordinator.connections.value.isEmpty())
+
+        // Activate monitoring (Connections sub-tab): polls immediately and updates connections
+        coordinator.setConnectionsMonitoringActive(true)
+        runCurrent()
+        assertEquals(1, env.getLiveConnectionsCalls)
+        assertEquals(listOf(liveConn), coordinator.connections.value)
+
+        // Advance 59_000ms -> total 60 calls over 60 seconds (1 immediate + 59 subsequent ticks)
+        advanceTimeBy(59_000)
+        runCurrent()
+        assertEquals(60, env.getLiveConnectionsCalls)
+
+        // Deactivate monitoring (e.g. switch to Dashboard or Logs sub-tab): stops polling and retains snapshot
+        coordinator.setConnectionsMonitoringActive(false)
+        runCurrent()
+        val countAfterStop = env.getLiveConnectionsCalls
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(countAfterStop, env.getLiveConnectionsCalls)
+        assertEquals(listOf(liveConn), coordinator.connections.value)
+
+        // Disconnect clears retained connections
+        env.serviceStateFlow.value = ConnectionStatus.Disconnected
+        runCurrent()
+        assertTrue(coordinator.connections.value.isEmpty())
+    }
+
+    @Test
+    fun saveProfileRulesAndProxies_executeOnInjectedIoDispatcher() = runTest {
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-io-worker")
+        }
+        val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+        try {
+            val p1 = Profile(id = "p1", name = "P1", url = "", filePath = "/fake/p1.yaml", isSelected = false)
+            val readThreads = mutableListOf<String>()
+            val writeThreads = mutableListOf<String>()
+            val profileStore = FakeProfileStore(
+                initialProfiles = listOf(p1),
+                initialYamls = mapOf("p1" to sampleYaml)
+            ).apply {
+                onReadYaml = { readThreads.add(Thread.currentThread().name) }
+                onWriteYaml = { writeThreads.add(Thread.currentThread().name) }
+            }
+            val env = FakeMainRuntimeEnvironment()
+            val coordinator = MainCoordinator(
+                scope = backgroundScope,
+                ioDispatcher = ioDispatcher,
+                settingsStore = FakeSettingsStore(AppSettings()),
+                profileStore = profileStore,
+                env = env
+            )
+
+            val rulesSaved = coordinator.saveProfileRules(
+                "p1",
+                listOf(
+                    ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"),
+                    ClashRule(type = "MATCH", payload = "", policy = "Proxy")
+                )
+            )
+            assertTrue(rulesSaved)
+
+            val proxiesSaved = coordinator.saveProfileProxies(
+                "p1",
+                listOf(
+                    mapOf(
+                        "name" to "NodeC",
+                        "type" to "ss",
+                        "server" to "10.0.0.4",
+                        "port" to 8390,
+                        "cipher" to "aes-128-gcm",
+                        "password" to "pass"
+                    )
+                )
+            )
+            assertTrue(proxiesSaved)
+
+            assertEquals(listOf("test-io-worker", "test-io-worker"), readThreads)
+            assertEquals(listOf("test-io-worker", "test-io-worker"), writeThreads)
+        } finally {
+            ioDispatcher.close()
+        }
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -1128,6 +1257,8 @@ class MainCoordinatorTest {
         var updateGate: CompletableDeferred<Unit>? = null
         val selectGates = mutableMapOf<String, CompletableDeferred<Unit>>()
         val updatedIds = mutableListOf<String>()
+        var onReadYaml: (() -> Unit)? = null
+        var onWriteYaml: (() -> Unit)? = null
 
         fun currentYaml(filePath: String): String {
             val id = list.find { it.filePath == filePath }?.id ?: return ""
@@ -1190,9 +1321,13 @@ class MainCoordinatorTest {
             return list.toList() to list.find { it.isSelected }
         }
 
-        override suspend fun readProfileYaml(profileId: String): String = yamls[profileId].orEmpty()
+        override suspend fun readProfileYaml(profileId: String): String {
+            onReadYaml?.invoke()
+            return yamls[profileId].orEmpty()
+        }
 
         override suspend fun writeProfileYaml(profileId: String, content: String): Profile? {
+            onWriteYaml?.invoke()
             val profile = list.find { it.id == profileId } ?: return null
             yamls[profileId]?.let { backups[profileId] = it }
             yamls[profileId] = content
@@ -1231,6 +1366,8 @@ class MainCoordinatorTest {
         var stopVpnCalls = 0
         var closeAllConnectionsCalls = 0
         var queryLiveProxiesCalls = 0
+        var getLiveConnectionsCalls = 0
+        var liveConnectionsResult: List<ConnectionItem>? = emptyList()
         var directDelayResult = -1
         var applySettingsResult = true
         var liveProxiesResult: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
@@ -1288,7 +1425,10 @@ class MainCoordinatorTest {
         override suspend fun measureTcpConnectDelay(host: String, port: Int): Int {
             return tcpConnectDelays["$host:$port"] ?: -1
         }
-        override suspend fun getLiveConnections(): List<ConnectionItem>? = emptyList()
+        override suspend fun getLiveConnections(): List<ConnectionItem>? {
+            getLiveConnectionsCalls++
+            return liveConnectionsResult
+        }
         override suspend fun closeControllerConnection(id: String): Boolean = true
         override suspend fun closeAllControllerConnections(): Boolean {
             closeAllConnectionsCalls++
