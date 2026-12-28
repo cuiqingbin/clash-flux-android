@@ -233,6 +233,7 @@ internal fun AddProfileDialog(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var dialogError by remember { mutableStateOf<String?>(null) }
+    val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -278,7 +279,8 @@ internal fun AddProfileDialog(
                     },
                     enabled = !isAdding,
                     label = { Text("订阅 URL / 节点链接 / Base64") },
-                    placeholder = { Text("支持 HTTP(S)、vless://、vmess:// 等") },
+                    placeholder = { Text("支持 HTTPS、vless://、vmess:// 等") },
+                    isError = isInsecureHttpUrl || dialogError != null,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
@@ -293,11 +295,11 @@ internal fun AddProfileDialog(
                     }
                 )
 
-                if (url.trim().startsWith("http://", ignoreCase = true)) {
+                if (isInsecureHttpUrl) {
                     Text(
-                        text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
+                        text = "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全",
                         fontSize = 11.sp,
-                        color = ClashFluxTheme.colors.warning,
+                        color = MaterialTheme.colorScheme.error,
                         lineHeight = 15.sp
                     )
                 }
@@ -373,7 +375,7 @@ internal fun AddProfileDialog(
                         }
                     }
                 },
-                enabled = url.isNotBlank() && !isAdding
+                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isAdding
             ) {
                 if (isAdding) {
                     CircularProgressIndicator(

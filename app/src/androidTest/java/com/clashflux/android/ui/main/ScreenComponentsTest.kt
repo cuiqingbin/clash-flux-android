@@ -12,13 +12,18 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsToggleable
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ClashRule
@@ -162,6 +167,92 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("Proxy").assertIsDisplayed()
         composeTestRule.onNodeWithText("JP-02").performClick()
         assertEquals("Proxy" to "JP-02", selectedPair)
+    }
+
+    @Test
+    fun proxiesScreen_supportsCollapseExpandSearchSortLongPressAndDelayCallbacks() {
+        var testedGroup: String? = null
+        var testedNode: Pair<String, String>? = null
+        val groups = listOf(
+            ProxyGroup(
+                name = "Proxy",
+                type = "select",
+                now = "HK-01",
+                all = listOf(
+                    ProxyNode(name = "JP-02", type = "trojan", delay = 80),
+                    ProxyNode(name = "HK-01", type = "vless", delay = 35)
+                )
+            )
+        )
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ProxiesScreen(
+                    groups = groups,
+                    activeProfileId = "p1",
+                    onSelectNode = { _, _ -> },
+                    onTestGroupDelay = { testedGroup = it },
+                    onTestNodeDelay = { g, n -> testedNode = g to n }
+                )
+            }
+        }
+
+        // Collapse group hides nodes
+        composeTestRule.onNodeWithText("Proxy").performClick()
+        composeTestRule.onNodeWithText("JP-02").assertDoesNotExist()
+
+        // Search auto-expands matching group
+        composeTestRule.onNodeWithText("搜索节点或策略组...").performTextInput("JP-02")
+        composeTestRule.onNodeWithText("JP-02").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Clear").performClick()
+
+        // Expand back
+        composeTestRule.onNodeWithText("Proxy").performClick()
+        composeTestRule.onNodeWithText("HK-01").assertIsDisplayed()
+
+        // Sort toggle and delay callbacks
+        composeTestRule.onNodeWithContentDescription("按延迟排序").performClick()
+        composeTestRule.onNodeWithContentDescription("Test Delay").performClick()
+        assertEquals("Proxy", testedGroup)
+
+        composeTestRule.onNodeWithText("35 ms").performClick()
+        assertEquals("Proxy" to "HK-01", testedNode)
+
+        // Long-press opens bottom sheet menu
+        composeTestRule.onNodeWithText("HK-01").performTouchInput { longClick() }
+        composeTestRule.onNodeWithText("为此节点创建分流规则").assertIsDisplayed()
+    }
+
+    @Test
+    fun proxiesScreen_virtualizesLargeNodeListUntilScrolledIntoView() {
+        val largeNodes = (0 until 1_000).map { idx ->
+            ProxyNode(name = "Node-$idx", type = "vless", delay = 20 + (idx % 100))
+        }
+        val groups = listOf(
+            ProxyGroup(
+                name = "MegaGroup",
+                type = "select",
+                now = "Node-0",
+                all = largeNodes
+            )
+        )
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ProxiesScreen(
+                    groups = groups,
+                    activeProfileId = "p1",
+                    onSelectNode = { _, _ -> },
+                    onTestGroupDelay = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Node-0").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Node-999").assertDoesNotExist()
+
+        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Node-999"))
+        composeTestRule.onNodeWithText("Node-999").assertIsDisplayed()
     }
 
     @Test

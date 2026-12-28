@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.readClipboardText
 
@@ -86,11 +85,13 @@ fun EditProfileInfoDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // URL field
+                val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("订阅或节点链接") },
-                    placeholder = { Text("支持 HTTP(S)、vless://、vmess:// 等") },
+                    placeholder = { Text("支持 HTTPS、vless://、vmess:// 等") },
+                    isError = isInsecureHttpUrl,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
@@ -102,12 +103,12 @@ fun EditProfileInfoDialog(
                     }
                 )
 
-                if (url.trim().startsWith("http://", ignoreCase = true)) {
+                if (isInsecureHttpUrl) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
+                        text = "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全",
                         fontSize = 11.sp,
-                        color = ClashFluxTheme.colors.warning,
+                        color = MaterialTheme.colorScheme.error,
                         lineHeight = 15.sp
                     )
                 }
@@ -163,6 +164,7 @@ fun EditProfileInfoDialog(
                             val cleanUrl = url.trim()
                             onSave(cleanName, cleanUrl)
                         },
+                        enabled = !isInsecureHttpUrl,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary

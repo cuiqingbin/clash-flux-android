@@ -73,7 +73,9 @@ fun ConnectionsScreen(
     logs: List<LogEntry> = emptyList(),
     currentLogLevel: String = "info",
     onLogLevelChange: (String) -> Unit = {},
-    onClearLogs: () -> Unit = {}
+    onClearLogs: () -> Unit = {},
+    selectedTab: Int? = null,
+    onSelectTab: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uidLabelCache = remember { mutableStateMapOf<Int, String>() }
@@ -101,7 +103,12 @@ fun ConnectionsScreen(
         }
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 连接记录, 1 = 实时日志
+    var localSelectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 连接记录, 1 = 实时日志
+    val activeTab = selectedTab ?: localSelectedTab
+    val selectTab: (Int) -> Unit = { tab ->
+        localSelectedTab = tab
+        onSelectTab?.invoke(tab)
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedLogLevel by rememberSaveable { mutableStateOf("ALL") }
     var isLogPaused by remember { mutableStateOf(false) }
@@ -167,7 +174,7 @@ fun ConnectionsScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selectedTab == 1) {
+                if (activeTab == 1) {
                     IconButton(
                         onClick = {
                             if (isLogPaused) {
@@ -187,7 +194,7 @@ fun ConnectionsScreen(
                 }
                 IconButton(
                     onClick = {
-                        if (selectedTab == 0) {
+                        if (activeTab == 0) {
                             onCloseAll()
                         } else {
                             pausedLogsSnapshot = emptyList()
@@ -220,7 +227,7 @@ fun ConnectionsScreen(
                 "实时日志 (${logs.size})"
             )
             tabs.forEachIndexed { index, title ->
-                val isSelected = selectedTab == index
+                val isSelected = activeTab == index
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -232,7 +239,7 @@ fun ConnectionsScreen(
                         .selectable(
                             selected = isSelected,
                             role = Role.Tab,
-                            onClick = { selectedTab = index }
+                            onClick = { selectTab(index) }
                         )
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
@@ -254,7 +261,7 @@ fun ConnectionsScreen(
             onValueChange = { searchQuery = it },
             placeholder = {
                 Text(
-                    text = if (selectedTab == 0) "搜索域名、应用、IP、规则或出站节点..." else "搜索日志关键字、域名或规则...",
+                    text = if (activeTab == 0) "搜索域名、应用、IP、规则或出站节点..." else "搜索日志关键字、域名或规则...",
                     fontSize = 13.sp
                 )
             },
@@ -273,7 +280,7 @@ fun ConnectionsScreen(
             shape = RoundedCornerShape(12.dp)
         )
 
-        if (selectedTab == 1) {
+        if (activeTab == 1) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
@@ -378,7 +385,7 @@ fun ConnectionsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (selectedTab == 0) {
+        if (activeTab == 0) {
             if (filteredConnections.isEmpty()) {
                 Box(
                     modifier = Modifier

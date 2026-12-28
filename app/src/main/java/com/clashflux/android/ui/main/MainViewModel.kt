@@ -119,7 +119,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             MihomoControllerClient.testGroupDelay(groupName)
 
         override suspend fun testControllerProxyDelay(proxyName: String) =
-            MihomoControllerClient.testProxyDelay(proxyName)
+            MihomoControllerClient.testProxyDelayResult(proxyName)
 
         override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> {
             val result = mutableMapOf<String, Int>()
