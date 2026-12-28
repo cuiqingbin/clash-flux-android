@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,7 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,8 +56,11 @@ import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.ThemeMode
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.VergeCard
+import com.clashflux.android.ui.components.minTouchTarget
+import com.clashflux.android.ui.components.semanticHeading
 
 @Composable
 fun SettingsScreen(
@@ -103,12 +107,13 @@ fun SettingsScreen(
                 text = "系统设置",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semanticHeading()
             )
             Text(
                 text = "网络、分应用代理与系统集成",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
+                color = ClashFluxTheme.colors.mutedText
             )
         }
 
@@ -130,24 +135,26 @@ fun SettingsScreen(
                         Text(
                             text = "分应用代理、IPv6 或绕过局域网设置已更改，请重连 VPN 使新路由生效",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Button(
                         onClick = onRestartVpn,
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = Color.White
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("立即重连", fontSize = 12.sp, color = Color.White)
+                        Text("立即重连", fontSize = 12.sp)
                     }
                 }
             }
@@ -157,7 +164,8 @@ fun SettingsScreen(
             text = "移动端特化功能",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = VergePrimary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semanticHeading()
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -204,7 +212,8 @@ fun SettingsScreen(
             text = "内核网络参数",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = VergePrimary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semanticHeading()
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -229,7 +238,8 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !isUpdatingGeo) { onUpdateGeoDatabase() }
+                    .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                    .clickable(enabled = !isUpdatingGeo, role = Role.Button) { onUpdateGeoDatabase() }
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -241,7 +251,7 @@ fun SettingsScreen(
                     Icon(
                         imageVector = Icons.Default.CloudDownload,
                         contentDescription = null,
-                        tint = VergePrimary,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.size(12.dp))
@@ -255,7 +265,7 @@ fun SettingsScreen(
                         Text(
                             text = if (isUpdatingGeo) "正在后台更新规则数据库..." else "通过内核控制器拉取最新地理分流库",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
                 }
@@ -263,13 +273,13 @@ fun SettingsScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = VergePrimary
+                        color = MaterialTheme.colorScheme.primary
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                        tint = ClashFluxTheme.colors.mutedIcon,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -312,7 +322,8 @@ fun SettingsScreen(
             text = "界面与外观",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = VergePrimary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semanticHeading()
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -324,7 +335,9 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ThemeMode.entries.forEach { mode ->
@@ -335,8 +348,8 @@ fun SettingsScreen(
                         label = { Text(mode.label, fontSize = 12.sp) },
                         shape = RoundedCornerShape(8.dp),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VergePrimary.copy(alpha = 0.16f),
-                            selectedLabelColor = VergePrimary
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
                         )
                     )
                 }
@@ -359,7 +372,8 @@ fun SettingsScreen(
             text = "关于",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = VergePrimary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semanticHeading()
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {

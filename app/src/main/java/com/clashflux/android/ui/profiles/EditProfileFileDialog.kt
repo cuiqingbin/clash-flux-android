@@ -1,6 +1,5 @@
 package com.clashflux.android.ui.profiles
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,7 +19,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.core.ClashConfigEditor
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleDialogSurface
+import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -76,13 +76,11 @@ fun EditProfileFileDialog(
             dismissOnClickOutside = !isSaving
         )
     ) {
-        Surface(
+        AccessibleDialogSurface(
+            paneTitle = if (inReadOnlyPreview) "查看文件（只读预览）" else "编辑文件",
             modifier = Modifier
                 .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxHeight(0.92f)
         ) {
             Column(
                 modifier = Modifier
@@ -105,7 +103,7 @@ fun EditProfileFileDialog(
                         Text(
                             text = "$profileName ($lineCount 行 · ${content.length / 1024} KB)",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
 
@@ -117,30 +115,11 @@ fun EditProfileFileDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (inReadOnlyPreview) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "配置超过 250KB，直接全文编辑容易卡顿，建议优先使用「编辑节点 / 编辑规则」。",
-                            fontSize = 11.sp,
-                            color = Color(0xFFB45309),
-                            lineHeight = 15.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
-                            onClick = { forceEditLargeFile = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text("仍要编辑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = VergePrimary)
-                        }
-                    }
+                    WarningBanner(
+                        message = "配置超过 250KB，直接全文编辑容易卡顿，建议优先使用「编辑节点 / 编辑规则」。",
+                        actionLabel = "仍要编辑",
+                        onActionClick = { forceEditLargeFile = true }
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -226,19 +205,22 @@ fun EditProfileFileDialog(
                                 }
                             },
                             enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             if (isSaving) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("保存中...", color = Color.White)
+                                Text("保存中...")
                             } else {
-                                Text("保存", color = Color.White)
+                                Text("保存")
                             }
                         }
                     }

@@ -34,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,14 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleDialogSurface
 
 private data class EditableProxyItem(
     val rowId: Long,
@@ -103,13 +102,11 @@ fun EditProxiesDialog(
             dismissOnClickOutside = !isSaving
         )
     ) {
-        Surface(
+        AccessibleDialogSurface(
+            paneTitle = "编辑节点",
             modifier = Modifier
                 .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxHeight(0.92f)
         ) {
             Column(
                 modifier = Modifier
@@ -131,7 +128,7 @@ fun EditProxiesDialog(
                         Text(
                             text = "$profileName (共 ${proxyItems.size} 个节点)",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
 
@@ -177,7 +174,10 @@ fun EditProxiesDialog(
                     Button(
                         onClick = { isAddingNewProxy = true },
                         enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
@@ -201,7 +201,7 @@ fun EditProxiesDialog(
                     ) {
                         Text(
                             text = if (filterText.isBlank()) "暂无代理节点" else "无匹配节点",
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            color = ClashFluxTheme.colors.mutedText,
                             fontSize = 14.sp
                         )
                     }
@@ -238,14 +238,14 @@ fun EditProxiesDialog(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(VergePrimary.copy(alpha = 0.15f))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
                                                     text = type,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = VergePrimary
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(8.dp))
@@ -263,7 +263,7 @@ fun EditProxiesDialog(
                                         Text(
                                             text = "$server:$port",
                                             fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                            color = ClashFluxTheme.colors.mutedText,
                                             maxLines = 1
                                         )
                                     }
@@ -271,14 +271,13 @@ fun EditProxiesDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(
                                             onClick = { editingRowId = item.rowId },
-                                            enabled = !isSaving,
-                                            modifier = Modifier.size(32.dp)
+                                            enabled = !isSaving
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Edit,
                                                 contentDescription = "Edit",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(16.dp)
+                                                tint = ClashFluxTheme.colors.mutedIcon,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
 
@@ -286,14 +285,13 @@ fun EditProxiesDialog(
                                             onClick = {
                                                 proxyItems = proxyItems.filterNot { it.rowId == item.rowId }
                                             },
-                                            enabled = !isSaving,
-                                            modifier = Modifier.size(32.dp)
+                                            enabled = !isSaving
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.DeleteOutline,
                                                 contentDescription = "Delete",
-                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(16.dp)
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -331,19 +329,22 @@ fun EditProxiesDialog(
                     Button(
                         onClick = { onSave(proxyItems.map { it.map }) },
                         enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中...", color = Color.White)
+                            Text("保存中...")
                         } else {
-                            Text("保存更改", color = Color.White)
+                            Text("保存更改")
                         }
                     }
                 }

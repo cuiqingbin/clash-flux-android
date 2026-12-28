@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,15 +39,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.core.MihomoControllerClient
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.minTouchTarget
 
 @Composable
 internal fun EditProxyPortsDialog(
@@ -128,9 +133,12 @@ internal fun EditProxyPortsDialog(
                         else -> onSave(m, h, s)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = VergePrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
-                Text("保存并应用", color = Color.White)
+                Text("保存并应用")
             }
         },
         dismissButton = {
@@ -150,7 +158,8 @@ internal fun SettingClickableInfoItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+            .clickable(role = Role.Button) { onClick() }
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -164,7 +173,7 @@ internal fun SettingClickableInfoItem(
             text = value,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = VergePrimary
+            color = MaterialTheme.colorScheme.primary
         )
     }
 }
@@ -180,6 +189,7 @@ private fun SettingItemRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -193,7 +203,7 @@ private fun SettingItemRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = VergePrimary,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.size(12.dp))
@@ -207,7 +217,7 @@ private fun SettingItemRow(
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    color = ClashFluxTheme.colors.mutedText
                 )
             }
         }
@@ -226,12 +236,12 @@ internal fun SettingNavigationItem(
         icon = icon,
         title = title,
         subtitle = subtitle,
-        modifier = Modifier.clickable { onClick() }
+        modifier = Modifier.clickable(role = Role.Button) { onClick() }
     ) {
         Icon(
             imageVector = Icons.Default.ChevronRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            tint = ClashFluxTheme.colors.mutedIcon,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -248,11 +258,16 @@ internal fun SettingSwitchItem(
     SettingItemRow(
         icon = icon,
         title = title,
-        subtitle = subtitle
+        subtitle = subtitle,
+        modifier = Modifier.toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        )
     ) {
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = clashFluxSwitchColors()
         )
     }
@@ -274,19 +289,20 @@ internal fun SettingDropdownItem(
         icon = icon,
         title = title,
         subtitle = subtitle,
-        modifier = Modifier.clickable { expanded = true }
+        modifier = Modifier
+            .semantics { stateDescription = formatLabel(selectedValue) }
+            .clickable(role = Role.Button) { expanded = true }
     ) {
         Box {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(VergePrimary.copy(alpha = 0.10f))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                     .border(
                         width = 1.dp,
-                        color = VergePrimary.copy(alpha = 0.28f),
+                        color = MaterialTheme.colorScheme.primary,
                         shape = RoundedCornerShape(10.dp)
                     )
-                    .clickable { expanded = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -294,13 +310,13 @@ internal fun SettingDropdownItem(
                     text = formatLabel(selectedValue),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = VergePrimary
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = VergePrimary,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -317,7 +333,7 @@ internal fun SettingDropdownItem(
                                 text = formatLabel(option),
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) VergePrimary else MaterialTheme.colorScheme.onSurface
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         },
                         trailingIcon = if (isSelected) {
@@ -325,7 +341,7 @@ internal fun SettingDropdownItem(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = VergePrimary,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -359,7 +375,7 @@ internal fun SettingInfoItem(title: String, value: String) {
             text = value,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            color = ClashFluxTheme.colors.mutedText
         )
     }
 }

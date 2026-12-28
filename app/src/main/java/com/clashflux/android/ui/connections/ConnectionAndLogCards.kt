@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,9 +35,7 @@ import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.TrafficDownload
-import com.clashflux.android.theme.TrafficUpload
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.VergeCard
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -49,6 +46,8 @@ internal fun ConnectionItemRow(
     onLongClick: () -> Unit,
     onClose: () -> Unit
 ) {
+    val extendedColors = ClashFluxTheme.colors
+    val primaryColor = MaterialTheme.colorScheme.primary
     val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
     val port = item.metadata.destinationPort
     val finalOutbound = resolveFinalOutbound(item.chains)
@@ -57,14 +56,14 @@ internal fun ConnectionItemRow(
         finalOutbound.equals("REJECT-DROP", ignoreCase = true)
     val isDirect = finalOutbound.equals("DIRECT", ignoreCase = true)
     val chainColor = when {
-        isReject -> Color(0xFFEF4444)
-        isDirect -> TrafficDownload
-        else -> VergePrimary
+        isReject -> extendedColors.danger
+        isDirect -> extendedColors.success
+        else -> primaryColor
     }
     val netColor = if (item.metadata.network.equals("UDP", ignoreCase = true)) {
-        Color(0xFF8B5CF6)
+        MaterialTheme.colorScheme.secondary
     } else {
-        VergePrimary
+        primaryColor
     }
 
     VergeCard(
@@ -143,7 +142,7 @@ internal fun ConnectionItemRow(
                             text = item.start,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                            color = extendedColors.mutedText
                         )
                     }
                 }
@@ -163,7 +162,7 @@ internal fun ConnectionItemRow(
                 Text(
                     text = middleText,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                    color = extendedColors.mutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -184,7 +183,7 @@ internal fun ConnectionItemRow(
                         text = srcText,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                        color = extendedColors.mutedText
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -192,14 +191,14 @@ internal fun ConnectionItemRow(
                             text = "↓ ${TrafficStats.formatBytes(item.download)}",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = TrafficDownload,
+                            color = extendedColors.success,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = "↑ ${TrafficStats.formatBytes(item.upload)}",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = TrafficUpload,
+                            color = extendedColors.warning,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -208,11 +207,11 @@ internal fun ConnectionItemRow(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Close",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    tint = extendedColors.mutedIcon,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -226,11 +225,12 @@ internal fun LogEntryRow(
     log: LogEntry,
     onLongClick: () -> Unit
 ) {
+    val extendedColors = ClashFluxTheme.colors
     val levelColor = when (log.type.uppercase()) {
-        "ERROR" -> Color(0xFFEF4444)
-        "WARN", "WARNING" -> Color(0xFFF59E0B)
-        "INFO" -> Color(0xFF10B981)
-        else -> Color(0xFF6366F1)
+        "ERROR" -> extendedColors.danger
+        "WARN", "WARNING" -> extendedColors.warning
+        "INFO" -> extendedColors.success
+        else -> MaterialTheme.colorScheme.primary
     }
 
     VergeCard(
@@ -268,7 +268,7 @@ internal fun LogEntryRow(
                     text = log.timeText,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                    color = extendedColors.mutedText
                 )
             }
 
@@ -276,7 +276,7 @@ internal fun LogEntryRow(
                 text = log.payload,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                color = MaterialTheme.colorScheme.onSurface,
                 lineHeight = 16.sp
             )
         }

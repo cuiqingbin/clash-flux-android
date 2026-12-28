@@ -23,7 +23,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.model.ClashRule
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleCheckboxRow
+import com.clashflux.android.ui.components.AccessibleDialogSurface
 
 private val RULE_TYPES = listOf(
     "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
@@ -89,13 +91,11 @@ fun EditRulesDialog(
             dismissOnClickOutside = !isSaving
         )
     ) {
-        Surface(
+        AccessibleDialogSurface(
+            paneTitle = "编辑规则",
             modifier = Modifier
                 .fillMaxWidth(if (isWideScreen) 0.88f else 0.96f)
-                .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxHeight(0.92f)
         ) {
             Column(
                 modifier = Modifier
@@ -118,7 +118,7 @@ fun EditRulesDialog(
                         Text(
                             text = "配置: $profileName (共 ${rules.size} 条规则)",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
 
@@ -136,8 +136,8 @@ fun EditRulesDialog(
                         },
                         enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isAdvancedMode) VergePrimary else MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = if (isAdvancedMode) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                            containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp)
@@ -160,7 +160,7 @@ fun EditRulesDialog(
                             Text(
                                 text = "高级规则编辑（每行一条规则，格式: 类型,内容,策略[,no-resolve]）",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                color = ClashFluxTheme.colors.mutedText,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             OutlinedTextField(
@@ -288,19 +288,22 @@ fun EditRulesDialog(
                             onSave(finalRules)
                         },
                         enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中...", color = Color.White)
+                            Text("保存中...")
                         } else {
-                            Text("保存", color = Color.White)
+                            Text("保存")
                         }
                     }
                 }
@@ -442,16 +445,11 @@ private fun RuleFormSection(
         }
 
         if (selectedType.startsWith("IP-CIDR") || selectedType == "GEOIP") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 2.dp)
+            AccessibleCheckboxRow(
+                checked = noResolve,
+                onCheckedChange = onNoResolveChanged,
+                checkboxLeading = true
             ) {
-                Checkbox(
-                    checked = noResolve,
-                    onCheckedChange = onNoResolveChanged,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text("no-resolve（不触发 DNS 解析）", fontSize = 12.sp)
             }
         }
@@ -464,7 +462,10 @@ private fun RuleFormSection(
         Button(
             onClick = onPrependRule,
             enabled = canAdd,
-            colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -476,7 +477,10 @@ private fun RuleFormSection(
         Button(
             onClick = onAppendRule,
             enabled = canAdd,
-            colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -504,7 +508,7 @@ private fun RuleListSection(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier.size(18.dp)
                 )
             },
@@ -538,7 +542,7 @@ private fun RuleListSection(
                 Text(
                     text = if (filterText.isEmpty()) "暂无规则" else "无匹配规则",
                     fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    color = ClashFluxTheme.colors.mutedText
                 )
             }
         } else {
@@ -632,21 +636,20 @@ private fun RuleItemCard(
                         Text(
                             text = "[no-resolve]",
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
                 }
             }
 
-            // Trash / Delete button
+            // Trash / Delete button (default 48dp touch target)
             IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(32.dp)
+                onClick = onDelete
             ) {
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,
                     contentDescription = "Delete Rule",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier.size(18.dp)
                 )
             }
