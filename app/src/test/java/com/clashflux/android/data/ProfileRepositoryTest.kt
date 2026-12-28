@@ -1,12 +1,19 @@
 package com.clashflux.android.data
 
 import com.clashflux.android.core.ClashConfigEditor
+import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.model.ClashRule
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,7 +99,15 @@ class ProfileRepositoryTest {
         server.start()
 
         try {
-            val repo = ProfileRepository(tempFolder.newFolder("repo_http"))
+            val loopbackClient = NetworkClients.baseClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            val repo = ProfileRepository(
+                baseDir = tempFolder.newFolder("repo_http"),
+                httpClient = loopbackClient,
+                allowCleartextForTesting = true
+            )
             val url = "http://127.0.0.1:${server.address.port}/sub.yaml"
             val (_, initial) = repo.addProfile("机场订阅", url).getOrThrow()
             assertEquals(100L, initial.uploadBytes)
@@ -171,5 +186,233 @@ class ProfileRepositoryTest {
         }
         assertTrue(failed.isFailure)
         assertTrue(failed.exceptionOrNull()?.message.orEmpty().contains("1MB"))
+    }
+
+    @Test
+    fun `default httpClient disables automatic redirects and SSL downgrade redirects`() {
+        val client = ProfileRepository.defaultHttpClient()
+        assertFalse(client.followRedirects)
+        assertFalse(client.followSslRedirects)
+    }
+
+    @Test
+    fun `default ProfileRepository rejects cleartext http and loopback URLs without contacting server`() = runBlocking {
+        val directHit = AtomicBoolean(false)
+        val redirectTargetHit = AtomicBoolean(false)
+
+        val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        internalServer.createContext("/marker-direct-probe") { exchange ->
+            directHit.set(true)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        internalServer.createContext("/marker-ssrf-probe") { exchange ->
+            redirectTargetHit.set(true)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        internalServer.start()
+
+        val redirectServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        redirectServer.createContext("/marker-redirect") { exchange ->
+            exchange.responseHeaders.add(
+                "Location",
+                "http://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe"
+            )
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        redirectServer.start()
+
+        try {
+            val repo = ProfileRepository(tempFolder.newFolder("repo_ssrf_default"))
+
+            val cleartextDirect = repo.addProfile(
+                "direct-probe",
+                "http://127.0.0.1:${internalServer.address.port}/marker-direct-probe"
+            )
+            assertTrue(cleartextDirect.isFailure)
+            assertTrue(cleartextDirect.exceptionOrNull()?.message.orEmpty().contains("HTTPS"))
+
+            val cleartextRedirect = repo.addProfile(
+                "redirect-probe",
+                "http://127.0.0.1:${redirectServer.address.port}/marker-redirect"
+            )
+            assertTrue(cleartextRedirect.isFailure)
+
+            val httpsLoopback = repo.addProfile(
+                "https-loopback",
+                "https://127.0.0.1:${internalServer.address.port}/marker-direct-probe"
+            )
+            assertTrue(httpsLoopback.isFailure)
+            assertTrue(httpsLoopback.exceptionOrNull()?.message.orEmpty().contains("非公网"))
+
+            assertFalse("Direct loopback probe must not reach internalServer", directHit.get())
+            assertFalse("Redirect probe must not reach internalServer", redirectTargetHit.get())
+        } finally {
+            redirectServer.stop(0)
+            internalServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `fetchAndResolveConfig rejects 302 redirect to 127_0_0_1 without hitting internal server`() = runBlocking {
+        val redirectTargetHit = AtomicBoolean(false)
+        val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        internalServer.createContext("/marker-ssrf-probe") { exchange ->
+            redirectTargetHit.set(true)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        internalServer.start()
+
+        try {
+            val client = ProfileRepository.defaultHttpClient().newBuilder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.url.host == "sub.example.com") {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe")
+                            .body("".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    } else {
+                        chain.proceed(req)
+                    }
+                }
+                .build()
+
+            val repo = ProfileRepository(tempFolder.newFolder("repo_redirect_ssrf"), httpClient = client)
+            val result = repo.addProfile("redirect-to-loopback", "https://sub.example.com/start")
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("非公网"))
+            assertFalse("302 redirect to loopback must not reach internalServer", redirectTargetHit.get())
+        } finally {
+            internalServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `fetchAndResolveConfig rejects HTTPS to HTTP downgrade redirect`() = runBlocking {
+        val downgradeTargetHit = AtomicBoolean(false)
+        val client = ProfileRepository.defaultHttpClient().newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.scheme == "https" && req.url.host == "sub.example.com") {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "http://sub.example.com/downgrade.yaml")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                } else {
+                    downgradeTargetHit.set(true)
+                    chain.proceed(req)
+                }
+            }
+            .build()
+
+        val repo = ProfileRepository(tempFolder.newFolder("repo_downgrade"), httpClient = client)
+        val result = repo.addProfile("downgrade", "https://sub.example.com/start")
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("降级"))
+        assertFalse("Downgraded HTTP target must never be requested", downgradeTargetHit.get())
+    }
+
+    @Test
+    fun `fetchAndResolveConfig caps redirect hops and supports valid public HTTPS redirects`() = runBlocking {
+        val validYaml = """
+            mode: rule
+            proxies:
+              - name: NodeCDN
+                type: trojan
+                server: cdn.example.com
+                port: 443
+                password: secret
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeCDN, DIRECT]
+            rules:
+              - MATCH,Proxy
+        """.trimIndent()
+
+        val loopClient = ProfileRepository.defaultHttpClient().newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val hop = req.url.encodedPath.removePrefix("/hop/").toIntOrNull() ?: 0
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(302)
+                    .message("Found")
+                    .header("Location", "https://sub.example.com/hop/${hop + 1}")
+                    .body("".toResponseBody("text/plain".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val loopRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_cap"), httpClient = loopClient)
+        val capped = loopRepo.addProfile("too-many-hops", "https://sub.example.com/hop/0")
+        assertTrue(capped.isFailure)
+        assertTrue(capped.exceptionOrNull()?.message.orEmpty().contains("重定向次数过多"))
+
+        val hopsSeen = AtomicInteger(0)
+        val validRedirectClient = ProfileRepository.defaultHttpClient().newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                hopsSeen.incrementAndGet()
+                if (req.url.host == "sub.example.com") {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(301)
+                        .message("Moved Permanently")
+                        .header("Location", "https://cdn.example.com/final.yaml")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(validYaml.toResponseBody("text/yaml".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val validRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_ok"), httpClient = validRedirectClient)
+        val (_, created) = validRepo.addProfile("cdn-sub", "https://sub.example.com/sub").getOrThrow()
+        assertEquals(2, hopsSeen.get())
+        assertTrue(validRepo.readProfileYaml(created.id).contains("NodeCDN"))
+    }
+
+    @Test
+    fun `manifest and network security config restrict cleartext strictly to 127_0_0_1`() {
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml")
+        ).first { it.exists() }
+        val manifest = manifestFile.readText()
+        assertFalse(manifest.contains("android:usesCleartextTraffic=\"true\""))
+        assertTrue(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""))
+
+        val netSecFile = listOf(
+            File("src/main/res/xml/network_security_config.xml"),
+            File("app/src/main/res/xml/network_security_config.xml")
+        ).first { it.exists() }
+        val netSec = netSecFile.readText()
+        assertTrue(netSec.contains("<base-config cleartextTrafficPermitted=\"false\""))
+        assertTrue(netSec.contains("<domain-config cleartextTrafficPermitted=\"true\">"))
+        assertTrue(netSec.contains("<domain includeSubdomains=\"false\">127.0.0.1</domain>"))
+        assertFalse(netSec.contains("localhost"))
+        assertFalse(netSec.contains("certificates"))
     }
 }
