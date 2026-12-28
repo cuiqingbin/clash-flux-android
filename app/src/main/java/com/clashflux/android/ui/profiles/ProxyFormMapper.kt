@@ -30,6 +30,59 @@ internal fun defaultPortForType(type: String): Int = when (type.lowercase()) {
     else -> 443
 }
 
+internal enum class ProxyFormField {
+    SERVER,
+    PORT,
+    CREDENTIAL,
+    CIPHER,
+    ALTER_ID
+}
+
+/**
+ * Validates [input] and returns a field-keyed map of error messages (empty when valid).
+ */
+internal fun validateProxyFormInput(input: ProxyFormInput): Map<ProxyFormField, String> {
+    val errors = linkedMapOf<ProxyFormField, String>()
+    val cleanServer = input.server.trim()
+    val parsedPort = input.port.trim().toIntOrNull()
+    val cleanCredential = input.credential.trim()
+    val cleanCipher = input.cipher.trim()
+    val normalizedType = input.type.trim().lowercase()
+
+    if (cleanServer.isEmpty()) {
+        errors[ProxyFormField.SERVER] = "请输入服务器地址"
+    }
+    if (parsedPort == null || parsedPort !in 1..65535) {
+        errors[ProxyFormField.PORT] = "请输入 1 到 65535 之间的有效端口"
+    }
+
+    when (normalizedType) {
+        "vless", "vmess", "tuic" -> if (cleanCredential.isEmpty()) {
+            errors[ProxyFormField.CREDENTIAL] = "请输入节点的 UUID"
+        }
+        "ss" -> {
+            if (cleanCredential.isEmpty()) {
+                errors[ProxyFormField.CREDENTIAL] = "请输入节点的密码"
+            }
+            if (cleanCipher.isEmpty()) {
+                errors[ProxyFormField.CIPHER] = "请输入 Shadowsocks 加密方式"
+            }
+        }
+        "trojan", "hysteria2" -> if (cleanCredential.isEmpty()) {
+            errors[ProxyFormField.CREDENTIAL] = "请输入节点的密码"
+        }
+    }
+
+    if (normalizedType == "vmess") {
+        val rawAid = input.alterId.trim().ifEmpty { "0" }.toIntOrNull()
+        if (rawAid == null || rawAid < 0) {
+            errors[ProxyFormField.ALTER_ID] = "AlterId 必须为非负整数"
+        }
+    }
+
+    return errors
+}
+
 /**
  * Validates [input] and returns a clean deep-copied Clash proxy map ready for YAML persistence.
  */
@@ -37,44 +90,20 @@ internal fun buildEditedProxyMap(
     input: ProxyFormInput,
     initialProxy: Map<String, Any>?
 ): Result<MutableMap<String, Any>> {
+    val fieldErrors = validateProxyFormInput(input)
+    if (fieldErrors.isNotEmpty()) {
+        return Result.failure(IllegalArgumentException(fieldErrors.values.first()))
+    }
+
     val cleanServer = input.server.trim()
-    val parsedPort = input.port.trim().toIntOrNull()
+    val parsedPort = input.port.trim().toInt()
     val cleanCredential = input.credential.trim()
     val cleanSecondarySecret = input.secondarySecret.trim()
     val cleanUsername = input.username.trim()
     val cleanCipher = input.cipher.trim()
     val normalizedType = input.type.trim().lowercase()
-
-    if (cleanServer.isEmpty()) {
-        return Result.failure(IllegalArgumentException("请输入服务器地址"))
-    }
-    if (parsedPort == null || parsedPort !in 1..65535) {
-        return Result.failure(IllegalArgumentException("请输入 1 到 65535 之间的有效端口"))
-    }
-
-    when (normalizedType) {
-        "vless", "vmess", "tuic" -> if (cleanCredential.isEmpty()) {
-            return Result.failure(IllegalArgumentException("请输入节点的 UUID"))
-        }
-        "ss" -> {
-            if (cleanCredential.isEmpty()) {
-                return Result.failure(IllegalArgumentException("请输入节点的密码"))
-            }
-            if (cleanCipher.isEmpty()) {
-                return Result.failure(IllegalArgumentException("请输入 Shadowsocks 加密方式"))
-            }
-        }
-        "trojan", "hysteria2" -> if (cleanCredential.isEmpty()) {
-            return Result.failure(IllegalArgumentException("请输入节点的密码"))
-        }
-    }
-
     val parsedAlterId = if (normalizedType == "vmess") {
-        val rawAid = input.alterId.trim().ifEmpty { "0" }.toIntOrNull()
-        if (rawAid == null || rawAid < 0) {
-            return Result.failure(IllegalArgumentException("AlterId 必须为非负整数"))
-        }
-        rawAid
+        input.alterId.trim().ifEmpty { "0" }.toInt()
     } else {
         0
     }

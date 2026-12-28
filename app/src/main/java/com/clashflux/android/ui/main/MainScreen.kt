@@ -49,7 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.connections.ConnectionsScreen
 import com.clashflux.android.ui.dashboard.DashboardScreen
 import com.clashflux.android.ui.profiles.ProfilesScreen
@@ -170,21 +170,21 @@ fun MainScreen(
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
-                                    contentDescription = tab.label
+                                    contentDescription = null
                                 )
                             },
                             label = {
                                 Text(
                                     text = tab.label,
-                                    fontSize = 11.sp
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = VergePrimary,
-                                selectedTextColor = VergePrimary,
-                                indicatorColor = VergePrimary.copy(alpha = 0.15f),
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                unselectedIconColor = ClashFluxTheme.colors.mutedIcon,
+                                unselectedTextColor = ClashFluxTheme.colors.mutedText
                             )
                         )
                     }

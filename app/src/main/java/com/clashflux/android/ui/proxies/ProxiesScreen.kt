@@ -1,11 +1,9 @@
 package com.clashflux.android.ui.proxies
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,19 +27,33 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
-import com.clashflux.android.theme.StatusConnected
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.ContextMenuItem
 import com.clashflux.android.ui.components.LatencyBadge
+import com.clashflux.android.ui.components.LiveProgressIndicator
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
+import com.clashflux.android.ui.components.SearchField
+import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.copyToClipboard
+import com.clashflux.android.ui.components.minTouchTarget
+import com.clashflux.android.ui.components.semanticHeading
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
 
@@ -197,6 +209,12 @@ fun ProxiesScreen(
             buildProxyListRows(displayGroups, expandedMap, searchQuery)
         }
     }
+    val bulkTestingGroups = remember(displayGroups) {
+        displayGroups
+            .filter { group -> group.all.count { it.isTesting } > 1 }
+            .map { it.name }
+            .toSet()
+    }
     val allExpanded = groups.isNotEmpty() && groups.all { expandedMap[it.name] ?: true }
     val cardContainerColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
@@ -208,72 +226,78 @@ fun ProxiesScreen(
         ) {
             item(key = "proxies_header", contentType = "proxies_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "代理节点",
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = if (groups.isEmpty()) "暂无策略组" else "共 ${groups.size} 个策略组 (长按节点可快速创建规则)",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-                            )
-                        }
-
-                        if (groups.isNotEmpty()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { sortByDelay = !sortByDelay },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                                        contentDescription = "按延迟排序",
-                                        tint = if (sortByDelay) VergePrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val next = !allExpanded
-                                        groups.forEach { expandedMap[it.name] = next }
-                                    },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
-                                        contentDescription = if (allExpanded) "全部折叠" else "全部展开",
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                                    )
-                                }
-                            }
-                        }
+                    Column {
+                        Text(
+                            text = "代理节点",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semanticHeading()
+                        )
+                        Text(
+                            text = if (groups.isEmpty()) "暂无策略组" else "共 ${groups.size} 个策略组（点击「⋮」或长按节点可快速创建规则）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ClashFluxTheme.colors.mutedText
+                        )
                     }
 
                     if (groups.isNotEmpty()) {
-                        OutlinedTextField(
+                        ResponsiveChipGroup(
+                            horizontalSpacing = 8.dp,
+                            verticalSpacing = 6.dp
+                        ) {
+                            FilterChip(
+                                selected = sortByDelay,
+                                onClick = { sortByDelay = !sortByDelay },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.cd_sort_by_delay),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (sortByDelay) Icons.Default.Check else Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                )
+                            )
+
+                            OutlinedButton(
+                                onClick = {
+                                    val next = !allExpanded
+                                    groups.forEach { expandedMap[it.name] = next }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (allExpanded) R.string.cd_collapse_all_groups else R.string.cd_expand_all_groups
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
+                        SearchField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("搜索节点或策略组...", fontSize = 13.sp) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            label = "搜索节点或策略组",
+                            placeholder = "输入节点名称、协议或策略组..."
                         )
                     }
                 }
@@ -290,8 +314,8 @@ fun ProxiesScreen(
                     ) {
                         Text(
                             text = "暂无节点，请在「订阅」页面添加并选中配置",
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                            fontSize = 14.sp
+                            color = ClashFluxTheme.colors.mutedText,
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }
@@ -304,10 +328,11 @@ fun ProxiesScreen(
                             .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        LiveStatusText(
                             text = "未匹配到符合「$searchQuery」的策略组或节点",
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                            fontSize = 14.sp
+                            mode = LiveRegionMode.Polite,
+                            color = ClashFluxTheme.colors.mutedText,
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }
@@ -358,6 +383,7 @@ fun ProxiesScreen(
                             ProxyNodeItem(
                                 node = row.node,
                                 isSelected = row.isSelected,
+                                announceLatencyChanges = row.groupName !in bulkTestingGroups,
                                 onClick = { onSelectNode(row.groupName, row.node.name) },
                                 onLongClick = { selectedNodeMenu = Pair(row.groupName, row.node) },
                                 onTestDelay = { onTestNodeDelay(row.groupName, row.node.name) }
@@ -368,7 +394,7 @@ fun ProxiesScreen(
             }
         }
 
-        // Long-press Context Menu for Proxy Node
+        // Context Menu for Proxy Node
         if (selectedNodeMenu != null) {
             val (groupName, node) = selectedNodeMenu!!
             ModalBottomSheet(
@@ -384,16 +410,16 @@ fun ProxiesScreen(
                 ) {
                     Text(
                         text = node.name,
-                        fontSize = 18.sp,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClashFluxTheme.colors.mutedText
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -414,7 +440,7 @@ fun ProxiesScreen(
                         icon = Icons.Default.CheckCircle,
                         title = "切换至此节点",
                         subtitle = "设置「$groupName」当前使用此节点",
-                        tint = StatusConnected,
+                        tint = ClashFluxTheme.colors.statusConnected,
                         onClick = {
                             onSelectNode(groupName, node.name)
                             selectedNodeMenu = null
@@ -489,6 +515,7 @@ private fun ProxyGroupHeaderRow(
         targetValue = if (row.isExpanded) 180f else 0f,
         label = "chevronRotation"
     )
+    val isGroupTesting = group.all.any { it.isTesting }
     val headerShape = if (row.hasVisibleNodes) {
         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     } else {
@@ -506,6 +533,10 @@ private fun ProxyGroupHeaderRow(
     } else {
         Modifier.border(1.dp, borderColor, headerShape)
     }
+    val expandClickLabel = stringResource(
+        if (row.isExpanded) R.string.cd_proxy_group_collapse else R.string.cd_proxy_group_expand,
+        group.name
+    )
 
     Box(
         modifier = Modifier
@@ -514,83 +545,108 @@ private fun ProxyGroupHeaderRow(
             .clip(headerShape)
             .background(containerColor)
             .then(borderModifier)
-            .clickable(onClick = onToggleExpand)
             .padding(
                 start = 16.dp,
-                top = 16.dp,
-                end = 16.dp,
-                bottom = if (row.hasVisibleNodes) 12.dp else 16.dp
+                top = 12.dp,
+                end = 8.dp,
+                bottom = if (row.hasVisibleNodes) 12.dp else 12.dp
             )
     ) {
+        // Non-overlapping expand toggle & delay test button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                    .semantics {
+                        stateDescription = if (row.isExpanded) "已展开" else "已折叠"
+                    }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = expandClickLabel,
+                        onClick = onToggleExpand
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    ResponsiveHeaderRow(
+                        leading = {
+                            Text(
+                                text = group.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = group.type,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ClashFluxTheme.colors.mutedText
+                                )
+                            }
+                        },
+                        spacing = 6.dp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = group.name,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        text = "当前: ${group.now}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = group.type,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "当前: ${group.now}",
-                    fontSize = 12.sp,
-                    color = VergePrimary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val isGroupTesting = group.all.any { it.isTesting }
-                IconButton(
-                    onClick = onTestGroupDelay,
-                    enabled = !isGroupTesting,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    if (isGroupTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = VergePrimary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Speed,
-                            contentDescription = "Test Delay",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
 
                 Icon(
                     imageVector = Icons.Default.ExpandMore,
-                    contentDescription = "Expand",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    contentDescription = null,
+                    tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier
                         .size(24.dp)
                         .rotate(rotationState)
                 )
+            }
+
+            // Test all nodes in group button (default 48dp touch target)
+            IconButton(
+                onClick = onTestGroupDelay,
+                enabled = !isGroupTesting
+            ) {
+                if (isGroupTesting) {
+                    LiveProgressIndicator(
+                        stateDescriptionText = stringResource(
+                            R.string.cd_loading_group_delay,
+                            group.name
+                        ),
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = stringResource(
+                            R.string.cd_proxy_group_test_delay,
+                            group.name
+                        ),
+                        tint = ClashFluxTheme.colors.mutedIcon,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -659,78 +715,93 @@ private fun Modifier.proxyCardSectionBorder(
         drawLine(color = color, start = Offset(right, 0f), end = Offset(right, size.height), strokeWidth = strokePx)
     }
 }
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProxyNodeItem(
+internal fun ProxyNodeItem(
     node: ProxyNode,
     isSelected: Boolean,
+    announceLatencyChanges: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onTestDelay: () -> Unit
 ) {
     val backgroundColor = if (isSelected) {
-        VergePrimary.copy(alpha = 0.12f)
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
     } else {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     }
+    val selectLabel = stringResource(R.string.cd_proxy_node_select, node.name)
+    val moreOptionsLabel = stringResource(R.string.cd_proxy_node_more_options, node.name)
+    val testDelayLabel = stringResource(R.string.cd_proxy_node_test_delay, node.name)
 
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(backgroundColor)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .background(backgroundColor),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .weight(1f)
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                .semantics {
+                    selected = isSelected
+                    stateDescription = if (isSelected) "已选中" else "未选中"
+                }
+                .accessibleCardClickAndLongPress(
+                    onClickLabel = selectLabel,
+                    onLongClickLabel = moreOptionsLabel,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Selected",
-                        tint = VergePrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-
-                Column {
-                    Text(
-                        text = node.name,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) VergePrimary else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = node.type.uppercase(),
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    )
-                }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Column {
+                Text(
+                    text = node.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = node.type.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ClashFluxTheme.colors.mutedText
+                )
+            }
+        }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
             LatencyBadge(
                 delay = node.delay,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onTestDelay() },
-                isTesting = node.isTesting
+                isTesting = node.isTesting,
+                announceChanges = announceLatencyChanges,
+                onClick = onTestDelay,
+                onClickLabel = testDelayLabel
             )
+
+            IconButton(onClick = onLongClick) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = moreOptionsLabel,
+                    tint = ClashFluxTheme.colors.mutedIcon,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

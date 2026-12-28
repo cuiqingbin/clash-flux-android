@@ -103,4 +103,34 @@ class EditProxiesHelperTest {
         assertFalse(openSocks.containsKey("password"))
         assertFalse(openSocks.containsKey("username"))
     }
+
+    @Test
+    fun validateProxyFormInput_returnsFieldSpecificErrorsForInvalidFields() {
+        val ssErrors = validateProxyFormInput(
+            ProxyFormInput(
+                name = "Broken SS",
+                type = "ss",
+                server = " ",
+                port = "70000",
+                credential = "",
+                cipher = ""
+            )
+        )
+        assertTrue(ssErrors.containsKey(ProxyFormField.SERVER))
+        assertTrue(ssErrors.containsKey(ProxyFormField.PORT))
+        assertTrue(ssErrors.containsKey(ProxyFormField.CREDENTIAL))
+        assertTrue(ssErrors.containsKey(ProxyFormField.CIPHER))
+
+        val vmessErrors = validateProxyFormInput(
+            ProxyFormInput(
+                name = "Broken VMess",
+                type = "vmess",
+                server = "example.com",
+                port = "443",
+                credential = "uuid-ok",
+                alterId = "-1"
+            )
+        )
+        assertEquals(setOf(ProxyFormField.ALTER_ID), vmessErrors.keys)
+    }
 }

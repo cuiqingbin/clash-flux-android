@@ -2,7 +2,6 @@ package com.clashflux.android.ui.connections
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,17 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,22 +40,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.TrafficDownload
-import com.clashflux.android.theme.TrafficUpload
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleTouchTargetBox
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
+import com.clashflux.android.ui.components.SearchField
+import com.clashflux.android.ui.components.TrafficDirection
+import com.clashflux.android.ui.components.TrafficDirectionCounter
+import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.copyToClipboard
+import com.clashflux.android.ui.components.minTouchTarget
+import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -152,62 +156,66 @@ fun ConnectionsScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "连接详情与日志",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "活动连接: ${connections.size} 个 · 内核日志: ${logs.size} 条",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (activeTab == 1) {
+        ResponsiveHeaderRow(
+            leading = {
+                Column {
+                    Text(
+                        text = "连接详情与日志",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.semanticHeading()
+                    )
+                    Text(
+                        text = "活动连接: ${connections.size} 个 · 内核日志: ${logs.size} 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClashFluxTheme.colors.mutedText
+                    )
+                }
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (activeTab == 1) {
+                        IconButton(
+                            onClick = {
+                                if (isLogPaused) {
+                                    isLogPaused = false
+                                } else {
+                                    pausedLogsSnapshot = logs
+                                    isLogPaused = true
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = stringResource(
+                                    if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
+                                ),
+                                tint = if (isLogPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
-                            if (isLogPaused) {
-                                isLogPaused = false
+                            if (activeTab == 0) {
+                                onCloseAll()
                             } else {
-                                pausedLogsSnapshot = logs
-                                isLogPaused = true
+                                pausedLogsSnapshot = emptyList()
+                                onClearLogs()
                             }
                         }
                     ) {
                         Icon(
-                            imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (isLogPaused) "恢复滚动" else "暂停日志",
-                            tint = if (isLogPaused) Color(0xFFF59E0B) else VergePrimary
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = stringResource(
+                                if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
+                            ),
+                            tint = ClashFluxTheme.colors.danger
                         )
                     }
                 }
-                IconButton(
-                    onClick = {
-                        if (activeTab == 0) {
-                            onCloseAll()
-                        } else {
-                            pausedLogsSnapshot = emptyList()
-                            onClearLogs()
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteSweep,
-                        contentDescription = "Clear List",
-                        tint = Color(0xFFEF4444)
-                    )
-                }
             }
-        }
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -216,7 +224,8 @@ fun ConnectionsScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                .padding(4.dp),
+                .padding(4.dp)
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val tabs = listOf(
@@ -228,23 +237,24 @@ fun ConnectionsScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
                         .clip(RoundedCornerShape(9.dp))
                         .background(
-                            if (isSelected) VergePrimary else Color.Transparent
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
                         )
-                        .semantics {
-                            role = Role.Tab
-                            selected = isSelected
-                        }
-                        .clickable { selectTab(index) }
-                        .padding(vertical = 8.dp),
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { selectTab(index) }
+                        )
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = title,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else ClashFluxTheme.colors.mutedText
                     )
                 }
             }
@@ -252,28 +262,15 @@ fun ConnectionsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedTextField(
+        SearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = {
-                Text(
-                    text = if (activeTab == 0) "搜索域名、应用、IP、规则或出站节点..." else "搜索日志关键字、域名或规则...",
-                    fontSize = 13.sp
-                )
-            },
-            leadingIcon = {
-                Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
+            label = if (activeTab == 0) "搜索连接记录" else "搜索实时日志",
+            placeholder = if (activeTab == 0) {
+                "搜索域名、应用、IP、规则或出站节点..."
+            } else {
+                "搜索日志关键字、域名或规则..."
+            }
         )
 
         if (activeTab == 1) {
@@ -287,41 +284,55 @@ fun ConnectionsScreen(
             ) {
                 Text(
                     text = "内核日志:",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ClashFluxTheme.colors.mutedText
                 )
-                SettingsRepository.VALID_LOG_LEVELS.forEach { level ->
-                    val active = currentLogLevel.equals(level, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (active) VergePrimary.copy(alpha = 0.16f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                Row(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsRepository.VALID_LOG_LEVELS.forEach { level ->
+                        val active = currentLogLevel.equals(level, ignoreCase = true)
+                        AccessibleTouchTargetBox(
+                            modifier = Modifier.selectable(
+                                selected = active,
+                                role = Role.Tab,
+                                onClick = { onLogLevelChange(level) }
                             )
-                            .border(
-                                width = 1.dp,
-                                color = if (active) VergePrimary.copy(alpha = 0.45f) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { onLogLevelChange(level) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = level.uppercase(),
-                            fontSize = 10.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) VergePrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = level.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
+                                )
+                            }
+                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val levels = listOf(
                     "ALL" to "全部",
@@ -332,31 +343,34 @@ fun ConnectionsScreen(
                 )
                 levels.forEach { (key, label) ->
                     val active = selectedLogLevel == key
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (active) VergePrimary.copy(alpha = 0.16f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (active) VergePrimary.copy(alpha = 0.45f) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .semantics {
-                                role = Role.Tab
-                                selected = active
-                            }
-                            .clickable { selectedLogLevel = key }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) VergePrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    AccessibleTouchTargetBox(
+                        modifier = Modifier.selectable(
+                            selected = active,
+                            role = Role.Tab,
+                            onClick = { selectedLogLevel = key }
                         )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
+                            )
+                        }
                     }
                 }
             }
@@ -372,46 +386,41 @@ fun ConnectionsScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    LiveStatusText(
                         text = if (searchQuery.isEmpty()) "暂无连接记录（访问网页后将实时显示）" else "未匹配到相关连接",
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                        fontSize = 14.sp
+                        mode = LiveRegionMode.Polite,
+                        color = ClashFluxTheme.colors.mutedText,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             } else {
                 val activeDown = filteredConnections.sumOf { it.first.download }
                 val activeUp = filteredConnections.sumOf { it.first.upload }
-                Row(
+                ResponsiveHeaderRow(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                         .padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "当前 ${filteredConnections.size} 条 · 长按复制",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    leading = {
                         Text(
-                            text = "↓ ${TrafficStats.formatBytes(activeDown)}",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TrafficDownload
+                            text = "当前 ${filteredConnections.size} 条 · 点击复制或长按",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ClashFluxTheme.colors.mutedText
                         )
-                        Text(
-                            text = "↑ ${TrafficStats.formatBytes(activeUp)}",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TrafficUpload
-                        )
+                    },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TrafficDirectionCounter(
+                                direction = TrafficDirection.DOWNLOAD,
+                                valueText = TrafficStats.formatBytes(activeDown)
+                            )
+                            TrafficDirectionCounter(
+                                direction = TrafficDirection.UPLOAD,
+                                valueText = TrafficStats.formatBytes(activeUp)
+                            )
+                        }
                     }
-                }
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -451,29 +460,11 @@ fun ConnectionsScreen(
             }
         } else {
             if (isLogPaused) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                        .clickable { isLogPaused = false }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "日志流已暂停 (${displayedLogs.size} 条快照 · 长按日志可复制)",
-                        fontSize = 11.sp,
-                        color = Color(0xFFD97706),
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "点击恢复",
-                        fontSize = 11.sp,
-                        color = VergePrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                WarningBanner(
+                    message = "日志流已暂停 (${displayedLogs.size} 条快照 · 点击复制按钮或长按日志可复制)",
+                    actionLabel = "点击恢复",
+                    onBannerClick = { isLogPaused = false }
+                )
                 Spacer(modifier = Modifier.height(8.dp))
             }
             if (filteredLogs.isEmpty()) {
@@ -483,10 +474,11 @@ fun ConnectionsScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    LiveStatusText(
                         text = if (searchQuery.isEmpty()) "暂无内核日志记录" else "未匹配到相关日志",
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                        fontSize = 14.sp
+                        mode = LiveRegionMode.Polite,
+                        color = ClashFluxTheme.colors.mutedText,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             } else {

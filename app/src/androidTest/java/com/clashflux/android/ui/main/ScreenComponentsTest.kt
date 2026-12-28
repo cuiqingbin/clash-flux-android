@@ -1,7 +1,20 @@
 package com.clashflux.android.ui.main
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsToggleable
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,8 +24,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.unit.dp
 import com.clashflux.android.data.AppSettings
+import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyGroup
@@ -20,8 +34,18 @@ import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.ProxyNode
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.connections.ConnectionsScreen
 import com.clashflux.android.ui.dashboard.DashboardScreen
+import com.clashflux.android.ui.dashboard.HERO_STATIC_CONNECTED_ALPHA
+import com.clashflux.android.ui.dashboard.HERO_STATIC_IDLE_ALPHA
+import com.clashflux.android.ui.dashboard.HERO_STATIC_SCALE
+import com.clashflux.android.ui.dashboard.HeroConnectionCard
+import com.clashflux.android.ui.dashboard.rememberHeroPulse
+import com.clashflux.android.ui.profiles.EditProfileFileDialog
+import com.clashflux.android.ui.profiles.EditProfileInfoDialog
+import com.clashflux.android.ui.profiles.EditProxiesDialog
+import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfilesScreen
 import com.clashflux.android.ui.proxies.ProxiesScreen
 import com.clashflux.android.ui.settings.SettingsScreen
@@ -60,7 +84,7 @@ class ScreenComponentsTest {
         assertEquals(0, toggleCount)
 
         // Clicking the dedicated power orb toggles connection
-        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        composeTestRule.onNodeWithContentDescription("开启 VPN 连接").performClick()
         assertEquals(1, toggleCount)
 
         composeTestRule.onNodeWithText("Default").performScrollTo().assertIsDisplayed()
@@ -103,9 +127,9 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("更新全部").performClick()
         assertEquals(1, updateAllClicks)
 
-        composeTestRule.onNodeWithContentDescription("Add Profile").performClick()
+        composeTestRule.onNodeWithContentDescription("添加订阅配置").performClick()
         composeTestRule.onNodeWithText("添加订阅配置").assertIsDisplayed()
-        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64")
+        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64 *")
             .performTextInput("https://example.com/bad")
 
         composeTestRule.onNodeWithText("添加并导入").performClick()
@@ -183,17 +207,17 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("JP-02").assertDoesNotExist()
 
         // Search auto-expands matching group
-        composeTestRule.onNodeWithText("搜索节点或策略组...").performTextInput("JP-02")
+        composeTestRule.onNodeWithText("搜索节点或策略组").performTextInput("JP-02")
         composeTestRule.onNodeWithText("JP-02").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Clear").performClick()
+        composeTestRule.onNodeWithContentDescription("清空搜索").performClick()
 
         // Expand back
         composeTestRule.onNodeWithText("Proxy").performClick()
         composeTestRule.onNodeWithText("HK-01").assertIsDisplayed()
 
         // Sort toggle and delay callbacks
-        composeTestRule.onNodeWithContentDescription("按延迟排序").performClick()
-        composeTestRule.onNodeWithContentDescription("Test Delay").performClick()
+        composeTestRule.onNodeWithText("按延迟排序").performClick()
+        composeTestRule.onNodeWithContentDescription("测试策略组 Proxy 延迟").performClick()
         assertEquals("Proxy", testedGroup)
 
         composeTestRule.onNodeWithText("35 ms").performClick()
@@ -294,5 +318,301 @@ class ScreenComponentsTest {
 
         composeTestRule.onNodeWithText("实时日志 (0)").performClick()
         composeTestRule.onNodeWithText("实时日志 (0)").assertIsDisplayed()
+    }
+
+    @Test
+    fun heroConnectionCard_reducedMotionRendersStaticHaloAndHandlesPowerClick() {
+        var toggleCount = 0
+        var connectedPulse: Pair<Float, Float>? = null
+        var connectingPulse: Pair<Float, Float>? = null
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                connectedPulse = rememberHeroPulse(
+                    isConnected = true,
+                    isConnecting = false,
+                    reducedMotion = true
+                )
+                connectingPulse = rememberHeroPulse(
+                    isConnected = false,
+                    isConnecting = true,
+                    reducedMotion = true
+                )
+                HeroConnectionCard(
+                    status = ConnectionStatus.Connected,
+                    isConnected = true,
+                    isConnecting = false,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    connectedDurationSeconds = 42L,
+                    onToggleConnection = { toggleCount++ },
+                    onNavigateToProxies = {},
+                    reducedMotion = true
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_CONNECTED_ALPHA, connectedPulse)
+        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_IDLE_ALPHA, connectingPulse)
+        composeTestRule.onNodeWithText("已连接").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
+        assertEquals(1, toggleCount)
+    }
+
+    @Test
+    fun heroConnectionCard_pulseSettlesWithinFiveSecondsAndHandlesPowerClick() {
+        var toggleCount = 0
+        var latestPulse: Pair<Float, Float>? = null
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                latestPulse = rememberHeroPulse(
+                    isConnected = true,
+                    isConnecting = false,
+                    reducedMotion = false
+                )
+                HeroConnectionCard(
+                    status = ConnectionStatus.Connected,
+                    isConnected = true,
+                    isConnecting = false,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    connectedDurationSeconds = 12L,
+                    onToggleConnection = { toggleCount++ },
+                    onNavigateToProxies = {},
+                    reducedMotion = false
+                )
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(5000L)
+        composeTestRule.waitForIdle()
+        val settledPulse = checkNotNull(latestPulse)
+        assertEquals(HERO_STATIC_SCALE, settledPulse.first, 0.001f)
+        assertEquals(HERO_STATIC_CONNECTED_ALPHA, settledPulse.second, 0.001f)
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
+        assertEquals(1, toggleCount)
+    }
+
+    @Test
+    fun segmentedModeSelector_exposesTabRoleSelectionAnd48dpHeight() {
+        var selectedMode = ProxyMode.Rule
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                SegmentedModeSelector(
+                    selectedMode = selectedMode,
+                    onModeSelected = { selectedMode = it }
+                )
+            }
+        }
+
+        val ruleTab = composeTestRule.onNodeWithText("规则")
+        ruleTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        ruleTab.assertIsSelected()
+        ruleTab.assertHeightIsAtLeast(48.dp)
+
+        val globalTab = composeTestRule.onNodeWithText("全局")
+        globalTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        globalTab.assertIsNotSelected()
+        globalTab.assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun dashboardScreen_exposesHeadingsSwitchSemanticsAndNodeChipTouchTarget() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                DashboardScreen(
+                    status = ConnectionStatus.Connected,
+                    currentSpeed = TrafficStats(0, 0),
+                    speedHistory = emptyList(),
+                    selectedMode = ProxyMode.Rule,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    onToggleConnection = {},
+                    onModeSelected = {},
+                    onNavigateToProxies = {},
+                    onNavigateToProfiles = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接")
+            .assertIsToggleable()
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+
+        composeTestRule.onNodeWithText("代理转发模式")
+            .performScrollTo()
+            .assert(isHeading())
+        composeTestRule.onNodeWithText("实时速率与流量监控")
+            .performScrollTo()
+            .assert(isHeading())
+    }
+
+    @Test
+    fun proxiesScreen_exposesHeadingToggleSortExpansionSelectionAnd48dpTargets() {
+        val groups = listOf(
+            ProxyGroup(
+                name = "Proxy",
+                type = "select",
+                now = "HK-01",
+                all = listOf(
+                    ProxyNode(name = "HK-01", type = "vless", delay = 35),
+                    ProxyNode(name = "JP-02", type = "trojan", delay = 80)
+                )
+            )
+        )
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ProxiesScreen(
+                    groups = groups,
+                    activeProfileId = "p1",
+                    onSelectNode = { _, _ -> },
+                    onTestGroupDelay = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("代理节点").assert(isHeading())
+
+        composeTestRule.onNodeWithText("按延迟排序")
+            .assertIsNotSelected()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        composeTestRule.onNodeWithContentDescription("测试策略组 Proxy 延迟")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        composeTestRule.onNodeWithText("HK-01", useUnmergedTree = false)
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+
+        composeTestRule.onNodeWithText("JP-02", useUnmergedTree = false)
+            .assertIsNotSelected()
+            .assertHeightIsAtLeast(48.dp)
+
+        composeTestRule.onNodeWithContentDescription("延迟 35 毫秒")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun settingsScreen_exposesHeadingsMergedSwitchesAnd48dpRows() {
+        val settings = AppSettings(
+            mixedPort = 7890,
+            httpPort = 7891,
+            socksPort = 7892,
+            startOnBoot = true,
+            logLevel = "info"
+        )
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                SettingsScreen(
+                    settings = settings,
+                    onNavigateToPerAppProxy = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("系统设置").assert(isHeading())
+        composeTestRule.onNodeWithText("移动端特化功能").assert(isHeading())
+
+        composeTestRule.onNodeWithText("开机自启连接")
+            .performScrollTo()
+            .assertIsToggleable()
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assertHeightIsAtLeast(48.dp)
+
+        composeTestRule.onNodeWithText("混合端口 (Mixed Port)")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun customDialogs_exposePaneTitleSemantics() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditProfileInfoDialog(
+                    initialName = "Test",
+                    initialUrl = "https://example.com",
+                    onDismiss = {},
+                    onSave = { _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑配置信息")
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun editFileDialog_exposesPaneTitleSemantics() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditProfileFileDialog(
+                    profileName = "Test",
+                    initialContent = "port: 7890",
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑文件")
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun editProxiesAndRulesDialogs_exposePaneTitleAnd48dpIconButtons() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditProxiesDialog(
+                    profileName = "Test",
+                    initialProxies = listOf(
+                        mapOf("name" to "HK-01", "type" to "vless", "server" to "1.1.1.1", "port" to 443)
+                    ),
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑节点")
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("编辑节点 HK-01")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithContentDescription("删除节点 HK-01")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun editRulesDialog_exposesPaneTitleAnd48dpDeleteButton() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditRulesDialog(
+                    profileName = "Test",
+                    initialRules = listOf(
+                        ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT")
+                    ),
+                    availablePolicies = listOf("DIRECT", "PROXY"),
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑规则")
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("删除规则 example.com")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
     }
 }
