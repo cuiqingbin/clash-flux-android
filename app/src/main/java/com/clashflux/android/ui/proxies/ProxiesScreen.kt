@@ -1,8 +1,8 @@
 package com.clashflux.android.ui.proxies
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,12 +18,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
@@ -38,11 +46,118 @@ import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SearchField
-import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
+
+internal sealed interface ProxyListRow {
+    val key: String
+    val contentType: String
+
+    data class GroupHeader(
+        override val key: String,
+        val group: ProxyGroup,
+        val isExpanded: Boolean,
+        val hasVisibleNodes: Boolean,
+        val isFirstGroup: Boolean
+    ) : ProxyListRow {
+        override val contentType: String = "proxy_group_header"
+    }
+
+    data class NodeRow(
+        override val key: String,
+        val groupName: String,
+        val node: ProxyNode,
+        val isSelected: Boolean,
+        val isFirstInGroup: Boolean,
+        val isLastInGroup: Boolean
+    ) : ProxyListRow {
+        override val contentType: String = "proxy_node_row"
+    }
+}
+
+internal fun filterAndSortProxyGroups(
+    groups: List<ProxyGroup>,
+    searchQuery: String,
+    sortByDelay: Boolean
+): List<ProxyGroup> {
+    val query = searchQuery.trim()
+    return groups.mapNotNull { group ->
+        val matchingNodes = if (query.isEmpty() || group.name.contains(query, ignoreCase = true)) {
+            group.all
+        } else {
+            group.all.filter { node ->
+                node.name.contains(query, ignoreCase = true) ||
+                    node.type.contains(query, ignoreCase = true)
+            }
+        }
+        if (query.isNotEmpty() && !group.name.contains(query, ignoreCase = true) && matchingNodes.isEmpty()) {
+            null
+        } else {
+            val sortedNodes = if (sortByDelay) {
+                matchingNodes.sortedWith(
+                    compareBy<ProxyNode> { node ->
+                        val d = node.delay
+                        if (d != null && d > 0) d else Int.MAX_VALUE
+                    }.thenBy { it.name }
+                )
+            } else {
+                matchingNodes
+            }
+            group.copy(all = sortedNodes)
+        }
+    }
+}
+
+internal fun buildProxyListRows(
+    displayGroups: List<ProxyGroup>,
+    expandedMap: Map<String, Boolean>,
+    searchQuery: String
+): List<ProxyListRow> {
+    val forceExpand = searchQuery.isNotBlank()
+    val rows = ArrayList<ProxyListRow>()
+    val groupKeyCounts = HashMap<String, Int>()
+
+    displayGroups.forEachIndexed { groupIndex, group ->
+        val groupOccurrence = (groupKeyCounts[group.name] ?: 0) + 1
+        groupKeyCounts[group.name] = groupOccurrence
+        val groupKeyPrefix = if (groupOccurrence == 1) group.name else "${group.name}#$groupOccurrence"
+        val isExpanded = if (forceExpand) true else (expandedMap[group.name] ?: true)
+        val hasVisibleNodes = isExpanded && group.all.isNotEmpty()
+
+        rows.add(
+            ProxyListRow.GroupHeader(
+                key = "group:$groupKeyPrefix",
+                group = group,
+                isExpanded = isExpanded,
+                hasVisibleNodes = hasVisibleNodes,
+                isFirstGroup = groupIndex == 0
+            )
+        )
+
+        if (hasVisibleNodes) {
+            val nodeKeyCounts = HashMap<String, Int>()
+            val lastIdx = group.all.lastIndex
+            group.all.forEachIndexed { nodeIndex, node ->
+                val nodeOccurrence = (nodeKeyCounts[node.name] ?: 0) + 1
+                nodeKeyCounts[node.name] = nodeOccurrence
+                val nodeKey = "node:$groupKeyPrefix:${node.name}#$nodeOccurrence"
+                rows.add(
+                    ProxyListRow.NodeRow(
+                        key = nodeKey,
+                        groupName = group.name,
+                        node = node,
+                        isSelected = node.name == group.now,
+                        isFirstInGroup = nodeIndex == 0,
+                        isLastInGroup = nodeIndex == lastIdx
+                    )
+                )
+            }
+        }
+    }
+    return rows
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,43 +196,29 @@ fun ProxiesScreen(
     var ruleCreationTargetNode by rememberSaveable { mutableStateOf<String?>(null) }
 
     val displayGroups = remember(groups, searchQuery, sortByDelay) {
-        val query = searchQuery.trim()
-        groups.mapNotNull { group ->
-            val matchingNodes = if (query.isEmpty() || group.name.contains(query, ignoreCase = true)) {
-                group.all
-            } else {
-                group.all.filter { node ->
-                    node.name.contains(query, ignoreCase = true) ||
-                        node.type.contains(query, ignoreCase = true)
-                }
-            }
-            if (query.isNotEmpty() && !group.name.contains(query, ignoreCase = true) && matchingNodes.isEmpty()) {
-                null
-            } else {
-                val sortedNodes = if (sortByDelay) {
-                    matchingNodes.sortedWith(
-                        compareBy<ProxyNode> { node ->
-                            val d = node.delay
-                            if (d != null && d > 0) d else Int.MAX_VALUE
-                        }.thenBy { it.name }
-                    )
-                } else {
-                    matchingNodes
-                }
-                group.copy(all = sortedNodes)
-            }
+        filterAndSortProxyGroups(groups, searchQuery, sortByDelay)
+    }
+    val bulkTestingGroups = remember(displayGroups) {
+        displayGroups
+            .filter { group -> group.all.count { it.isTesting } > 1 }
+            .map { it.name }
+            .toSet()
+    }
+    val flatRows by remember(displayGroups, searchQuery, expandedMap) {
+        derivedStateOf {
+            buildProxyListRows(displayGroups, expandedMap, searchQuery)
         }
     }
     val allExpanded = groups.isNotEmpty() && groups.all { expandedMap[it.name] ?: true }
+    val cardContainerColor = MaterialTheme.colorScheme.surface
+    val cardBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp)
         ) {
-            item {
+            item(key = "proxies_header", contentType = "proxies_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column {
                         Text(
@@ -196,11 +297,12 @@ fun ProxiesScreen(
             }
 
             if (groups.isEmpty()) {
-                item {
+                item(key = "proxies_empty", contentType = "proxies_empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
+                            .padding(top = 16.dp, bottom = 48.dp)
+                            .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -211,11 +313,12 @@ fun ProxiesScreen(
                     }
                 }
             } else if (displayGroups.isEmpty()) {
-                item {
+                item(key = "proxies_search_empty", contentType = "proxies_empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
+                            .padding(top = 16.dp, bottom = 48.dp)
+                            .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         LiveStatusText(
@@ -228,124 +331,56 @@ fun ProxiesScreen(
                 }
             }
 
-            items(displayGroups, key = { it.name }) { group ->
-                val isExpanded = if (searchQuery.isNotBlank()) true else (expandedMap[group.name] ?: true)
-                val rotationState by animateFloatAsState(
-                    targetValue = if (isExpanded) 180f else 0f,
-                    label = "chevronRotation"
-                )
-                val testingCount = group.all.count { it.isTesting }
-                val isGroupTesting = testingCount > 0
-                val isBulkGroupTesting = testingCount > 1
+            items(
+                items = flatRows,
+                key = { it.key },
+                contentType = { it.contentType }
+            ) { row ->
+                when (row) {
+                    is ProxyListRow.GroupHeader -> {
+                        ProxyGroupHeaderRow(
+                            row = row,
+                            containerColor = cardContainerColor,
+                            borderColor = cardBorderColor,
+                            onToggleExpand = { expandedMap[row.group.name] = !row.isExpanded },
+                            onTestGroupDelay = { onTestGroupDelay(row.group.name) }
+                        )
+                    }
 
-                VergeCard(modifier = Modifier.fillMaxWidth()) {
-                    // Group Header
-                    ResponsiveHeaderRow(
-                        modifier = Modifier.clickable { expandedMap[group.name] = !isExpanded },
-                        leading = {
-                            Column {
-                                ResponsiveHeaderRow(
-                                    leading = {
-                                        Text(
-                                            text = group.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    trailing = {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = group.type,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
-                                            )
-                                        }
-                                    },
-                                    spacing = 6.dp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "当前: ${group.now}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = VergePrimary,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        trailing = {
-                            // Test all nodes in group button
-                            IconButton(
-                                onClick = { onTestGroupDelay(group.name) },
-                                enabled = !isGroupTesting,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                if (isGroupTesting) {
-                                    LiveProgressIndicator(
-                                        stateDescriptionText = stringResource(
-                                            R.string.cd_loading_group_delay,
-                                            group.name
-                                        ),
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = VergePrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Speed,
-                                        contentDescription = stringResource(
-                                            R.string.cd_proxy_group_test_delay,
-                                            group.name
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-
-                            Icon(
-                                imageVector = Icons.Default.ExpandMore,
-                                contentDescription = stringResource(
-                                    if (isExpanded) R.string.cd_proxy_group_collapse else R.string.cd_proxy_group_expand,
-                                    group.name
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .rotate(rotationState)
-                            )
+                    is ProxyListRow.NodeRow -> {
+                        val nodeShape = if (row.isLastInGroup) {
+                            RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                        } else {
+                            RectangleShape
                         }
-                    )
-
-                    // Collapsible Node List
-                    AnimatedVisibility(visible = isExpanded) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            group.all.forEach { node ->
-                                val isSelected = node.name == group.now
-
-                                ProxyNodeItem(
-                                    node = node,
-                                    isSelected = isSelected,
-                                    announceLatencyChanges = !isBulkGroupTesting,
-                                    onClick = { onSelectNode(group.name, node.name) },
-                                    onLongClick = { selectedNodeMenu = Pair(group.name, node) },
-                                    onTestDelay = { onTestNodeDelay(group.name, node.name) }
+                                .clip(nodeShape)
+                                .background(cardContainerColor)
+                                .proxyCardSectionBorder(
+                                    color = cardBorderColor,
+                                    cornerRadius = 20.dp,
+                                    roundTop = false,
+                                    roundBottom = row.isLastInGroup,
+                                    drawTop = false,
+                                    drawBottom = row.isLastInGroup
                                 )
-                            }
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = if (row.isFirstInGroup) 0.dp else 8.dp,
+                                    bottom = if (row.isLastInGroup) 16.dp else 0.dp
+                                )
+                        ) {
+                            ProxyNodeItem(
+                                node = row.node,
+                                isSelected = row.isSelected,
+                                announceLatencyChanges = row.groupName !in bulkTestingGroups,
+                                onClick = { onSelectNode(row.groupName, row.node.name) },
+                                onLongClick = { selectedNodeMenu = Pair(row.groupName, row.node) },
+                                onTestDelay = { onTestNodeDelay(row.groupName, row.node.name) }
+                            )
                         }
                     }
                 }
@@ -460,6 +495,202 @@ fun ProxiesScreen(
     }
 }
 
+@Composable
+private fun ProxyGroupHeaderRow(
+    row: ProxyListRow.GroupHeader,
+    containerColor: Color,
+    borderColor: Color,
+    onToggleExpand: () -> Unit,
+    onTestGroupDelay: () -> Unit
+) {
+    val group = row.group
+    val rotationState by animateFloatAsState(
+        targetValue = if (row.isExpanded) 180f else 0f,
+        label = "chevronRotation"
+    )
+    val isGroupTesting = group.all.any { it.isTesting }
+    val headerShape = if (row.hasVisibleNodes) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    } else {
+        RoundedCornerShape(20.dp)
+    }
+    val borderModifier = if (row.hasVisibleNodes) {
+        Modifier.proxyCardSectionBorder(
+            color = borderColor,
+            cornerRadius = 20.dp,
+            roundTop = true,
+            roundBottom = false,
+            drawTop = true,
+            drawBottom = false
+        )
+    } else {
+        Modifier.border(1.dp, borderColor, headerShape)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp)
+            .clip(headerShape)
+            .background(containerColor)
+            .then(borderModifier)
+            .clickable(onClick = onToggleExpand)
+            .padding(
+                start = 16.dp,
+                top = 16.dp,
+                end = 16.dp,
+                bottom = if (row.hasVisibleNodes) 12.dp else 16.dp
+            )
+    ) {
+        ResponsiveHeaderRow(
+            leading = {
+                Column {
+                    ResponsiveHeaderRow(
+                        leading = {
+                            Text(
+                                text = group.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = group.type,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                                )
+                            }
+                        },
+                        spacing = 6.dp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "当前: ${group.now}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VergePrimary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            trailing = {
+                IconButton(
+                    onClick = onTestGroupDelay,
+                    enabled = !isGroupTesting,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    if (isGroupTesting) {
+                        LiveProgressIndicator(
+                            stateDescriptionText = stringResource(
+                                R.string.cd_loading_group_delay,
+                                group.name
+                            ),
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = VergePrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Speed,
+                            contentDescription = stringResource(
+                                R.string.cd_proxy_group_test_delay,
+                                group.name
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = stringResource(
+                        if (row.isExpanded) R.string.cd_proxy_group_collapse else R.string.cd_proxy_group_expand,
+                        group.name
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .rotate(rotationState)
+                )
+            }
+        )
+    }
+}
+
+private fun Modifier.proxyCardSectionBorder(
+    color: Color,
+    cornerRadius: Dp,
+    roundTop: Boolean,
+    roundBottom: Boolean,
+    drawTop: Boolean,
+    drawBottom: Boolean,
+    strokeWidth: Dp = 1.dp
+): Modifier = drawWithContent {
+    drawContent()
+    val strokePx = strokeWidth.toPx()
+    val halfStroke = strokePx / 2f
+    val left = halfStroke
+    val top = halfStroke
+    val right = size.width - halfStroke
+    val bottom = size.height - halfStroke
+    val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+
+    if (drawTop && roundTop) {
+        val path = Path().apply {
+            moveTo(left, size.height)
+            lineTo(left, top + r)
+            arcTo(
+                rect = Rect(left, top, left + 2 * r, top + 2 * r),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false
+            )
+            lineTo(right - r, top)
+            arcTo(
+                rect = Rect(right - 2 * r, top, right, top + 2 * r),
+                startAngleDegrees = 270f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false
+            )
+            lineTo(right, size.height)
+        }
+        drawPath(path = path, color = color, style = Stroke(width = strokePx))
+    } else if (drawBottom && roundBottom) {
+        val path = Path().apply {
+            moveTo(left, 0f)
+            lineTo(left, bottom - r)
+            arcTo(
+                rect = Rect(left, bottom - 2 * r, left + 2 * r, bottom),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false
+            )
+            lineTo(right - r, bottom)
+            arcTo(
+                rect = Rect(right - 2 * r, bottom - 2 * r, right, bottom),
+                startAngleDegrees = 90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false
+            )
+            lineTo(right, 0f)
+        }
+        drawPath(path = path, color = color, style = Stroke(width = strokePx))
+    } else {
+        drawLine(color = color, start = Offset(left, 0f), end = Offset(left, size.height), strokeWidth = strokePx)
+        drawLine(color = color, start = Offset(right, 0f), end = Offset(right, size.height), strokeWidth = strokePx)
+    }
+}
 @Composable
 internal fun ProxyNodeItem(
     node: ProxyNode,

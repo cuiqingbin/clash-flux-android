@@ -285,6 +285,7 @@ internal fun AddProfileDialog(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var dialogError by remember { mutableStateOf<String?>(null) }
+    val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -329,6 +330,12 @@ internal fun AddProfileDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val urlError = if (isInsecureHttpUrl) {
+                    "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
+                } else {
+                    dialogError
+                }
+
                 ValidatedTextField(
                     value = url,
                     onValueChange = {
@@ -337,8 +344,8 @@ internal fun AddProfileDialog(
                     },
                     label = "订阅 URL / 节点链接 / Base64",
                     required = true,
-                    placeholder = "支持 HTTP(S)、vless://、vmess:// 等",
-                    errorMessage = dialogError,
+                    placeholder = "支持 HTTPS、vless://、vmess:// 等",
+                    errorMessage = urlError,
                     enabled = !isAdding,
                     singleLine = false,
                     maxLines = 4,
@@ -357,15 +364,6 @@ internal fun AddProfileDialog(
                         }
                     }
                 )
-
-                if (url.trim().startsWith("http://", ignoreCase = true)) {
-                    Text(
-                        text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
-                        fontSize = 11.sp,
-                        color = Color(0xFFD97706),
-                        lineHeight = 15.sp
-                    )
-                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -429,7 +427,7 @@ internal fun AddProfileDialog(
                         }
                     }
                 },
-                enabled = url.isNotBlank() && !isAdding
+                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isAdding
             ) {
                 if (isAdding) {
                     CircularProgressIndicator(

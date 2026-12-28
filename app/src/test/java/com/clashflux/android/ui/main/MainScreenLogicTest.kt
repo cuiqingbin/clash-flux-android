@@ -1,0 +1,73 @@
+package com.clashflux.android.ui.main
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MainScreenLogicTest {
+
+    @Test
+    fun shouldMonitorConnections_trueOnlyForStartedVisibleConnectionsRecordsSubTab() {
+        assertTrue(
+            shouldMonitorConnections(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_RECORDS
+            )
+        )
+    }
+
+    @Test
+    fun shouldMonitorConnections_falseForDashboardAndOtherTabs() {
+        val nonConnectionsTabs = listOf(
+            VergeTab.Dashboard,
+            VergeTab.Proxies,
+            VergeTab.Profiles,
+            VergeTab.Settings
+        )
+        nonConnectionsTabs.forEach { tab ->
+            assertFalse(
+                "Expected monitoring disabled on $tab",
+                shouldMonitorConnections(
+                    isLifecycleStarted = true,
+                    inPerAppProxyScreen = false,
+                    currentTab = tab,
+                    connectionsSubTab = CONNECTIONS_SUB_TAB_RECORDS
+                )
+            )
+        }
+    }
+
+    @Test
+    fun shouldMonitorConnections_falseOnLogsSubTab() {
+        assertFalse(
+            shouldMonitorConnections(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_LOGS
+            )
+        )
+    }
+
+    @Test
+    fun shouldMonitorConnections_falseWhenBackgroundedOrInPerAppProxyOverlay() {
+        assertFalse(
+            shouldMonitorConnections(
+                isLifecycleStarted = false,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_RECORDS
+            )
+        )
+        assertFalse(
+            shouldMonitorConnections(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = true,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_RECORDS
+            )
+        )
+    }
+}
