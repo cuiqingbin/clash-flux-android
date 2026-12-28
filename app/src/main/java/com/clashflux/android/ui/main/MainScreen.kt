@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.ui.connections.ConnectionsScreen
@@ -63,6 +65,19 @@ enum class VergeTab(val label: String, val icon: ImageVector) {
     Settings("设置", Icons.Default.Settings)
 }
 
+internal const val CONNECTIONS_SUB_TAB_RECORDS = 0
+internal const val CONNECTIONS_SUB_TAB_LOGS = 1
+
+internal fun shouldMonitorConnections(
+    isLifecycleStarted: Boolean,
+    inPerAppProxyScreen: Boolean,
+    currentTab: VergeTab,
+    connectionsSubTab: Int
+): Boolean = isLifecycleStarted &&
+    !inPerAppProxyScreen &&
+    currentTab == VergeTab.Connections &&
+    connectionsSubTab == CONNECTIONS_SUB_TAB_RECORDS
+
 @Composable
 fun MainScreen(
     modifier: Modifier = Modifier,
@@ -70,29 +85,7 @@ fun MainScreen(
 ) {
     var currentTab by rememberSaveable { mutableStateOf(VergeTab.Dashboard) }
     var inPerAppProxyScreen by rememberSaveable { mutableStateOf(false) }
-
-    val status by viewModel.status.collectAsStateWithLifecycle()
-    val speed by viewModel.currentSpeed.collectAsStateWithLifecycle()
-    val sessionTraffic by viewModel.sessionTraffic.collectAsStateWithLifecycle()
-    val totalTraffic by viewModel.totalTraffic.collectAsStateWithLifecycle()
-    val connectedDurationSeconds by viewModel.connectedDurationSeconds.collectAsStateWithLifecycle()
-    val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
-    val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
-    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
-    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
-    val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
-    val connections by viewModel.connections.collectAsStateWithLifecycle()
-    val logs by viewModel.logs.collectAsStateWithLifecycle()
-    val busyProfileIds by viewModel.busyProfileIds.collectAsStateWithLifecycle()
-    val isAddingProfile by viewModel.isAddingProfile.collectAsStateWithLifecycle()
-    val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsStateWithLifecycle()
-    val appliedRouteSnapshot by viewModel.appliedRouteSnapshot.collectAsStateWithLifecycle()
-    val hasPendingVpnRestart by viewModel.hasPendingVpnRestart.collectAsStateWithLifecycle()
-
-    val currentProfileName = profiles.find { it.isSelected }?.name ?: ""
-    val primaryGroup = com.clashflux.android.core.YamlProxyGroupParser.selectPrimaryGroup(groups)
-    val currentNodeName = primaryGroup?.now ?: ""
-    val currentNodeDelay = primaryGroup?.all?.find { it.name == currentNodeName }?.delay ?: -1
+    var connectionsSubTab by rememberSaveable { mutableIntStateOf(CONNECTIONS_SUB_TAB_RECORDS) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -109,9 +102,13 @@ fun MainScreen(
             viewModel.setConnectionsMonitoringActive(false)
         }
     }
-    LaunchedEffect(isLifecycleStarted, currentTab, inPerAppProxyScreen) {
-        val active = isLifecycleStarted && !inPerAppProxyScreen &&
-            (currentTab == VergeTab.Dashboard || currentTab == VergeTab.Connections)
+    LaunchedEffect(isLifecycleStarted, currentTab, inPerAppProxyScreen, connectionsSubTab) {
+        val active = shouldMonitorConnections(
+            isLifecycleStarted = isLifecycleStarted,
+            inPerAppProxyScreen = inPerAppProxyScreen,
+            currentTab = currentTab,
+            connectionsSubTab = connectionsSubTab
+        )
         viewModel.setConnectionsMonitoringActive(active)
     }
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
@@ -141,7 +138,7 @@ fun MainScreen(
     }
 
     val handleToggleConnection = {
-        when (status) {
+        when (viewModel.status.value) {
             ConnectionStatus.Connected, ConnectionStatus.Connecting -> viewModel.stopVpnService()
             ConnectionStatus.Disconnected -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -201,16 +198,8 @@ fun MainScreen(
                 .padding(innerPadding)
         ) {
             if (inPerAppProxyScreen) {
-                PerAppProxyScreen(
-                    settings = settings,
-                    isVpnRunning = status == ConnectionStatus.Connected,
-                    appliedPerAppMode = appliedRouteSnapshot?.perAppMode,
-                    appliedPerAppPackages = appliedRouteSnapshot?.perAppPackages,
-                    onModeChange = { viewModel.setPerAppMode(it) },
-                    onTogglePackage = { viewModel.togglePerAppPackage(it) },
-                    onSetPackages = { viewModel.setPerAppPackages(it) },
-                    onHideSystemAppsChange = { viewModel.setHideSystemApps(it) },
-                    onRestartVpn = { viewModel.restartVpnIfRunning() },
+                PerAppProxyRoute(
+                    viewModel = viewModel,
                     onNavigateBack = { inPerAppProxyScreen = false }
                 )
             } else {
@@ -220,94 +209,213 @@ fun MainScreen(
                     label = "tabTransition"
                 ) { tab ->
                     when (tab) {
-                        VergeTab.Dashboard -> DashboardScreen(
-                            status = status,
-                            currentSpeed = speed,
-                            speedHistory = speedHistory,
-                            selectedMode = mode,
-                            currentProfileName = currentProfileName,
-                            currentNodeName = currentNodeName,
+                        VergeTab.Dashboard -> DashboardRoute(
+                            viewModel = viewModel,
                             onToggleConnection = handleToggleConnection,
-                            onModeSelected = { viewModel.setProxyMode(it) },
                             onNavigateToProxies = { currentTab = VergeTab.Proxies },
-                            onNavigateToProfiles = { currentTab = VergeTab.Profiles },
-                            sessionTraffic = sessionTraffic,
-                            totalTraffic = totalTraffic,
-                            connectedDurationSeconds = connectedDurationSeconds,
-                            currentNodeDelay = currentNodeDelay
+                            onNavigateToProfiles = { currentTab = VergeTab.Profiles }
                         )
 
-                        VergeTab.Proxies -> ProxiesScreen(
-                            groups = groups,
-                            onSelectNode = { groupName, nodeName ->
-                                viewModel.selectNode(groupName, nodeName)
-                            },
-                            onTestGroupDelay = { groupName ->
-                                viewModel.testGroupDelay(groupName)
-                            },
-                            onTestNodeDelay = { groupName, nodeName ->
-                                viewModel.testNodeDelay(groupName, nodeName)
-                            },
-                            currentProfileName = currentProfileName,
-                            activeProfileId = profiles.find { it.isSelected }?.id,
-                            loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
-                            onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) }
+                        VergeTab.Proxies -> ProxiesRoute(viewModel = viewModel)
+
+                        VergeTab.Profiles -> ProfilesRoute(viewModel = viewModel)
+
+                        VergeTab.Connections -> ConnectionsRoute(
+                            viewModel = viewModel,
+                            selectedTab = connectionsSubTab,
+                            onSelectTab = { connectionsSubTab = it }
                         )
 
-                        VergeTab.Profiles -> ProfilesScreen(
-                            profiles = profiles,
-                            onSelectProfile = { viewModel.selectProfile(it) },
-                            onUpdateProfile = { viewModel.updateProfile(it) },
-                            onDeleteProfile = { viewModel.deleteProfile(it) },
-                            onAddProfile = { name, url -> viewModel.addProfile(name, url) },
-                            onImportLocalProfile = { name, yaml -> viewModel.importLocalProfile(name, yaml) },
-                            onUpdateAllProfiles = { viewModel.updateAllRemoteProfiles() },
-                            busyProfileIds = busyProfileIds,
-                            isAddingProfile = isAddingProfile,
-                            onEditProfileInfo = { id, name, url -> viewModel.editProfileInfo(id, name, url) },
-                            loadProfileYaml = { viewModel.loadProfileYaml(it) },
-                            onSaveProfileYaml = { id, content -> viewModel.saveProfileYaml(id, content) },
-                            hasProfileBackup = { viewModel.hasProfileBackup(it) },
-                            onRestoreProfileBackup = { viewModel.restoreProfileBackup(it) },
-                            loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
-                            onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) },
-                            loadProfileProxies = { viewModel.loadProfileProxies(it) },
-                            onSaveProfileProxies = { id, proxiesList -> viewModel.saveProfileProxies(id, proxiesList) }
-                        )
-
-                        VergeTab.Connections -> ConnectionsScreen(
-                            connections = connections,
-                            onCloseAll = { viewModel.closeAllConnections() },
-                            onCloseConnection = { viewModel.closeConnection(it) },
-                            logs = logs,
-                            currentLogLevel = settings.logLevel,
-                            onLogLevelChange = { viewModel.setLogLevel(it) },
-                            onClearLogs = { viewModel.clearLogs() }
-                        )
-
-                        VergeTab.Settings -> SettingsScreen(
-                            settings = settings,
-                            onNavigateToPerAppProxy = { inPerAppProxyScreen = true },
-                            isVpnRunning = status == ConnectionStatus.Connected,
-                            hasPendingVpnRestart = hasPendingVpnRestart,
-                            isUpdatingGeo = isUpdatingGeo,
-                            onStartOnBootChange = { viewModel.setStartOnBoot(it) },
-                            onBypassLanChange = { viewModel.setBypassLan(it) },
-                            onAutoUpdateProfilesChange = { viewModel.setAutoUpdateProfiles(it) },
-                            onAllowLanChange = { viewModel.setAllowLan(it) },
-                            onIpv6Change = { viewModel.setIpv6Enabled(it) },
-                            onLogLevelChange = { viewModel.setLogLevel(it) },
-                            onSaveProxyPorts = { mixed, http, socks ->
-                                viewModel.setProxyPorts(mixed, http, socks)
-                            },
-                            onUpdateGeoDatabase = { viewModel.updateGeoDatabase() },
-                            onThemeModeChange = { viewModel.setThemeMode(it) },
-                            onDynamicColorChange = { viewModel.setDynamicColor(it) },
-                            onRestartVpn = { viewModel.restartVpnIfRunning() }
+                        VergeTab.Settings -> SettingsRoute(
+                            viewModel = viewModel,
+                            onNavigateToPerAppProxy = { inPerAppProxyScreen = true }
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DashboardRoute(
+    viewModel: MainViewModel,
+    onToggleConnection: () -> Unit,
+    onNavigateToProxies: () -> Unit,
+    onNavigateToProfiles: () -> Unit
+) {
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val speed by viewModel.currentSpeed.collectAsStateWithLifecycle()
+    val sessionTraffic by viewModel.sessionTraffic.collectAsStateWithLifecycle()
+    val totalTraffic by viewModel.totalTraffic.collectAsStateWithLifecycle()
+    val connectedDurationSeconds by viewModel.connectedDurationSeconds.collectAsStateWithLifecycle()
+    val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
+    val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
+
+    val currentProfileName = remember(profiles) {
+        profiles.find { it.isSelected }?.name ?: ""
+    }
+    val primaryGroup = remember(groups) {
+        YamlProxyGroupParser.selectPrimaryGroup(groups)
+    }
+    val currentNodeName = remember(primaryGroup) {
+        primaryGroup?.now ?: ""
+    }
+    val currentNodeDelay = remember(primaryGroup, currentNodeName) {
+        primaryGroup?.all?.find { it.name == currentNodeName }?.delay ?: -1
+    }
+
+    DashboardScreen(
+        status = status,
+        currentSpeed = speed,
+        speedHistory = speedHistory,
+        selectedMode = mode,
+        currentProfileName = currentProfileName,
+        currentNodeName = currentNodeName,
+        onToggleConnection = onToggleConnection,
+        onModeSelected = { viewModel.setProxyMode(it) },
+        onNavigateToProxies = onNavigateToProxies,
+        onNavigateToProfiles = onNavigateToProfiles,
+        sessionTraffic = sessionTraffic,
+        totalTraffic = totalTraffic,
+        connectedDurationSeconds = connectedDurationSeconds,
+        currentNodeDelay = currentNodeDelay
+    )
+}
+
+@Composable
+private fun ProxiesRoute(viewModel: MainViewModel) {
+    val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+
+    val activeProfile = remember(profiles) {
+        profiles.find { it.isSelected }
+    }
+    val currentProfileName = activeProfile?.name ?: ""
+    val activeProfileId = activeProfile?.id
+
+    ProxiesScreen(
+        groups = groups,
+        onSelectNode = { groupName, nodeName ->
+            viewModel.selectNode(groupName, nodeName)
+        },
+        onTestGroupDelay = { groupName ->
+            viewModel.testGroupDelay(groupName)
+        },
+        onTestNodeDelay = { groupName, nodeName ->
+            viewModel.testNodeDelay(groupName, nodeName)
+        },
+        currentProfileName = currentProfileName,
+        activeProfileId = activeProfileId,
+        loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
+        onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) }
+    )
+}
+
+@Composable
+private fun ProfilesRoute(viewModel: MainViewModel) {
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val busyProfileIds by viewModel.busyProfileIds.collectAsStateWithLifecycle()
+    val isAddingProfile by viewModel.isAddingProfile.collectAsStateWithLifecycle()
+
+    ProfilesScreen(
+        profiles = profiles,
+        onSelectProfile = { viewModel.selectProfile(it) },
+        onUpdateProfile = { viewModel.updateProfile(it) },
+        onDeleteProfile = { viewModel.deleteProfile(it) },
+        onAddProfile = { name, url -> viewModel.addProfile(name, url) },
+        onImportLocalProfile = { name, yaml -> viewModel.importLocalProfile(name, yaml) },
+        onUpdateAllProfiles = { viewModel.updateAllRemoteProfiles() },
+        busyProfileIds = busyProfileIds,
+        isAddingProfile = isAddingProfile,
+        onEditProfileInfo = { id, name, url -> viewModel.editProfileInfo(id, name, url) },
+        loadProfileYaml = { viewModel.loadProfileYaml(it) },
+        onSaveProfileYaml = { id, content -> viewModel.saveProfileYaml(id, content) },
+        hasProfileBackup = { viewModel.hasProfileBackup(it) },
+        onRestoreProfileBackup = { viewModel.restoreProfileBackup(it) },
+        loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
+        onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) },
+        loadProfileProxies = { viewModel.loadProfileProxies(it) },
+        onSaveProfileProxies = { id, proxiesList -> viewModel.saveProfileProxies(id, proxiesList) }
+    )
+}
+
+@Composable
+private fun ConnectionsRoute(
+    viewModel: MainViewModel,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    val connections by viewModel.connections.collectAsStateWithLifecycle()
+    val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+
+    ConnectionsScreen(
+        connections = connections,
+        onCloseAll = { viewModel.closeAllConnections() },
+        onCloseConnection = { viewModel.closeConnection(it) },
+        logs = logs,
+        currentLogLevel = settings.logLevel,
+        onLogLevelChange = { viewModel.setLogLevel(it) },
+        onClearLogs = { viewModel.clearLogs() },
+        selectedTab = selectedTab,
+        onSelectTab = onSelectTab
+    )
+}
+
+@Composable
+private fun SettingsRoute(
+    viewModel: MainViewModel,
+    onNavigateToPerAppProxy: () -> Unit
+) {
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val hasPendingVpnRestart by viewModel.hasPendingVpnRestart.collectAsStateWithLifecycle()
+    val isUpdatingGeo by viewModel.isUpdatingGeo.collectAsStateWithLifecycle()
+
+    SettingsScreen(
+        settings = settings,
+        onNavigateToPerAppProxy = onNavigateToPerAppProxy,
+        isVpnRunning = status == ConnectionStatus.Connected,
+        hasPendingVpnRestart = hasPendingVpnRestart,
+        isUpdatingGeo = isUpdatingGeo,
+        onStartOnBootChange = { viewModel.setStartOnBoot(it) },
+        onBypassLanChange = { viewModel.setBypassLan(it) },
+        onAutoUpdateProfilesChange = { viewModel.setAutoUpdateProfiles(it) },
+        onAllowLanChange = { viewModel.setAllowLan(it) },
+        onIpv6Change = { viewModel.setIpv6Enabled(it) },
+        onLogLevelChange = { viewModel.setLogLevel(it) },
+        onSaveProxyPorts = { mixed, http, socks ->
+            viewModel.setProxyPorts(mixed, http, socks)
+        },
+        onUpdateGeoDatabase = { viewModel.updateGeoDatabase() },
+        onThemeModeChange = { viewModel.setThemeMode(it) },
+        onDynamicColorChange = { viewModel.setDynamicColor(it) },
+        onRestartVpn = { viewModel.restartVpnIfRunning() }
+    )
+}
+
+@Composable
+private fun PerAppProxyRoute(
+    viewModel: MainViewModel,
+    onNavigateBack: () -> Unit
+) {
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val appliedRouteSnapshot by viewModel.appliedRouteSnapshot.collectAsStateWithLifecycle()
+
+    PerAppProxyScreen(
+        settings = settings,
+        isVpnRunning = status == ConnectionStatus.Connected,
+        appliedPerAppMode = appliedRouteSnapshot?.perAppMode,
+        appliedPerAppPackages = appliedRouteSnapshot?.perAppPackages,
+        onModeChange = { viewModel.setPerAppMode(it) },
+        onTogglePackage = { viewModel.togglePerAppPackage(it) },
+        onSetPackages = { viewModel.setPerAppPackages(it) },
+        onHideSystemAppsChange = { viewModel.setHideSystemApps(it) },
+        onRestartVpn = { viewModel.restartVpnIfRunning() },
+        onNavigateBack = onNavigateBack
+    )
 }
