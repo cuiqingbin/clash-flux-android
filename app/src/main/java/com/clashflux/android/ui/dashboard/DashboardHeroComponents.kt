@@ -38,15 +38,19 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.theme.VergeAccent
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.theme.VergePrimaryDark
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ResponsiveChipGroup
 
 @Composable
 private fun rememberHeroPulse(active: Boolean): Pair<Float, Float> {
@@ -154,25 +158,25 @@ internal fun HeroConnectionCard(
                     .weight(1f)
                     .padding(end = 12.dp)
             ) {
-                Text(
+                LiveStatusText(
                     text = when (status) {
                         ConnectionStatus.Connected -> "已连接"
                         ConnectionStatus.Connecting -> "正在连接..."
                         ConnectionStatus.Disconnecting -> "正在断开..."
                         ConnectionStatus.Disconnected -> "点击开启代理"
                     },
-                    fontSize = 24.sp,
+                    mode = LiveRegionMode.Polite,
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isConnected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    letterSpacing = (-0.3).sp
+                    color = if (isConnected) Color.White else MaterialTheme.colorScheme.onSurface
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 if (isConnected) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ResponsiveChipGroup(
+                        horizontalSpacing = 8.dp,
+                        verticalSpacing = 6.dp
                     ) {
                         Row(
                             modifier = Modifier
@@ -190,8 +194,7 @@ internal fun HeroConnectionCard(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = formatDuration(connectedDurationSeconds),
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
@@ -207,10 +210,10 @@ internal fun HeroConnectionCard(
                             ) {
                                 Text(
                                     text = currentNodeName,
-                                    fontSize = 11.sp,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
                                     color = Color.White,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -223,9 +226,9 @@ internal fun HeroConnectionCard(
                         } else {
                             "轻触右侧按钮立即启动代理"
                         },
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -271,9 +274,15 @@ internal fun HeroConnectionCard(
                         .clickable { onToggleConnection() },
                     contentAlignment = Alignment.Center
                 ) {
+                    val powerButtonDescription = when (status) {
+                        ConnectionStatus.Connected -> stringResource(R.string.cd_vpn_disconnect)
+                        ConnectionStatus.Connecting -> stringResource(R.string.cd_vpn_connecting)
+                        ConnectionStatus.Disconnecting -> stringResource(R.string.cd_vpn_disconnecting)
+                        ConnectionStatus.Disconnected -> stringResource(R.string.cd_vpn_connect)
+                    }
                     Icon(
                         imageVector = Icons.Default.PowerSettingsNew,
-                        contentDescription = "Toggle Connection",
+                        contentDescription = powerButtonDescription,
                         tint = if (isConnected) VergePrimaryDark else Color.White,
                         modifier = Modifier.size(32.dp)
                     )

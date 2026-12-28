@@ -6,8 +6,7 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,9 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,16 +53,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.StatusConnected
+import com.clashflux.android.theme.ClashFluxThemeDefaults
 import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.ui.components.LiveProgressIndicator
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
+import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.readClipboardText
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,7 +81,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ProfileCardItem(
     profile: Profile,
@@ -78,12 +90,16 @@ internal fun ProfileCardItem(
     onDelete: () -> Unit,
     onShowMenu: () -> Unit
 ) {
+    val extendedColors = ClashFluxThemeDefaults.colors
     val borderColor = if (profile.isSelected) VergePrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    val moreOptionsDesc = stringResource(R.string.cd_profile_more_options, profile.name)
 
     VergeCard(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(
+            .accessibleCardClickAndLongPress(
+                onClickLabel = "使用此配置",
+                onLongClickLabel = moreOptionsDesc,
                 onClick = onSelect,
                 onLongClick = onShowMenu
             ),
@@ -101,8 +117,8 @@ internal fun ProfileCardItem(
                 if (profile.isSelected) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Active",
-                        tint = StatusConnected,
+                        contentDescription = stringResource(R.string.cd_profile_active, profile.name),
+                        tint = extendedColors.statusConnected,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -134,7 +150,8 @@ internal fun ProfileCardItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onUpdate, enabled = !isUpdating) {
                     if (isUpdating) {
-                        CircularProgressIndicator(
+                        LiveProgressIndicator(
+                            stateDescriptionText = stringResource(R.string.cd_profile_update, profile.name),
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = VergePrimary
@@ -142,7 +159,7 @@ internal fun ProfileCardItem(
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "Update",
+                            contentDescription = stringResource(R.string.cd_profile_update, profile.name),
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             modifier = Modifier.size(20.dp)
                         )
@@ -152,7 +169,7 @@ internal fun ProfileCardItem(
                 IconButton(onClick = onShowMenu) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More Options",
+                        contentDescription = moreOptionsDesc,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -161,7 +178,7 @@ internal fun ProfileCardItem(
                 IconButton(onClick = onDelete, enabled = !isUpdating) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Delete",
+                        contentDescription = stringResource(R.string.cd_profile_delete, profile.name),
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -170,17 +187,53 @@ internal fun ProfileCardItem(
         }
 
         if (profile.totalBytes > 0) {
+            val isHighUsage = profile.progress > 0.85f
+            val usagePercent = (profile.progress * 100f).toInt().coerceIn(0, 100)
+            val quotaDescription = if (isHighUsage) {
+                stringResource(R.string.cd_profile_quota_high, usagePercent)
+            } else {
+                stringResource(R.string.cd_profile_quota_normal, usagePercent)
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                        if (isHighUsage) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(extendedColors.latencyBad.copy(alpha = 0.14f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = extendedColors.latencyBad,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.label_high_usage),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = extendedColors.latencyBad
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "总量: ${TrafficStats.formatBytes(profile.totalBytes)}",
                         fontSize = 12.sp,
@@ -193,8 +246,9 @@ internal fun ProfileCardItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = if (profile.progress > 0.85f) Color(0xFFEF4444) else VergePrimary,
+                        .clip(RoundedCornerShape(3.dp))
+                        .semantics { contentDescription = quotaDescription },
+                    color = if (isHighUsage) extendedColors.latencyBad else VergePrimary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
@@ -254,7 +308,14 @@ internal fun AddProfileDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "添加订阅配置", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                RequiredFieldLegend()
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -268,15 +329,18 @@ internal fun AddProfileDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                ValidatedTextField(
                     value = url,
                     onValueChange = {
                         url = it
                         dialogError = null
                     },
+                    label = "订阅 URL / 节点链接 / Base64",
+                    required = true,
+                    placeholder = "支持 HTTP(S)、vless://、vmess:// 等",
+                    errorMessage = dialogError,
                     enabled = !isAdding,
-                    label = { Text("订阅 URL / 节点链接 / Base64") },
-                    placeholder = { Text("支持 HTTP(S)、vless://、vmess:// 等") },
+                    singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
@@ -285,7 +349,10 @@ internal fun AddProfileDialog(
                                 url = ""
                                 dialogError = null
                             }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear")
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = stringResource(R.string.cd_clear_input)
+                                )
                             }
                         }
                     }
@@ -297,15 +364,6 @@ internal fun AddProfileDialog(
                         fontSize = 11.sp,
                         color = Color(0xFFD97706),
                         lineHeight = 15.sp
-                    )
-                }
-
-                if (dialogError != null) {
-                    Text(
-                        text = dialogError.orEmpty(),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
-                        lineHeight = 16.sp
                     )
                 }
 
@@ -331,7 +389,7 @@ internal fun AddProfileDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.ContentPaste,
-                            contentDescription = "Paste",
+                            contentDescription = null,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -346,7 +404,7 @@ internal fun AddProfileDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Description,
-                            contentDescription = "Import Local File",
+                            contentDescription = null,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -467,14 +525,19 @@ internal fun <T, R> ProfileAsyncEditorHost(
             title = { Text(if (loadError != null) "加载失败" else "请稍候") },
             text = {
                 if (loadError != null) {
-                    Text(
+                    LiveStatusText(
                         text = loadError.orEmpty(),
+                        mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 13.sp
                     )
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        LiveProgressIndicator(
+                            stateDescriptionText = loadingMessage,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(loadingMessage, fontSize = 14.sp)
                     }

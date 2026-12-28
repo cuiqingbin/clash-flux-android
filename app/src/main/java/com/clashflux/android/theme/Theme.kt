@@ -11,12 +11,54 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+
+@Immutable
+data class ClashFluxExtendedColors(
+    val trafficDownload: Color,
+    val trafficUpload: Color,
+    val statusConnected: Color,
+    val latencyGood: Color,
+    val latencyMedium: Color,
+    val latencyBad: Color,
+    val latencyTimeout: Color
+)
+
+private val DarkExtendedColors = ClashFluxExtendedColors(
+    trafficDownload = TrafficDownload,
+    trafficUpload = TrafficUpload,
+    statusConnected = StatusConnected,
+    latencyGood = LatencyGood,
+    latencyMedium = LatencyMedium,
+    latencyBad = LatencyBad,
+    latencyTimeout = LatencyTimeout
+)
+
+private val LightExtendedColors = ClashFluxExtendedColors(
+    trafficDownload = TrafficDownloadLight,
+    trafficUpload = TrafficUploadLight,
+    statusConnected = StatusConnectedLight,
+    latencyGood = LatencyGoodLight,
+    latencyMedium = LatencyMediumLight,
+    latencyBad = LatencyBadLight,
+    latencyTimeout = LatencyTimeoutLight
+)
+
+val LocalClashFluxColors = staticCompositionLocalOf { LightExtendedColors }
+
+object ClashFluxThemeDefaults {
+    val colors: ClashFluxExtendedColors
+        @Composable
+        get() = LocalClashFluxColors.current
+}
 
 private val DarkColorScheme = darkColorScheme(
     primary = VergePrimary,
@@ -58,6 +100,7 @@ fun ClashFluxTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -69,11 +112,13 @@ fun ClashFluxTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalClashFluxColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }
 
 @Composable

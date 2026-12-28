@@ -173,13 +173,13 @@ fun MainScreen(
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
-                                    contentDescription = tab.label
+                                    contentDescription = null
                                 )
                             },
                             label = {
                                 Text(
                                     text = tab.label,
-                                    fontSize = 11.sp
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(

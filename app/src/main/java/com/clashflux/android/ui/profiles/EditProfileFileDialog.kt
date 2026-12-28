@@ -14,14 +14,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.clashflux.android.R
 import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ValidatedTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -110,12 +115,16 @@ fun EditProfileFileDialog(
                     }
 
                     IconButton(onClick = onDismiss, enabled = !isSaving) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.cd_close_dialog)
+                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val displayError = validationError ?: saveError
                 if (inReadOnlyPreview) {
                     Row(
                         modifier = Modifier
@@ -166,14 +175,28 @@ fun EditProfileFileDialog(
                             )
                         }
                     }
+
+                    if (!displayError.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LiveStatusText(
+                            text = displayError,
+                            mode = LiveRegionMode.Assertive,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
                 } else {
                     // Text Editor
-                    OutlinedTextField(
+                    ValidatedTextField(
                         value = content,
                         onValueChange = {
                             content = it
                             validationError = null
                         },
+                        label = "YAML 配置内容",
+                        placeholder = "YAML 配置文件内容...",
+                        errorMessage = displayError,
+                        singleLine = false,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -181,19 +204,7 @@ fun EditProfileFileDialog(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             lineHeight = 17.sp
-                        ),
-                        isError = validationError != null,
-                        placeholder = { Text("YAML 配置文件内容...") }
-                    )
-                }
-
-                val displayError = validationError ?: saveError
-                if (!displayError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = displayError,
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
+                        )
                     )
                 }
 

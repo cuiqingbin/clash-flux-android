@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -26,7 +28,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ValidatedTextField
 
 @Composable
 internal fun EditProxyPortsDialog(
@@ -59,53 +62,61 @@ internal fun EditProxyPortsDialog(
     var mixed by remember { mutableStateOf(initialMixed.toString()) }
     var http by remember { mutableStateOf(initialHttp.toString()) }
     var socks by remember { mutableStateOf(initialSocks.toString()) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var mixedError by remember { mutableStateOf<String?>(null) }
+    var httpError by remember { mutableStateOf<String?>(null) }
+    var socksError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("配置本地代理端口", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RequiredFieldLegend()
+
+                ValidatedTextField(
                     value = mixed,
                     onValueChange = {
                         mixed = it.filter { ch -> ch.isDigit() }
-                        errorText = null
+                        mixedError = null
                     },
-                    label = { Text("混合端口 (Mixed Port)") },
+                    label = "混合端口 (Mixed Port)",
+                    required = true,
+                    errorMessage = mixedError,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                ValidatedTextField(
                     value = http,
                     onValueChange = {
                         http = it.filter { ch -> ch.isDigit() }
-                        errorText = null
+                        httpError = null
                     },
-                    label = { Text("HTTP 端口") },
+                    label = "HTTP 端口",
+                    required = true,
+                    errorMessage = httpError,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                ValidatedTextField(
                     value = socks,
                     onValueChange = {
                         socks = it.filter { ch -> ch.isDigit() }
-                        errorText = null
+                        socksError = null
                     },
-                    label = { Text("SOCKS5 端口") },
+                    label = "SOCKS5 端口",
+                    required = true,
+                    errorMessage = socksError,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (errorText != null) {
-                    Text(
-                        text = errorText.orEmpty(),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
             }
         },
         confirmButton = {
@@ -114,18 +125,43 @@ internal fun EditProxyPortsDialog(
                     val m = mixed.toIntOrNull()
                     val h = http.toIntOrNull()
                     val s = socks.toIntOrNull()
-                    when {
-                        m == null || h == null || s == null ||
-                            listOf(m, h, s).any { it !in 1024..65535 } -> {
-                            errorText = "端口必须为 1024 到 65535 之间的数字"
-                        }
-                        setOf(m, h, s).size != 3 -> {
-                            errorText = "三个端口不能重复"
-                        }
-                        MihomoControllerClient.CONTROLLER_PORT in listOf(m, h, s) -> {
-                            errorText = "端口不能与控制端口 (${MihomoControllerClient.CONTROLLER_PORT}) 冲突"
-                        }
-                        else -> onSave(m, h, s)
+                    val rangeError = "端口必须为 1024 到 65535 之间的数字"
+                    val controllerError = "端口不能与控制端口 (${MihomoControllerClient.CONTROLLER_PORT}) 冲突"
+
+                    var nextMixedErr = when {
+                        m == null || m !in 1024..65535 -> rangeError
+                        m == MihomoControllerClient.CONTROLLER_PORT -> controllerError
+                        else -> null
+                    }
+                    var nextHttpErr = when {
+                        h == null || h !in 1024..65535 -> rangeError
+                        h == MihomoControllerClient.CONTROLLER_PORT -> controllerError
+                        else -> null
+                    }
+                    var nextSocksErr = when {
+                        s == null || s !in 1024..65535 -> rangeError
+                        s == MihomoControllerClient.CONTROLLER_PORT -> controllerError
+                        else -> null
+                    }
+
+                    if (nextMixedErr == null && nextHttpErr == null && m == h) {
+                        nextHttpErr = "不能与混合端口重复"
+                    }
+                    if (nextMixedErr == null && nextSocksErr == null && m == s) {
+                        nextSocksErr = "不能与混合端口重复"
+                    }
+                    if (nextHttpErr == null && nextSocksErr == null && h == s) {
+                        nextSocksErr = "不能与 HTTP 端口重复"
+                    }
+
+                    mixedError = nextMixedErr
+                    httpError = nextHttpErr
+                    socksError = nextSocksErr
+
+                    if (nextMixedErr == null && nextHttpErr == null && nextSocksErr == null &&
+                        m != null && h != null && s != null
+                    ) {
+                        onSave(m, h, s)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VergePrimary)

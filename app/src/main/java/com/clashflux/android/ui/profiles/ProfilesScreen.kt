@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -55,14 +54,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
-import com.clashflux.android.theme.StatusConnected
+import com.clashflux.android.theme.ClashFluxThemeDefaults
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.ui.components.ContextMenuItem
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.copyToClipboard
 import kotlinx.coroutines.launch
 
@@ -228,13 +230,17 @@ fun ProfilesScreen(
             contentColor = Color.White
         ) {
             if (isAddingProfile) {
-                CircularProgressIndicator(
+                LiveProgressIndicator(
+                    stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                     modifier = Modifier.size(22.dp),
                     color = Color.White,
                     strokeWidth = 2.dp
                 )
             } else {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Add Profile")
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = stringResource(R.string.cd_add_profile)
+                )
             }
         }
 
@@ -336,7 +342,11 @@ fun ProfilesScreen(
                     Text(
                         text = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
                         fontSize = 12.sp,
-                        color = if (targetProfile.isSelected) StatusConnected else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        color = if (targetProfile.isSelected) {
+                            ClashFluxThemeDefaults.colors.statusConnected
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        }
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -346,7 +356,7 @@ fun ProfilesScreen(
                             icon = Icons.Default.CheckCircle,
                             title = "使用",
                             subtitle = "切换至此订阅配置并应用",
-                            tint = StatusConnected,
+                            tint = ClashFluxThemeDefaults.colors.statusConnected,
                             onClick = {
                                 onSelectProfile(targetProfile.id)
                                 menuProfileId = null

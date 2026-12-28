@@ -46,7 +46,7 @@ fun ContextMenuItem(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = title,
+                contentDescription = null,
                 tint = tint.copy(alpha = tint.alpha * contentAlpha),
                 modifier = Modifier.size(24.dp)
             )
@@ -54,13 +54,13 @@ fun ContextMenuItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 15.sp,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = tint.copy(alpha = tint.alpha * contentAlpha)
                 )
                 Text(
                     text = subtitle,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f * contentAlpha)
                 )
             }

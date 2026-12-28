@@ -23,20 +23,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,16 +51,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.clashflux.android.R
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.LiveProgressIndicator
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
+import com.clashflux.android.ui.components.SearchField
+import com.clashflux.android.ui.components.StatusBanner
 import com.clashflux.android.ui.components.VergeCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,7 +170,10 @@ fun PerAppProxyScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = handleBackNavigation) {
-                Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_navigate_back)
+                )
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -175,12 +183,13 @@ fun PerAppProxyScreen(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Text(
+                LiveStatusText(
                     text = if (isLoading) {
                         "正在扫描已安装应用..."
                     } else {
                         "已选 ${settings.perAppPackages.size} 个应用 · 显示 ${filteredApps.size} 个"
                     },
+                    mode = LiveRegionMode.Polite,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
                 )
@@ -195,35 +204,25 @@ fun PerAppProxyScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         if (hasPendingVpnChanges) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "分应用规则已修改，重连 VPN 后对隧道生效",
-                    fontSize = 12.sp,
-                    color = Color(0xFFB45309),
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = triggerVpnRestart,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text("立即重连", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = VergePrimary)
+            StatusBanner(
+                message = "分应用规则已修改，重连 VPN 后对隧道生效",
+                action = {
+                    TextButton(
+                        onClick = triggerVpnRestart,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("立即重连", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = VergePrimary)
+                    }
                 }
-            }
+            )
             Spacer(modifier = Modifier.height(8.dp))
         }
 
         // Mode selector: All / Blacklist / Whitelist
-        Row(
+        ResponsiveChipGroup(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalSpacing = 6.dp,
+            verticalSpacing = 6.dp
         ) {
             listOf(
                 PerAppMode.ALL to "全部代理",
@@ -246,46 +245,35 @@ fun PerAppProxyScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedTextField(
+        SearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("搜索应用名称或包名") },
-            leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = "Search") },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
+            label = "搜索应用",
+            placeholder = "搜索应用名称或包名",
+            modifier = Modifier.fillMaxWidth()
         )
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        Row(
+        ResponsiveHeaderRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "隐藏系统应用",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Switch(
-                    checked = settings.hideSystemApps,
-                    onCheckedChange = onHideSystemAppsChange,
-                    colors = clashFluxSwitchColors()
-                )
-            }
-
-            if (settings.perAppMode != PerAppMode.ALL) {
-                Row {
+            leading = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "隐藏系统应用",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Switch(
+                        checked = settings.hideSystemApps,
+                        onCheckedChange = onHideSystemAppsChange,
+                        colors = clashFluxSwitchColors()
+                    )
+                }
+            },
+            trailing = {
+                if (settings.perAppMode != PerAppMode.ALL) {
                     TextButton(onClick = {
                         val visiblePkgs = filteredApps.map { it.packageName }.toSet()
                         onSetPackages(settings.perAppPackages + visiblePkgs)
@@ -303,7 +291,7 @@ fun PerAppProxyScreen(
                     }
                 }
             }
-        }
+        )
 
         Spacer(modifier = Modifier.height(6.dp))
 
@@ -314,7 +302,10 @@ fun PerAppProxyScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = VergePrimary)
+                LiveProgressIndicator(
+                    stateDescriptionText = stringResource(R.string.cd_loading_apps),
+                    color = VergePrimary
+                )
             }
         } else if (filteredApps.isEmpty()) {
             Box(
@@ -323,8 +314,9 @@ fun PerAppProxyScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
+                LiveStatusText(
                     text = if (searchQuery.isEmpty()) "未检测到已安装应用" else "未匹配到相关应用",
+                    mode = LiveRegionMode.Polite,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                     fontSize = 14.sp
                 )

@@ -31,12 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ValidatedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,7 +117,8 @@ internal fun ProxyDetailEditDialog(
     var udpEnabled by remember {
         mutableStateOf((initialProxy?.get("udp") as? Boolean) ?: true)
     }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var fieldErrors by remember { mutableStateOf<Map<ProxyFormField, String>>(emptyMap()) }
+    var generalError by remember { mutableStateOf<String?>(null) }
     var typeExpanded by remember { mutableStateOf(false) }
 
     val normalizedType = type.trim().lowercase()
@@ -146,6 +151,8 @@ internal fun ProxyDetailEditDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                RequiredFieldLegend()
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -188,6 +195,8 @@ internal fun ProxyDetailEditDialog(
                                     if (isNew) {
                                         port = defaultPortForType(item).toString()
                                     }
+                                    fieldErrors = emptyMap()
+                                    generalError = null
                                     typeExpanded = false
                                 }
                             )
@@ -199,24 +208,30 @@ internal fun ProxyDetailEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    ValidatedTextField(
                         value = server,
                         onValueChange = {
                             server = it
-                            validationError = null
+                            fieldErrors = fieldErrors - ProxyFormField.SERVER
+                            generalError = null
                         },
-                        label = { Text("服务器地址 *") },
+                        label = "服务器地址",
+                        required = true,
+                        errorMessage = fieldErrors[ProxyFormField.SERVER],
                         singleLine = true,
                         modifier = Modifier.weight(0.68f)
                     )
 
-                    OutlinedTextField(
+                    ValidatedTextField(
                         value = port,
                         onValueChange = {
                             port = it
-                            validationError = null
+                            fieldErrors = fieldErrors - ProxyFormField.PORT
+                            generalError = null
                         },
-                        label = { Text("端口 *") },
+                        label = "端口",
+                        required = true,
+                        errorMessage = fieldErrors[ProxyFormField.PORT],
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(0.32f)
@@ -228,7 +243,7 @@ internal fun ProxyDetailEditDialog(
                         value = username,
                         onValueChange = {
                             username = it
-                            validationError = null
+                            generalError = null
                         },
                         label = { Text("用户名 (可选)") },
                         singleLine = true,
@@ -237,20 +252,22 @@ internal fun ProxyDetailEditDialog(
                 }
 
                 if (normalizedType != "wireguard") {
-                    OutlinedTextField(
+                    val credentialRequired = normalizedType !in setOf("socks5", "http")
+                    val credentialLabel = when (normalizedType) {
+                        "vless", "vmess", "tuic" -> "UUID"
+                        "socks5", "http" -> "密码 (可选)"
+                        else -> "密码"
+                    }
+                    ValidatedTextField(
                         value = credential,
                         onValueChange = {
                             credential = it
-                            validationError = null
+                            fieldErrors = fieldErrors - ProxyFormField.CREDENTIAL
+                            generalError = null
                         },
-                        label = {
-                            val labelText = when (normalizedType) {
-                                "vless", "vmess", "tuic" -> "UUID *"
-                                "socks5", "http" -> "密码 (可选)"
-                                else -> "密码 *"
-                            }
-                            Text(labelText)
-                        },
+                        label = credentialLabel,
+                        required = credentialRequired,
+                        errorMessage = fieldErrors[ProxyFormField.CREDENTIAL],
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -267,13 +284,16 @@ internal fun ProxyDetailEditDialog(
                 }
 
                 if (normalizedType == "ss" || normalizedType == "vmess") {
-                    OutlinedTextField(
+                    ValidatedTextField(
                         value = cipher,
                         onValueChange = {
                             cipher = it
-                            validationError = null
+                            fieldErrors = fieldErrors - ProxyFormField.CIPHER
+                            generalError = null
                         },
-                        label = { Text(if (normalizedType == "ss") "加密方式 (Cipher) *" else "加密方式 (Cipher)") },
+                        label = "加密方式 (Cipher)",
+                        required = normalizedType == "ss",
+                        errorMessage = fieldErrors[ProxyFormField.CIPHER],
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -286,7 +306,10 @@ internal fun ProxyDetailEditDialog(
                             ssPresetCiphers.forEach { preset ->
                                 FilterChip(
                                     selected = cipher.equals(preset, ignoreCase = true),
-                                    onClick = { cipher = preset },
+                                    onClick = {
+                                        cipher = preset
+                                        fieldErrors = fieldErrors - ProxyFormField.CIPHER
+                                    },
                                     label = { Text(preset, fontSize = 11.sp) }
                                 )
                             }
@@ -295,13 +318,15 @@ internal fun ProxyDetailEditDialog(
                 }
 
                 if (normalizedType == "vmess") {
-                    OutlinedTextField(
+                    ValidatedTextField(
                         value = alterId,
                         onValueChange = {
                             alterId = it.filter { ch -> ch.isDigit() }
-                            validationError = null
+                            fieldErrors = fieldErrors - ProxyFormField.ALTER_ID
+                            generalError = null
                         },
-                        label = { Text("AlterId") },
+                        label = "AlterId",
+                        errorMessage = fieldErrors[ProxyFormField.ALTER_ID],
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
@@ -397,9 +422,10 @@ internal fun ProxyDetailEditDialog(
                     )
                 }
 
-                if (validationError != null) {
-                    Text(
-                        text = validationError.orEmpty(),
+                if (generalError != null) {
+                    LiveStatusText(
+                        text = generalError.orEmpty(),
+                        mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
@@ -428,9 +454,16 @@ internal fun ProxyDetailEditDialog(
                         skipCertVerify = skipCertVerify,
                         udpEnabled = udpEnabled
                     )
-                    buildEditedProxyMap(formInput, initialProxy)
-                        .onSuccess(onConfirm)
-                        .onFailure { validationError = it.message }
+                    val errors = validateProxyFormInput(formInput)
+                    if (errors.isNotEmpty()) {
+                        fieldErrors = errors
+                        generalError = null
+                    } else {
+                        fieldErrors = emptyMap()
+                        buildEditedProxyMap(formInput, initialProxy)
+                            .onSuccess(onConfirm)
+                            .onFailure { generalError = it.message }
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VergePrimary)
             ) {

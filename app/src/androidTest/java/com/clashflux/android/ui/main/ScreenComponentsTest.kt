@@ -55,7 +55,7 @@ class ScreenComponentsTest {
         assertEquals(0, toggleCount)
 
         // Clicking the dedicated power orb toggles connection
-        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        composeTestRule.onNodeWithContentDescription("开启 VPN 连接").performClick()
         assertEquals(1, toggleCount)
 
         composeTestRule.onNodeWithText("Default").performScrollTo().assertIsDisplayed()
@@ -98,9 +98,9 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("更新全部").performClick()
         assertEquals(1, updateAllClicks)
 
-        composeTestRule.onNodeWithContentDescription("Add Profile").performClick()
+        composeTestRule.onNodeWithContentDescription("添加订阅配置").performClick()
         composeTestRule.onNodeWithText("添加订阅配置").assertIsDisplayed()
-        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64")
+        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64 *")
             .performTextInput("https://example.com/bad")
 
         composeTestRule.onNodeWithText("添加并导入").performClick()
