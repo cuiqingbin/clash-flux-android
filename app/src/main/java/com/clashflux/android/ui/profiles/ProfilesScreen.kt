@@ -399,7 +399,13 @@ fun ProfilesScreen(
                         title = "复制链接",
                         subtitle = "复制此配置的订阅或节点 URL",
                         onClick = {
-                            copyToClipboard(context, "profile_url", targetProfile.url, "已复制订阅链接至剪贴板")
+                            copyToClipboard(
+                                context,
+                                "profile_url",
+                                targetProfile.url,
+                                "已复制订阅链接至剪贴板",
+                                isSensitive = true
+                            )
                             menuProfileId = null
                         }
                     )

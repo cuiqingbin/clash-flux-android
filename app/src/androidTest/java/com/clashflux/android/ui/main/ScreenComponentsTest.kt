@@ -17,6 +17,11 @@ import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.connections.ConnectionsScreen
 import com.clashflux.android.ui.dashboard.DashboardScreen
+import com.clashflux.android.ui.dashboard.HERO_STATIC_CONNECTED_ALPHA
+import com.clashflux.android.ui.dashboard.HERO_STATIC_IDLE_ALPHA
+import com.clashflux.android.ui.dashboard.HERO_STATIC_SCALE
+import com.clashflux.android.ui.dashboard.HeroConnectionCard
+import com.clashflux.android.ui.dashboard.rememberHeroPulse
 import com.clashflux.android.ui.profiles.ProfilesScreen
 import com.clashflux.android.ui.proxies.ProxiesScreen
 import com.clashflux.android.ui.settings.SettingsScreen
@@ -203,5 +208,81 @@ class ScreenComponentsTest {
 
         composeTestRule.onNodeWithText("实时日志 (0)").performClick()
         composeTestRule.onNodeWithText("实时日志 (0)").assertIsDisplayed()
+    }
+
+    @Test
+    fun heroConnectionCard_reducedMotionRendersStaticHaloAndHandlesPowerClick() {
+        var toggleCount = 0
+        var connectedPulse: Pair<Float, Float>? = null
+        var connectingPulse: Pair<Float, Float>? = null
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                connectedPulse = rememberHeroPulse(
+                    isConnected = true,
+                    isConnecting = false,
+                    reducedMotion = true
+                )
+                connectingPulse = rememberHeroPulse(
+                    isConnected = false,
+                    isConnecting = true,
+                    reducedMotion = true
+                )
+                HeroConnectionCard(
+                    status = ConnectionStatus.Connected,
+                    isConnected = true,
+                    isConnecting = false,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    connectedDurationSeconds = 42L,
+                    onToggleConnection = { toggleCount++ },
+                    onNavigateToProxies = {},
+                    reducedMotion = true
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_CONNECTED_ALPHA, connectedPulse)
+        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_IDLE_ALPHA, connectingPulse)
+        composeTestRule.onNodeWithText("已连接").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        assertEquals(1, toggleCount)
+    }
+
+    @Test
+    fun heroConnectionCard_pulseSettlesWithinFiveSecondsAndHandlesPowerClick() {
+        var toggleCount = 0
+        var latestPulse: Pair<Float, Float>? = null
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                latestPulse = rememberHeroPulse(
+                    isConnected = true,
+                    isConnecting = false,
+                    reducedMotion = false
+                )
+                HeroConnectionCard(
+                    status = ConnectionStatus.Connected,
+                    isConnected = true,
+                    isConnecting = false,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    connectedDurationSeconds = 12L,
+                    onToggleConnection = { toggleCount++ },
+                    onNavigateToProxies = {},
+                    reducedMotion = false
+                )
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(5000L)
+        composeTestRule.waitForIdle()
+        val settledPulse = checkNotNull(latestPulse)
+        assertEquals(HERO_STATIC_SCALE, settledPulse.first, 0.001f)
+        assertEquals(HERO_STATIC_CONNECTED_ALPHA, settledPulse.second, 0.001f)
+        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        assertEquals(1, toggleCount)
     }
 }

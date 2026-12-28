@@ -1,10 +1,7 @@
 package com.clashflux.android.ui.dashboard
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,7 +26,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,30 +45,79 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.theme.VergeAccent
 import com.clashflux.android.theme.VergePrimary
 import com.clashflux.android.theme.VergePrimaryDark
+import com.clashflux.android.ui.components.rememberReducedMotionEnabled
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+internal const val HERO_PULSE_CONNECTED_DURATION_MS = 3200
+internal const val HERO_PULSE_CONNECTING_DURATION_MS = 4800
+private const val HERO_PULSE_HALF_CYCLE_MS = 800
+internal const val HERO_STATIC_SCALE = 1.0f
+internal const val HERO_STATIC_CONNECTED_ALPHA = 0.24f
+internal const val HERO_STATIC_IDLE_ALPHA = 0.14f
 
 @Composable
-private fun rememberHeroPulse(active: Boolean): Pair<Float, Float> {
-    if (!active) return 1.0f to 0.14f
-    val infiniteTransition = rememberInfiniteTransition(label = "heroPulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.32f,
-        targetValue = 0.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-    return pulseScale to pulseAlpha
+internal fun rememberHeroPulse(
+    isConnected: Boolean,
+    isConnecting: Boolean,
+    reducedMotion: Boolean
+): Pair<Float, Float> {
+    val staticAlpha = if (isConnected) HERO_STATIC_CONNECTED_ALPHA else HERO_STATIC_IDLE_ALPHA
+    val active = isConnected || isConnecting
+    if (reducedMotion || !active) {
+        return HERO_STATIC_SCALE to staticAlpha
+    }
+
+    val pulseScale = remember { Animatable(HERO_STATIC_SCALE) }
+    val pulseAlpha = remember { Animatable(staticAlpha) }
+
+    LaunchedEffect(isConnected, isConnecting, reducedMotion) {
+        pulseScale.snapTo(HERO_STATIC_SCALE)
+        pulseAlpha.snapTo(0.32f)
+
+        val totalCycles = if (isConnected) {
+            HERO_PULSE_CONNECTED_DURATION_MS / (HERO_PULSE_HALF_CYCLE_MS * 2)
+        } else {
+            HERO_PULSE_CONNECTING_DURATION_MS / (HERO_PULSE_HALF_CYCLE_MS * 2)
+        }
+
+        repeat(totalCycles) { cycleIndex ->
+            coroutineScope {
+                launch {
+                    pulseScale.animateTo(
+                        targetValue = 1.16f,
+                        animationSpec = tween(HERO_PULSE_HALF_CYCLE_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+                launch {
+                    pulseAlpha.animateTo(
+                        targetValue = 0.06f,
+                        animationSpec = tween(HERO_PULSE_HALF_CYCLE_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+            val returnAlpha = if (cycleIndex == totalCycles - 1) staticAlpha else 0.32f
+            coroutineScope {
+                launch {
+                    pulseScale.animateTo(
+                        targetValue = HERO_STATIC_SCALE,
+                        animationSpec = tween(HERO_PULSE_HALF_CYCLE_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+                launch {
+                    pulseAlpha.animateTo(
+                        targetValue = returnAlpha,
+                        animationSpec = tween(HERO_PULSE_HALF_CYCLE_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+        }
+
+        pulseScale.snapTo(HERO_STATIC_SCALE)
+        pulseAlpha.snapTo(staticAlpha)
+    }
+
+    return pulseScale.value to pulseAlpha.value
 }
 
 @Composable
@@ -82,9 +129,14 @@ internal fun HeroConnectionCard(
     currentNodeName: String,
     connectedDurationSeconds: Long,
     onToggleConnection: () -> Unit,
-    onNavigateToProxies: () -> Unit
+    onNavigateToProxies: () -> Unit,
+    reducedMotion: Boolean = rememberReducedMotionEnabled()
 ) {
-    val (pulseScale, pulseAlpha) = rememberHeroPulse(active = isConnected || isConnecting)
+    val (pulseScale, pulseAlpha) = rememberHeroPulse(
+        isConnected = isConnected,
+        isConnecting = isConnecting,
+        reducedMotion = reducedMotion
+    )
 
     val cardShape = RoundedCornerShape(24.dp)
 
