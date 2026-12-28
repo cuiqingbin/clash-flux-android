@@ -1,6 +1,7 @@
 package com.clashflux.android.data
 
 import com.clashflux.android.core.ClashConfigEditor
+import com.clashflux.android.core.NetworkClients
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -125,7 +126,15 @@ class ProfileRepositoryBackupTest {
                 }
             }
 
-            val repo = ProfileRepository(tempFolder.root)
+            val loopbackClient = NetworkClients.baseClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            val repo = ProfileRepository(
+                baseDir = tempFolder.root,
+                httpClient = loopbackClient,
+                allowCleartextForTesting = true
+            )
             val result = repo.addProfile("Oversized", "http://127.0.0.1:${server.localPort}/sub")
             worker.join(2_000L)
 
@@ -168,7 +177,15 @@ class ProfileRepositoryBackupTest {
                 }
             }
 
-            val repo = ProfileRepository(tempFolder.root)
+            val loopbackClient = NetworkClients.baseClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            val repo = ProfileRepository(
+                baseDir = tempFolder.root,
+                httpClient = loopbackClient,
+                allowCleartextForTesting = true
+            )
             val result = repo.addProfile("ChunkedOversized", "http://127.0.0.1:${server.localPort}/chunked")
             worker.join(5_000L)
 
