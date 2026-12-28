@@ -75,6 +75,7 @@ class ClashVpnService : VpnService() {
     private var lastNotifiedDnsServers: List<String> = emptyList()
     @Volatile
     private var activeIpv6Enabled: Boolean = false
+    private val packageSyncLock = Any()
     private var tickerJob: Job? = null
     private var packageSyncJob: Job? = null
     private var packageChangeReceiver: BroadcastReceiver? = null
@@ -90,8 +91,24 @@ class ClashVpnService : VpnService() {
         private const val PREFS_TRAFFIC = "clash_flux_traffic"
         const val PREFS_SELECTORS = "clash_flux_selectors"
         internal const val TRAFFIC_PERSIST_INTERVAL_MS = 20_000L
+        internal const val PACKAGE_CHANGE_SYNC_DEBOUNCE_MS = 2_000L
         /** Must match `MTU: 9000` hardcoded in embedded `libclash.so` (`cfa/native/tun/tun.go`). */
         internal const val TUN_MTU = 9000
+
+        internal fun schedulePackageSync(
+            scope: CoroutineScope,
+            previousJob: Job?,
+            delayMs: Long = 0L,
+            onSync: () -> Unit
+        ): Job {
+            previousJob?.cancel()
+            return scope.launch {
+                if (delayMs > 0L) {
+                    delay(delayMs)
+                }
+                onSync()
+            }
+        }
 
         internal fun shouldIgnoreDuplicateStart(
             restartExisting: Boolean,
@@ -415,8 +432,8 @@ class ClashVpnService : VpnService() {
             val appContext = applicationContext
             MihomoCoreManager.initCore(appContext)
             MihomoCoreManager.syncTimeZone()
-            MihomoCoreManager.syncInstalledApps(appContext)
             registerPackageChangeReceiver()
+            scheduleInstalledAppsSync(delayMs = 0L)
 
             val resolvedProfile = resolveActiveProfileConfig(appContext)
             if (resolvedProfile == null) {
@@ -711,17 +728,25 @@ class ClashVpnService : VpnService() {
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
+    private fun scheduleInstalledAppsSync(delayMs: Long = 0L) {
+        synchronized(packageSyncLock) {
+            packageSyncJob = schedulePackageSync(
+                scope = serviceScope,
+                previousJob = packageSyncJob,
+                delayMs = delayMs
+            ) {
+                MihomoCoreManager.syncInstalledApps(applicationContext)
+            }
+        }
+    }
+
     private fun registerPackageChangeReceiver() {
         if (packageChangeReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 val action = intent?.action ?: return
                 if (action != Intent.ACTION_PACKAGE_ADDED && action != Intent.ACTION_PACKAGE_REMOVED) return
-                packageSyncJob?.cancel()
-                packageSyncJob = serviceScope.launch {
-                    delay(2_000L)
-                    MihomoCoreManager.syncInstalledApps(applicationContext)
-                }
+                scheduleInstalledAppsSync(delayMs = PACKAGE_CHANGE_SYNC_DEBOUNCE_MS)
             }
         }
         val filter = IntentFilter().apply {
@@ -738,8 +763,10 @@ class ClashVpnService : VpnService() {
     }
 
     private fun unregisterPackageChangeReceiver() {
-        packageSyncJob?.cancel()
-        packageSyncJob = null
+        synchronized(packageSyncLock) {
+            packageSyncJob?.cancel()
+            packageSyncJob = null
+        }
         val receiver = packageChangeReceiver ?: return
         packageChangeReceiver = null
         runCatching { unregisterReceiver(receiver) }
@@ -766,8 +793,10 @@ class ClashVpnService : VpnService() {
     private fun applySavedSelectorsToCore(context: Context, profileId: String?, configFile: File) {
         try {
             val prefs = context.getSharedPreferences(PREFS_SELECTORS, Context.MODE_PRIVATE)
-            val rawYaml = runCatching { configFile.readText() }.getOrDefault("")
-            val parsed = YamlProxyGroupParser.parse(rawYaml) { groupName ->
+            val parsed = YamlProxyGroupParser.parseFile(
+                file = configFile,
+                readText = { runCatching { configFile.readText() }.getOrDefault("") }
+            ) { groupName ->
                 val scopedKey = YamlProxyGroupParser.scopedSelectorKey(profileId, groupName)
                 prefs.getString(scopedKey, null) ?: if (scopedKey != groupName) {
                     prefs.getString(groupName, null)?.takeUnless {

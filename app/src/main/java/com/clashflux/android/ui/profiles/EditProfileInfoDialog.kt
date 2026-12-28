@@ -18,8 +18,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
-import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.ScrollableDialogShell
+import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.readClipboardText
 
 @Composable
@@ -31,6 +31,7 @@ fun EditProfileInfoDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
+    val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
     val context = LocalContext.current
 
     Dialog(
@@ -75,6 +76,7 @@ fun EditProfileInfoDialog(
                         val cleanUrl = url.trim()
                         onSave(cleanName, cleanUrl)
                     },
+                    enabled = !isInsecureHttpUrl,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -106,11 +108,17 @@ fun EditProfileInfoDialog(
             )
 
             // URL field
-            OutlinedTextField(
+            ValidatedTextField(
                 value = url,
                 onValueChange = { url = it },
-                label = { Text("订阅或节点链接") },
-                placeholder = { Text("支持 HTTP(S)、vless://、vmess:// 等") },
+                label = "订阅或节点链接",
+                placeholder = "支持 HTTPS、vless://、vmess:// 等",
+                errorMessage = if (isInsecureHttpUrl) {
+                    "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
+                } else {
+                    null
+                },
+                singleLine = false,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
@@ -124,15 +132,6 @@ fun EditProfileInfoDialog(
                     }
                 }
             )
-
-            if (url.trim().startsWith("http://", ignoreCase = true)) {
-                Text(
-                    text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
-                    fontSize = 11.sp,
-                    color = ClashFluxTheme.colors.warning,
-                    lineHeight = 15.sp
-                )
-            }
 
             // Paste from clipboard button
             Row(

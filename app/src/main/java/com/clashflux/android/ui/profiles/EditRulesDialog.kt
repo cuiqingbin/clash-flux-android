@@ -33,6 +33,15 @@ import com.clashflux.android.ui.components.AccessibleCheckboxRow
 import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
+    rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
+
+internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> =
+    rawText.lines().mapNotNull { ClashRule.fromLine(it) }
 
 private val RULE_TYPES = listOf(
     "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
@@ -73,6 +82,9 @@ fun EditRulesDialog(
     var filterText by remember { mutableStateOf("") }
     var isAdvancedMode by remember { mutableStateOf(false) }
     var rawTextRules by remember { mutableStateOf("") }
+    var isProcessingRules by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val isBusy = isSaving || isProcessingRules
 
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -91,11 +103,11 @@ fun EditRulesDialog(
     }
 
     Dialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
+        onDismissRequest = { if (!isBusy) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isSaving,
-            dismissOnClickOutside = !isSaving
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = !isBusy
         )
     ) {
         AccessibleDialogSurface(
@@ -132,16 +144,36 @@ fun EditRulesDialog(
                     // Top-right "高级" Button
                     Button(
                         onClick = {
+                            if (isBusy) return@Button
+                            isProcessingRules = true
                             if (!isAdvancedMode) {
-                                rawTextRules = rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
-                                isAdvancedMode = true
+                                val rulesSnapshot = rules
+                                scope.launch {
+                                    try {
+                                        rawTextRules = withContext(Dispatchers.Default) {
+                                            formatRulesForAdvancedEditor(rulesSnapshot)
+                                        }
+                                        isAdvancedMode = true
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             } else {
-                                // Parse raw text back into rules list (including intentionally cleared list)
-                                rules = rawTextRules.lines().mapNotNull { ClashRule.fromLine(it) }
-                                isAdvancedMode = false
+                                val rawTextSnapshot = rawTextRules
+                                scope.launch {
+                                    try {
+                                        // Parse raw text back into rules list (including intentionally cleared list)
+                                        rules = withContext(Dispatchers.Default) {
+                                            parseAdvancedEditorRules(rawTextSnapshot)
+                                        }
+                                        isAdvancedMode = false
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             }
                         },
-                        enabled = !isSaving,
+                        enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
                             contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
@@ -292,7 +324,7 @@ fun EditRulesDialog(
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
-                        enabled = !isSaving,
+                        enabled = !isBusy,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.padding(end = 12.dp)
                     ) {
@@ -301,14 +333,25 @@ fun EditRulesDialog(
 
                     Button(
                         onClick = {
-                            val finalRules = if (isAdvancedMode) {
-                                rawTextRules.lines().mapNotNull { ClashRule.fromLine(it) }
+                            if (isBusy) return@Button
+                            if (isAdvancedMode) {
+                                val rawTextSnapshot = rawTextRules
+                                isProcessingRules = true
+                                scope.launch {
+                                    try {
+                                        val finalRules = withContext(Dispatchers.Default) {
+                                            parseAdvancedEditorRules(rawTextSnapshot)
+                                        }
+                                        onSave(finalRules)
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             } else {
-                                rules
+                                onSave(rules)
                             }
-                            onSave(finalRules)
                         },
-                        enabled = !isSaving,
+                        enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary

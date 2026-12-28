@@ -1,5 +1,6 @@
 package com.clashflux.android.core
 
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -7,11 +8,113 @@ import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkClientsTest {
+
+    @Test
+    fun `baseClient disables SSL downgrade redirects`() {
+        assertFalse(NetworkClients.baseClient.followSslRedirects)
+    }
+
+    @Test
+    fun `isPublicAddress accepts public IPs and rejects private loopback link-local CGNAT and ULA`() {
+        val publicAddresses = listOf(
+            InetAddress.getByName("1.1.1.1"),
+            InetAddress.getByName("8.8.8.8"),
+            InetAddress.getByName("93.184.216.34"),
+            InetAddress.getByName("100.63.255.255"),
+            InetAddress.getByName("100.128.0.1"),
+            InetAddress.getByName("2606:4700:4700::1111"),
+            Inet6Address.getByAddress(
+                "mapped-public",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 1, 1, 1, 1),
+                null
+            )
+        )
+        publicAddresses.forEach { addr ->
+            assertTrue("Expected public address: $addr", NetworkClients.isPublicAddress(addr))
+        }
+
+        val blockedAddresses = listOf(
+            InetAddress.getByName("0.0.0.0"),
+            InetAddress.getByName("0.1.2.3"),
+            InetAddress.getByName("10.0.0.1"),
+            InetAddress.getByName("100.64.0.1"),
+            InetAddress.getByName("100.127.255.254"),
+            InetAddress.getByName("127.0.0.1"),
+            InetAddress.getByName("127.255.255.254"),
+            InetAddress.getByName("169.254.169.254"),
+            InetAddress.getByName("172.16.0.1"),
+            InetAddress.getByName("172.31.255.254"),
+            InetAddress.getByName("192.168.1.1"),
+            InetAddress.getByName("224.0.0.1"),
+            InetAddress.getByName("240.0.0.1"),
+            InetAddress.getByName("255.255.255.255"),
+            InetAddress.getByName("::"),
+            InetAddress.getByName("::1"),
+            InetAddress.getByName("fe80::1"),
+            InetAddress.getByName("fc00::1"),
+            InetAddress.getByName("fd12:3456:789a::1"),
+            InetAddress.getByName("ff02::1"),
+            Inet6Address.getByAddress(
+                "mapped-loopback",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1),
+                null
+            ),
+            Inet6Address.getByAddress(
+                "mapped-private",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 10, 0, 0, 1),
+                null
+            ),
+            Inet6Address.getByAddress(
+                "mapped-cgnat",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 100, 64, 0, 1),
+                null
+            )
+        )
+        blockedAddresses.forEach { addr ->
+            assertFalse("Expected blocked non-public address: $addr", NetworkClients.isPublicAddress(addr))
+        }
+    }
+
+    @Test
+    fun `publicOnlyDns allows pure public results and blocks private or dual-stack mixed results`() {
+        val publicDns = NetworkClients.publicOnlyDns(
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(
+                    InetAddress.getByName("1.1.1.1"),
+                    InetAddress.getByName("2606:4700:4700::1111")
+                )
+            }
+        )
+        assertEquals(2, publicDns.lookup("public.example.com").size)
+
+        val mixedDns = NetworkClients.publicOnlyDns(
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(
+                    InetAddress.getByName("1.1.1.1"),
+                    InetAddress.getByName("127.0.0.1")
+                )
+            }
+        )
+        val mixedFailure = runCatching { mixedDns.lookup("rebind.example.com") }
+        assertTrue(mixedFailure.isFailure)
+        assertTrue(mixedFailure.exceptionOrNull() is UnknownHostException)
+
+        val emptyDns = NetworkClients.publicOnlyDns(
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = emptyList()
+            }
+        )
+        val emptyFailure = runCatching { emptyDns.lookup("empty.example.com") }
+        assertTrue(emptyFailure.isFailure)
+        assertTrue(emptyFailure.exceptionOrNull() is UnknownHostException)
+    }
 
     @Test
     fun `measureTcpConnect uses custom resolver and socketFactory within remaining budget`() = runBlocking {

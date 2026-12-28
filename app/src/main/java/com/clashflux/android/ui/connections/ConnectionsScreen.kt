@@ -76,7 +76,9 @@ fun ConnectionsScreen(
     logs: List<LogEntry> = emptyList(),
     currentLogLevel: String = "info",
     onLogLevelChange: (String) -> Unit = {},
-    onClearLogs: () -> Unit = {}
+    onClearLogs: () -> Unit = {},
+    selectedTab: Int? = null,
+    onSelectTab: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uidLabelCache = remember { mutableStateMapOf<Int, String>() }
@@ -104,7 +106,12 @@ fun ConnectionsScreen(
         }
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 连接记录, 1 = 实时日志
+    var localSelectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 连接记录, 1 = 实时日志
+    val activeTab = selectedTab ?: localSelectedTab
+    val selectTab: (Int) -> Unit = { tab ->
+        localSelectedTab = tab
+        onSelectTab?.invoke(tab)
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedLogLevel by rememberSaveable { mutableStateOf("ALL") }
     var isLogPaused by remember { mutableStateOf(false) }
@@ -167,43 +174,45 @@ fun ConnectionsScreen(
                 }
             },
             trailing = {
-                if (selectedTab == 1) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (activeTab == 1) {
+                        IconButton(
+                            onClick = {
+                                if (isLogPaused) {
+                                    isLogPaused = false
+                                } else {
+                                    pausedLogsSnapshot = logs
+                                    isLogPaused = true
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = stringResource(
+                                    if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
+                                ),
+                                tint = if (isLogPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
-                            if (isLogPaused) {
-                                isLogPaused = false
+                            if (activeTab == 0) {
+                                onCloseAll()
                             } else {
-                                pausedLogsSnapshot = logs
-                                isLogPaused = true
+                                pausedLogsSnapshot = emptyList()
+                                onClearLogs()
                             }
                         }
                     ) {
                         Icon(
-                            imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                            imageVector = Icons.Default.DeleteSweep,
                             contentDescription = stringResource(
-                                if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
+                                if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
                             ),
-                            tint = if (isLogPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
+                            tint = ClashFluxTheme.colors.danger
                         )
                     }
-                }
-                IconButton(
-                    onClick = {
-                        if (selectedTab == 0) {
-                            onCloseAll()
-                        } else {
-                            pausedLogsSnapshot = emptyList()
-                            onClearLogs()
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteSweep,
-                        contentDescription = stringResource(
-                            if (selectedTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
-                        ),
-                        tint = ClashFluxTheme.colors.danger
-                    )
                 }
             }
         )
@@ -224,7 +233,7 @@ fun ConnectionsScreen(
                 "实时日志 (${logs.size})"
             )
             tabs.forEachIndexed { index, title ->
-                val isSelected = selectedTab == index
+                val isSelected = activeTab == index
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -236,7 +245,7 @@ fun ConnectionsScreen(
                         .selectable(
                             selected = isSelected,
                             role = Role.Tab,
-                            onClick = { selectedTab = index }
+                            onClick = { selectTab(index) }
                         )
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
@@ -256,15 +265,15 @@ fun ConnectionsScreen(
         SearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            label = if (selectedTab == 0) "搜索连接记录" else "搜索实时日志",
-            placeholder = if (selectedTab == 0) {
+            label = if (activeTab == 0) "搜索连接记录" else "搜索实时日志",
+            placeholder = if (activeTab == 0) {
                 "搜索域名、应用、IP、规则或出站节点..."
             } else {
                 "搜索日志关键字、域名或规则..."
             }
         )
 
-        if (selectedTab == 1) {
+        if (activeTab == 1) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
@@ -369,7 +378,7 @@ fun ConnectionsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (selectedTab == 0) {
+        if (activeTab == 0) {
             if (filteredConnections.isEmpty()) {
                 Box(
                     modifier = Modifier

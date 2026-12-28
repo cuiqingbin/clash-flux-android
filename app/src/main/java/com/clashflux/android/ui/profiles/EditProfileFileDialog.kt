@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
-import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
@@ -43,7 +42,8 @@ fun EditProfileFileDialog(
     onSave: (String) -> Unit
 ) {
     var content by remember(initialContent) { mutableStateOf(initialContent) }
-    var validationError by remember(initialContent) { mutableStateOf<String?>(null) }
+    var dismissedSaveError by remember(initialContent, saveError) { mutableStateOf(false) }
+    val activeSaveError = saveError?.takeIf { !dismissedSaveError }
     val isLargeInitialContent = remember(initialContent) {
         initialContent.length > LARGE_FILE_PREVIEW_THRESHOLD_CHARS
     }
@@ -122,7 +122,6 @@ fun EditProfileFileDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val displayError = validationError ?: saveError
                 if (inReadOnlyPreview) {
                     WarningBanner(
                         message = "配置超过 250KB，直接全文编辑容易卡顿，建议优先使用「编辑节点 / 编辑规则」。",
@@ -155,10 +154,10 @@ fun EditProfileFileDialog(
                         }
                     }
 
-                    if (!displayError.isNullOrBlank()) {
+                    if (!activeSaveError.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         LiveStatusText(
-                            text = displayError,
+                            text = activeSaveError,
                             mode = LiveRegionMode.Assertive,
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp
@@ -170,11 +169,11 @@ fun EditProfileFileDialog(
                         value = content,
                         onValueChange = {
                             content = it
-                            validationError = null
+                            dismissedSaveError = true
                         },
                         label = "YAML 配置内容",
                         placeholder = "YAML 配置文件内容...",
-                        errorMessage = displayError,
+                        errorMessage = activeSaveError,
                         singleLine = false,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -206,15 +205,7 @@ fun EditProfileFileDialog(
 
                     if (!inReadOnlyPreview) {
                         Button(
-                            onClick = {
-                                val err = ClashConfigEditor.validateYamlSyntax(content)
-                                if (err != null) {
-                                    validationError = err
-                                } else {
-                                    validationError = null
-                                    onSave(ClashConfigEditor.sanitizeYaml(content))
-                                }
-                            },
+                            onClick = { onSave(content) },
                             enabled = !isSaving,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
