@@ -1,3 +1,72 @@
 <resources>
     <string name="app_name">ClashFlux</string>
+
+    <!-- 通用操作无障碍标签 -->
+    <string name="cd_navigate_back">返回</string>
+    <string name="cd_close_dialog">关闭</string>
+    <string name="cd_clear_input">清空输入</string>
+    <string name="cd_clear_search">清空搜索</string>
+    <string name="cd_add_profile">添加订阅配置</string>
+
+    <!-- 仪表盘与连接状态 -->
+    <string name="cd_vpn_connect">开启 VPN 连接</string>
+    <string name="cd_vpn_disconnect">断开 VPN 连接</string>
+    <string name="cd_vpn_connecting">正在连接 VPN，点击取消</string>
+    <string name="cd_vpn_disconnecting">正在断开 VPN</string>
+
+    <!-- 连接与日志页 -->
+    <string name="cd_close_all_connections">关闭所有活动连接</string>
+    <string name="cd_clear_logs">清空实时日志</string>
+    <string name="cd_pause_logs">暂停日志</string>
+    <string name="cd_resume_logs">恢复滚动</string>
+    <string name="cd_connection_close">关闭连接 %1$s</string>
+    <string name="cd_connection_copy">复制连接 %1$s 信息</string>
+    <string name="cd_log_copy">复制此条日志</string>
+
+    <!-- 代理节点页 -->
+    <string name="cd_sort_by_delay">按延迟排序</string>
+    <string name="cd_collapse_all_groups">全部折叠</string>
+    <string name="cd_expand_all_groups">全部展开</string>
+    <string name="cd_proxy_group_test_delay">测试策略组 %1$s 延迟</string>
+    <string name="cd_proxy_group_expand">展开策略组 %1$s</string>
+    <string name="cd_proxy_group_collapse">折叠策略组 %1$s</string>
+    <string name="cd_node_selected">当前已选中</string>
+    <string name="cd_proxy_node_select">选择节点 %1$s</string>
+    <string name="cd_proxy_node_more_options">节点 %1$s 更多选项</string>
+    <string name="cd_proxy_node_test_delay">测试节点 %1$s 延迟</string>
+
+    <!-- 订阅配置与编辑器 -->
+    <string name="cd_profile_active">配置 %1$s 当前已启用</string>
+    <string name="cd_profile_update">更新配置 %1$s</string>
+    <string name="cd_profile_more_options">配置 %1$s 更多选项</string>
+    <string name="cd_profile_delete">删除配置 %1$s</string>
+    <string name="cd_proxy_edit">编辑节点 %1$s</string>
+    <string name="cd_proxy_delete">删除节点 %1$s</string>
+    <string name="cd_rule_delete">删除规则 %1$s</string>
+
+    <!-- 延迟徽章 -->
+    <string name="latency_timeout">超时</string>
+    <string name="cd_latency_testing">正在测试延迟</string>
+    <string name="cd_latency_untested">尚未测试延迟</string>
+    <string name="cd_latency_timeout">延迟测试超时</string>
+    <string name="cd_latency_measured">延迟 %1$d 毫秒</string>
+
+    <!-- 实时加载状态描述 -->
+    <string name="cd_loading_geo_update">正在更新 GeoIP 和 GeoSite 数据库</string>
+    <string name="cd_loading_apps">正在扫描已安装应用</string>
+    <string name="cd_loading_add_profile">正在导入订阅配置</string>
+    <string name="cd_loading_group_delay">正在测试策略组 %1$s 延迟</string>
+
+    <!-- 图表、流量与状态徽章 -->
+    <string name="cd_traffic_download">下行 %1$s</string>
+    <string name="cd_traffic_upload">上行 %1$s</string>
+    <string name="cd_speed_chart_summary">实时速率趋势图，当前下行 %1$s，当前上行 %2$s，峰值 %3$s</string>
+    <string name="cd_traffic_proportion_summary">本次流量占比，下行 %1$d%%，上行 %2$d%%</string>
+    <string name="cd_profile_quota_normal">已用流量 %1$d%%</string>
+    <string name="cd_profile_quota_high">已用流量 %1$d%%，高用量警告</string>
+    <string name="label_custom_rule">自定义</string>
+    <string name="label_high_usage">高用量</string>
+    <string name="label_required_field_legend">带 * 为必填项</string>
+    <string name="label_chart_download">下行（实线）</string>
+    <string name="label_chart_upload">上行（虚线）</string>
 </resources>

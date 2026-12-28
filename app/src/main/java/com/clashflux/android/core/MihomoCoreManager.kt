@@ -22,13 +22,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.text.SimpleDateFormat
 import java.time.Instant
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
-import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -77,8 +75,13 @@ object MihomoCoreManager {
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
 
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val PLAIN_LOG_REGEX = Regex(
+        """^\[?(debug|info|warn|warning|error|err)\]?\s*[:\-]?\s*(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val coreMutex = Mutex()
+    private val appsSyncLock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private val logSubscribed = AtomicBoolean(false)
 
@@ -88,8 +91,19 @@ object MihomoCoreManager {
     @Volatile
     private var tunActive = false
 
+    internal data class LoadedConfigFingerprint(
+        val canonicalPath: String,
+        val fileLength: Long,
+        val lastModified: Long,
+        val runtimeSettingsHash: Int,
+        val bypassLan: Boolean
+    )
+
     @Volatile
     private var lastLoadedConfigPath: String? = null
+
+    @Volatile
+    private var lastLoadedFingerprint: LoadedConfigFingerprint? = null
 
     @Volatile
     private var lastNotifiedAppsPayload: String? = null
@@ -97,6 +111,37 @@ object MihomoCoreManager {
     @Volatile
     var lastLoadError: String? = null
         private set
+
+    internal fun computeRuntimeSettingsHash(settings: AppSettings): Int {
+        var result = settings.bypassLan.hashCode()
+        result = 31 * result + settings.mixedPort
+        result = 31 * result + settings.httpPort
+        result = 31 * result + settings.socksPort
+        result = 31 * result + settings.proxyMode.hashCode()
+        result = 31 * result + settings.allowLan.hashCode()
+        result = 31 * result + settings.ipv6Enabled.hashCode()
+        result = 31 * result + settings.logLevel.hashCode()
+        return result
+    }
+
+    internal fun buildConfigFingerprint(configFile: File, settings: AppSettings): LoadedConfigFingerprint {
+        val canonicalPath = runCatching { configFile.canonicalPath }.getOrDefault(configFile.absolutePath)
+        return LoadedConfigFingerprint(
+            canonicalPath = canonicalPath,
+            fileLength = configFile.length(),
+            lastModified = configFile.lastModified(),
+            runtimeSettingsHash = computeRuntimeSettingsHash(settings),
+            bypassLan = settings.bypassLan
+        )
+    }
+
+    internal fun getLastLoadedFingerprintForTesting(): LoadedConfigFingerprint? = lastLoadedFingerprint
+
+    internal fun resetRuntimeStateForTesting() {
+        lastLoadedConfigPath = null
+        lastLoadedFingerprint = null
+        lastLoadError = null
+    }
 
     private val _logEvents = MutableSharedFlow<LogEntry>(
         replay = 0,
@@ -171,12 +216,27 @@ object MihomoCoreManager {
                 )
             }
             val payload = formatInstalledAppsUidList(entries)
-            if (payload == lastNotifiedAppsPayload) return
-            Bridge.nativeNotifyInstalledAppChanged(payload)
-            lastNotifiedAppsPayload = payload
-            Log.d(TAG, "Synced ${entries.size} installed packages to Mihomo core")
+            if (notifyInstalledAppsIfChanged(payload)) {
+                Log.d(TAG, "Synced ${entries.size} installed packages to Mihomo core")
+            }
         } catch (e: Throwable) {
             Log.w(TAG, "syncInstalledApps failed: ${e.message}")
+        }
+    }
+
+    internal fun notifyInstalledAppsIfChanged(
+        payload: String,
+        notifyNative: (String) -> Unit = { Bridge.nativeNotifyInstalledAppChanged(it) }
+    ): Boolean = synchronized(appsSyncLock) {
+        if (payload == lastNotifiedAppsPayload) return false
+        notifyNative(payload)
+        lastNotifiedAppsPayload = payload
+        true
+    }
+
+    internal fun resetLastNotifiedAppsPayloadForTest() {
+        synchronized(appsSyncLock) {
+            lastNotifiedAppsPayload = null
         }
     }
 
@@ -226,7 +286,11 @@ object MihomoCoreManager {
         }
     }
 
-    suspend fun loadConfig(context: Context, configPath: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun loadConfig(
+        context: Context,
+        configPath: String,
+        forceReload: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val configFile = File(configPath)
         if (!configFile.exists() || configFile.length() == 0L) {
@@ -244,9 +308,49 @@ object MihomoCoreManager {
 
         val settings = SettingsRepository.getInstance(appContext).getSnapshot()
         val homeDir = File(appContext.filesDir, "clash")
+        loadConfigInternal(
+            configFile = configFile,
+            homeDir = homeDir,
+            settings = settings,
+            forceReload = forceReload
+        )
+    }
+
+    internal suspend fun loadConfigInternal(
+        configFile: File,
+        homeDir: File,
+        settings: AppSettings,
+        forceReload: Boolean = false,
+        writeOverride: (Int, String) -> Unit = { slot, overrideJson ->
+            Bridge.nativeWriteOverride(slot, overrideJson)
+        },
+        nativeLoad: suspend (String) -> Boolean = { homePath ->
+            val deferred = CompletableDeferred<Unit>()
+            Bridge.nativeLoad(deferred, homePath)
+            withTimeoutOrNull(NATIVE_LOAD_TIMEOUT_MS) {
+                deferred.await()
+                true
+            } == true
+        }
+    ): Boolean {
+        if (!configFile.exists() || configFile.length() == 0L) {
+            lastLoadError = "配置文件不存在或为空"
+            return false
+        }
         val targetFile = File(homeDir, "config.yaml")
 
         coreMutex.withLock {
+            val fingerprint = buildConfigFingerprint(configFile, settings)
+            if (!forceReload &&
+                lastLoadedFingerprint == fingerprint &&
+                targetFile.exists() &&
+                targetFile.length() > 0L
+            ) {
+                lastLoadError = null
+                runCatching { Log.d(TAG, "Skipping redundant core reload for unchanged config fingerprint") }
+                return true
+            }
+
             val previousRuntimeYaml = if (targetFile.exists()) {
                 runCatching { targetFile.readText() }.getOrNull()
             } else {
@@ -263,41 +367,49 @@ object MihomoCoreManager {
                 )
                 if (runtimeYaml.isBlank()) {
                     lastLoadError = "生成的运行时配置为空"
-                    return@withContext false
+                    return false
                 }
                 ProfileRepository.writeTextAtomic(targetFile, runtimeYaml)
             } catch (e: Exception) {
+                lastLoadedFingerprint = null
                 lastLoadError = e.message ?: "生成运行时配置失败"
-                Log.e(TAG, "Failed preparing runtime config.yaml", e)
-                return@withContext false
+                runCatching { Log.e(TAG, "Failed preparing runtime config.yaml", e) }
+                return false
             }
 
-            return@withContext try {
-                applySessionOverrideLocked(settings)
-                val deferred = CompletableDeferred<Unit>()
-                Bridge.nativeLoad(deferred, homeDir.absolutePath)
-                val completed = withTimeoutOrNull(NATIVE_LOAD_TIMEOUT_MS) {
-                    deferred.await()
-                    true
+            return try {
+                val overrideApplied = applySessionOverrideLocked(settings, writeOverride)
+                if (!overrideApplied) {
+                    restorePreviousConfig(targetFile, previousRuntimeYaml)
+                    lastLoadedFingerprint = null
+                    lastLoadError = "写入内核安全覆盖配置失败"
+                    runCatching { Log.e(TAG, "Aborting Bridge.nativeLoad because session override failed") }
+                    return false
                 }
-                if (completed == true) {
-                    lastLoadedConfigPath = configPath
+
+                val completed = nativeLoad(homeDir.absolutePath)
+                if (completed) {
+                    lastLoadedConfigPath = configFile.path
+                    lastLoadedFingerprint = fingerprint
                     lastLoadError = null
-                    Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}")
+                    runCatching { Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}") }
                     true
                 } else {
                     restorePreviousConfig(targetFile, previousRuntimeYaml)
+                    lastLoadedFingerprint = null
                     lastLoadError = "内核加载配置超时 (${NATIVE_LOAD_TIMEOUT_MS / 1000}s)"
-                    Log.e(TAG, "Bridge.nativeLoad timed out after ${NATIVE_LOAD_TIMEOUT_MS}ms")
+                    runCatching { Log.e(TAG, "Bridge.nativeLoad timed out after ${NATIVE_LOAD_TIMEOUT_MS}ms") }
                     false
                 }
             } catch (e: CancellationException) {
                 restorePreviousConfig(targetFile, previousRuntimeYaml)
+                lastLoadedFingerprint = null
                 throw e
             } catch (e: Throwable) {
                 restorePreviousConfig(targetFile, previousRuntimeYaml)
+                lastLoadedFingerprint = null
                 lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败"
-                Log.e(TAG, "Bridge.nativeLoad error", e)
+                runCatching { Log.e(TAG, "Bridge.nativeLoad error", e) }
                 false
             }
         }
@@ -313,8 +425,12 @@ object MihomoCoreManager {
         val appContext = context.applicationContext
         initCore(appContext)
         if (!isInitialized) return@withContext false
-        coreMutex.withLock {
+        val overrideApplied = coreMutex.withLock {
             applySessionOverrideLocked(settings)
+        }
+        if (!overrideApplied) {
+            lastLoadError = "写入内核安全覆盖配置失败"
+            return@withContext false
         }
         val patched = MihomoControllerClient.patchConfig(
             mode = settings.proxyMode,
@@ -325,24 +441,43 @@ object MihomoCoreManager {
             port = settings.httpPort,
             socksPort = settings.socksPort
         )
-        if (patched) return@withContext true
+        if (patched) {
+            coreMutex.withLock {
+                val current = lastLoadedFingerprint
+                if (current != null) {
+                    lastLoadedFingerprint = if (current.bypassLan == settings.bypassLan) {
+                        current.copy(runtimeSettingsHash = computeRuntimeSettingsHash(settings))
+                    } else {
+                        null
+                    }
+                }
+            }
+            return@withContext true
+        }
 
         val fallbackPath = lastLoadedConfigPath
         if (!fallbackPath.isNullOrBlank()) {
-            Log.w(TAG, "Controller patchConfig failed; reloading active config to apply override")
-            return@withContext loadConfig(appContext, fallbackPath)
+            runCatching { Log.w(TAG, "Controller patchConfig failed; reloading active config to apply override") }
+            return@withContext loadConfig(appContext, fallbackPath, forceReload = true)
         }
         false
     }
 
     suspend fun updateGeoDatabase(): Boolean = MihomoControllerClient.updateGeoDatabase()
 
-    private fun applySessionOverrideLocked(settings: AppSettings) {
-        try {
+    internal fun applySessionOverrideLocked(
+        settings: AppSettings,
+        writeOverride: (Int, String) -> Unit = { slot, overrideJson ->
+            Bridge.nativeWriteOverride(slot, overrideJson)
+        }
+    ): Boolean {
+        return try {
             val overrideJson = MihomoControllerClient.buildOverrideJson(settings)
-            Bridge.nativeWriteOverride(1, overrideJson)
+            writeOverride(1, overrideJson)
+            true
         } catch (e: Throwable) {
-            Log.w(TAG, "Bridge.nativeWriteOverride failed: ${e.message}")
+            runCatching { Log.e(TAG, "Bridge.nativeWriteOverride failed: ${e.message}", e) }
+            false
         }
     }
 
@@ -467,10 +602,11 @@ object MihomoCoreManager {
         return InetSocketAddress(InetAddress.getByName(host), port)
     }
 
+    private fun currentClockTime(): String = LocalTime.now().format(clockFormatter)
+
     internal fun parseLogMessage(raw: String): LogEntry? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val nowText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
         if (trimmed.startsWith("{")) {
             try {
@@ -481,9 +617,9 @@ object MihomoCoreManager {
                 val payload = (obj["payload"] as? JsonPrimitive)?.contentOrNull
                     ?: (obj["message"] as? JsonPrimitive)?.contentOrNull
                     ?: trimmed
-                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
-                val time = formatLogTime(rawTime, nowText)
                 if (payload.isBlank() || payload.contains("Skip once health check")) return null
+                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
+                val time = formatLogTimeOrNull(rawTime) ?: currentClockTime()
                 return LogEntry(
                     type = normalizeLogLevel(rawLevel),
                     payload = payload.trim(),
@@ -494,12 +630,11 @@ object MihomoCoreManager {
             }
         }
 
-        val bracketMatch = Regex("""^\[?(debug|info|warn|warning|error|err)\]?\s*[:\-]?\s*(.+)$""", RegexOption.IGNORE_CASE)
-            .find(trimmed)
+        val bracketMatch = PLAIN_LOG_REGEX.find(trimmed)
         val level = if (bracketMatch != null) normalizeLogLevel(bracketMatch.groupValues[1]) else "INFO"
         val payload = if (bracketMatch != null) bracketMatch.groupValues[2].trim() else trimmed
         if (payload.isEmpty() || payload.contains("Skip once health check")) return null
-        return LogEntry(type = level, payload = payload, timeText = nowText)
+        return LogEntry(type = level, payload = payload, timeText = currentClockTime())
     }
 
     internal fun formatLogTime(
@@ -507,14 +642,21 @@ object MihomoCoreManager {
         fallback: String,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String {
+        return formatLogTimeOrNull(rawTime, zoneId) ?: fallback
+    }
+
+    private fun formatLogTimeOrNull(
+        rawTime: String?,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String? {
         val clean = rawTime?.trim().orEmpty()
-        if (clean.isEmpty()) return fallback
+        if (clean.isEmpty()) return null
         val numeric = clean.toLongOrNull()
         if (numeric != null) {
             val epochMs = when {
                 numeric >= 100_000_000_000L -> numeric
                 numeric >= 1_000_000_000L -> numeric * 1000L
-                else -> return fallback
+                else -> return null
             }
             return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(clockFormatter)
         }

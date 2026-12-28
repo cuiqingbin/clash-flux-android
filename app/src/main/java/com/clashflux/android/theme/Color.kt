@@ -2,10 +2,60 @@ package com.clashflux.android.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Verge Core Palette
-val VergePrimary = Color(0xFF6366F1)
-val VergePrimaryDark = Color(0xFF4F46E5)
-val VergeAccent = Color(0xFF8B5CF6)
+// Verge Core Palette (legacy constants kept for backward compatibility)
+val VergePrimary = Color(0xFF4338CA)
+val VergePrimaryDark = Color(0xFF3730A3)
+val VergeAccent = Color(0xFF6D28D9)
+
+// WCAG 2.2 AA Theme Primary / Secondary / Error Tokens
+val ClashLightPrimary = Color(0xFF4338CA)
+val ClashLightOnPrimary = Color(0xFFFFFFFF)
+val ClashLightSecondary = Color(0xFF6D28D9)
+val ClashLightOnSecondary = Color(0xFFFFFFFF)
+val ClashLightError = Color(0xFFB91C1C)
+val ClashLightOnError = Color(0xFFFFFFFF)
+
+val ClashDarkPrimary = Color(0xFF818CF8)
+val ClashDarkOnPrimary = Color(0xFF0F172A)
+val ClashDarkSecondary = Color(0xFFA78BFA)
+val ClashDarkOnSecondary = Color(0xFF0F172A)
+val ClashDarkError = Color(0xFFFCA5A5)
+val ClashDarkOnError = Color(0xFF450A0A)
+
+// Brand Gradient Tokens (white text on gradient >= 7.1:1)
+val BrandGradientStart = Color(0xFF4338CA)
+val BrandGradientEnd = Color(0xFF6D28D9)
+val BrandOnGradient = Color(0xFFFFFFFF)
+
+// Semantic Extended Palette (Light)
+val ClashLightSuccess = Color(0xFF065F46)
+val ClashLightWarning = Color(0xFF92400E)
+val ClashLightDanger = Color(0xFFB91C1C)
+val ClashLightNeutral = Color(0xFF4B5563)
+val ClashLightMutedText = Color(0xFF475569)
+val ClashLightMutedIcon = Color(0xFF475569)
+val ClashLightInfo = Color(0xFF1D4ED8)
+
+// Semantic Extended Palette (Dark)
+val ClashDarkSuccess = Color(0xFF34D399)
+val ClashDarkWarning = Color(0xFFFBBF24)
+val ClashDarkDanger = Color(0xFFF87171)
+val ClashDarkNeutral = Color(0xFF9CA3AF)
+val ClashDarkMutedText = Color(0xFF9CA3AF)
+val ClashDarkMutedIcon = Color(0xFF9CA3AF)
+val ClashDarkInfo = Color(0xFF60A5FA)
+
+// Shared Warning Container Tint (14% Amber)
+val WarningBannerTintBase = Color(0xFFF59E0B)
+val WarningBannerContainer = WarningBannerTintBase.copy(alpha = 0.14f)
+
+// Switch Unchecked Tokens (SC 1.4.11 >= 3.0:1 against surface & track)
+val SwitchLightUncheckedThumb = Color(0xFF64748B)
+val SwitchLightUncheckedTrack = Color(0xFFE2E8F0)
+val SwitchLightUncheckedBorder = Color(0xFF64748B)
+val SwitchDarkUncheckedThumb = Color(0xFFCBD5E1)
+val SwitchDarkUncheckedTrack = Color(0xFF283044)
+val SwitchDarkUncheckedBorder = Color(0xFF94A3B8)
 
 // Dark Theme Surfaces
 val VergeDarkBackground = Color(0xFF0F1117)
@@ -23,17 +73,24 @@ val VergeLightSurfaceVariant = Color(0xFFEAEFF8)
 val VergeLightCard = Color(0xFFFFFFFF)
 val VergeLightBorder = Color(0xFFDCE3F0)
 val VergeLightTextPrimary = Color(0xFF0F172A)
-val VergeLightTextSecondary = Color(0xFF64748B)
+val VergeLightTextSecondary = Color(0xFF475569)
 
-// Traffic & Status Colors
-val TrafficDownload = Color(0xFF10B981) // Green
-val TrafficUpload = Color(0xFFF59E0B)   // Amber/Orange
-val StatusConnected = Color(0xFF10B981)
-val StatusDisconnected = Color(0xFF6B7280)
-val StatusConnecting = Color(0xFF3B82F6)
+// Traffic & Status Colors (Dark / Light high-contrast tokens)
+val TrafficDownload = ClashDarkSuccess
+val TrafficUpload = ClashDarkWarning
+val TrafficDownloadLight = ClashLightSuccess
+val TrafficUploadLight = ClashLightWarning
+val StatusConnected = ClashDarkSuccess
+val StatusConnectedLight = ClashLightSuccess
+val StatusDisconnected = ClashLightNeutral
+val StatusConnecting = ClashLightInfo
 
-// Latency Colors
-val LatencyGood = Color(0xFF10B981)
-val LatencyMedium = Color(0xFFF59E0B)
-val LatencyBad = Color(0xFFEF4444)
-val LatencyTimeout = Color(0xFF9CA3AF)
+// Latency Colors (Dark / Light high-contrast tokens)
+val LatencyGood = ClashDarkSuccess
+val LatencyMedium = ClashDarkWarning
+val LatencyBad = ClashDarkDanger
+val LatencyTimeout = ClashDarkNeutral
+val LatencyGoodLight = ClashLightSuccess
+val LatencyMediumLight = ClashLightWarning
+val LatencyBadLight = ClashLightDanger
+val LatencyTimeoutLight = ClashLightNeutral
