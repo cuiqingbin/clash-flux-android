@@ -846,12 +846,13 @@ class MainCoordinator(
             rules to policies.toList()
         }
 
-    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
@@ -859,12 +860,13 @@ class MainCoordinator(
             ClashConfigEditor.extractProxies(yaml)
         }
 
-    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     // --- Connections & Logs ---
 
