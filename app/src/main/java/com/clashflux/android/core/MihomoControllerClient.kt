@@ -4,12 +4,14 @@ import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ProxyMode
+import java.io.IOException
 import java.net.URLEncoder
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -35,6 +37,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * per-session random bearer token injected into Mihomo's session override slot.
  */
 object MihomoControllerClient {
+
+    sealed interface ProxyDelayResult {
+        data class Success(val delayMs: Int) : ProxyDelayResult
+        data object ProbeFailed : ProxyDelayResult
+        data object ControllerUnreachable : ProxyDelayResult
+    }
 
     data class LiveProxyInfo(
         val name: String,
@@ -159,11 +167,11 @@ object MihomoControllerClient {
         executeSuccess(request)
     }
 
-    suspend fun testProxyDelay(
+    suspend fun testProxyDelayResult(
         proxyName: String,
         testUrl: String = DEFAULT_TEST_URL,
         timeoutMs: Int = 5000
-    ): Int? = withContext(Dispatchers.IO) {
+    ): ProxyDelayResult = withContext(Dispatchers.IO) {
         val encodedName = encodePathSegment(proxyName)
         val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
         val request = Request.Builder()
@@ -171,17 +179,48 @@ object MihomoControllerClient {
             .get()
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                val obj = json.parseToJsonElement(body).jsonObject
-                val delay = obj["delay"]?.jsonPrimitive?.intOrNull ?: return@withContext null
-                delay.takeIf { it in 1..65534 }
+        executeProxyDelayRequest(request)
+    }
+
+    internal fun executeProxyDelayRequest(
+        request: Request,
+        httpClient: OkHttpClient = client
+    ): ProxyDelayResult {
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return ProxyDelayResult.ProbeFailed
+                val body = response.body?.string() ?: return ProxyDelayResult.ProbeFailed
+                parseProxyDelayResult(body)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            ProxyDelayResult.ControllerUnreachable
+        } catch (_: Exception) {
+            ProxyDelayResult.ProbeFailed
+        }
+    }
+
+    internal fun parseProxyDelayResult(body: String): ProxyDelayResult {
+        return try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            val delay = obj["delay"]?.jsonPrimitive?.intOrNull ?: return ProxyDelayResult.ProbeFailed
+            if (delay in 1..65534) {
+                ProxyDelayResult.Success(delay)
+            } else {
+                ProxyDelayResult.ProbeFailed
             }
         } catch (_: Exception) {
-            null
+            ProxyDelayResult.ProbeFailed
         }
+    }
+
+    suspend fun testProxyDelay(
+        proxyName: String,
+        testUrl: String = DEFAULT_TEST_URL,
+        timeoutMs: Int = 5000
+    ): Int? {
+        return (testProxyDelayResult(proxyName, testUrl, timeoutMs) as? ProxyDelayResult.Success)?.delayMs
     }
 
     suspend fun testGroupDelay(

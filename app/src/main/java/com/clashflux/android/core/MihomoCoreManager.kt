@@ -22,13 +22,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.text.SimpleDateFormat
 import java.time.Instant
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
-import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -77,8 +75,13 @@ object MihomoCoreManager {
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
 
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val PLAIN_LOG_REGEX = Regex(
+        """^\[?(debug|info|warn|warning|error|err)\]?\s*[:\-]?\s*(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val coreMutex = Mutex()
+    private val appsSyncLock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private val logSubscribed = AtomicBoolean(false)
 
@@ -171,12 +174,27 @@ object MihomoCoreManager {
                 )
             }
             val payload = formatInstalledAppsUidList(entries)
-            if (payload == lastNotifiedAppsPayload) return
-            Bridge.nativeNotifyInstalledAppChanged(payload)
-            lastNotifiedAppsPayload = payload
-            Log.d(TAG, "Synced ${entries.size} installed packages to Mihomo core")
+            if (notifyInstalledAppsIfChanged(payload)) {
+                Log.d(TAG, "Synced ${entries.size} installed packages to Mihomo core")
+            }
         } catch (e: Throwable) {
             Log.w(TAG, "syncInstalledApps failed: ${e.message}")
+        }
+    }
+
+    internal fun notifyInstalledAppsIfChanged(
+        payload: String,
+        notifyNative: (String) -> Unit = { Bridge.nativeNotifyInstalledAppChanged(it) }
+    ): Boolean = synchronized(appsSyncLock) {
+        if (payload == lastNotifiedAppsPayload) return false
+        notifyNative(payload)
+        lastNotifiedAppsPayload = payload
+        true
+    }
+
+    internal fun resetLastNotifiedAppsPayloadForTest() {
+        synchronized(appsSyncLock) {
+            lastNotifiedAppsPayload = null
         }
     }
 
@@ -467,10 +485,11 @@ object MihomoCoreManager {
         return InetSocketAddress(InetAddress.getByName(host), port)
     }
 
+    private fun currentClockTime(): String = LocalTime.now().format(clockFormatter)
+
     internal fun parseLogMessage(raw: String): LogEntry? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val nowText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
         if (trimmed.startsWith("{")) {
             try {
@@ -481,9 +500,9 @@ object MihomoCoreManager {
                 val payload = (obj["payload"] as? JsonPrimitive)?.contentOrNull
                     ?: (obj["message"] as? JsonPrimitive)?.contentOrNull
                     ?: trimmed
-                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
-                val time = formatLogTime(rawTime, nowText)
                 if (payload.isBlank() || payload.contains("Skip once health check")) return null
+                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
+                val time = formatLogTimeOrNull(rawTime) ?: currentClockTime()
                 return LogEntry(
                     type = normalizeLogLevel(rawLevel),
                     payload = payload.trim(),
@@ -494,12 +513,11 @@ object MihomoCoreManager {
             }
         }
 
-        val bracketMatch = Regex("""^\[?(debug|info|warn|warning|error|err)\]?\s*[:\-]?\s*(.+)$""", RegexOption.IGNORE_CASE)
-            .find(trimmed)
+        val bracketMatch = PLAIN_LOG_REGEX.find(trimmed)
         val level = if (bracketMatch != null) normalizeLogLevel(bracketMatch.groupValues[1]) else "INFO"
         val payload = if (bracketMatch != null) bracketMatch.groupValues[2].trim() else trimmed
         if (payload.isEmpty() || payload.contains("Skip once health check")) return null
-        return LogEntry(type = level, payload = payload, timeText = nowText)
+        return LogEntry(type = level, payload = payload, timeText = currentClockTime())
     }
 
     internal fun formatLogTime(
@@ -507,14 +525,21 @@ object MihomoCoreManager {
         fallback: String,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String {
+        return formatLogTimeOrNull(rawTime, zoneId) ?: fallback
+    }
+
+    private fun formatLogTimeOrNull(
+        rawTime: String?,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String? {
         val clean = rawTime?.trim().orEmpty()
-        if (clean.isEmpty()) return fallback
+        if (clean.isEmpty()) return null
         val numeric = clean.toLongOrNull()
         if (numeric != null) {
             val epochMs = when {
                 numeric >= 100_000_000_000L -> numeric
                 numeric >= 1_000_000_000L -> numeric * 1000L
-                else -> return fallback
+                else -> return null
             }
             return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(clockFormatter)
         }

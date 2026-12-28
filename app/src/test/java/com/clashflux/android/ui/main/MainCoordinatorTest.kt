@@ -929,6 +929,158 @@ class MainCoordinatorTest {
         assertTrue(env.toasts.any { it.contains("URLTest 自动策略组") })
     }
 
+    @Test
+    fun testNodeDelay_skipsQueryLiveProxiesPreflightAndRespectsProxyDelayResultFallbackRules() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "SingleProbe", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1),
+            initialYamls = mapOf("p1" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            tcpConnectDelays["10.0.0.2:8388"] = 45
+            tcpConnectDelays["10.0.0.3:8389"] = 67
+            directDelayResult = 22
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        env.queryLiveProxiesCalls = 0
+
+        // 1. Success -> returns controller delay without calling queryLiveProxies
+        env.testProxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.Success(88) }
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(88, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "NodeA" }.delay)
+
+        // 2. Disconnected + ProbeFailed -> controller responded, so raw TCP fallback stays blocked
+        env.serviceStateFlow.value = ConnectionStatus.Disconnected
+        env.testProxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.ProbeFailed }
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(-1, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "NodeA" }.delay)
+
+        // 3. Connected + ControllerUnreachable -> VPN connected, so raw TCP fallback stays blocked
+        env.serviceStateFlow.value = ConnectionStatus.Connected
+        env.testProxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.ControllerUnreachable }
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(-1, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "NodeA" }.delay)
+
+        // 4. Disconnected + ControllerUnreachable -> raw TCP fallback runs for node and sub-group target
+        env.serviceStateFlow.value = ConnectionStatus.Disconnected
+        env.testProxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.ControllerUnreachable }
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(45, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "NodeA" }.delay)
+
+        coordinator.testNodeDelay("Proxy", "Auto")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(67, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "Auto" }.delay)
+
+        // 5. DIRECT falls back to measureDirectHttpDelay when controller probe fails
+        env.testProxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.ProbeFailed }
+        coordinator.testNodeDelay("Proxy", "DIRECT")
+        runCurrent()
+        assertEquals(0, env.queryLiveProxiesCalls)
+        assertEquals(22, coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.first { it.name == "DIRECT" }.delay)
+    }
+
+    @Test
+    fun logPipeline_coalescesBurstsIn200msWindowEnforcesCapAndSynchronizesClearLogs() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env,
+            logFlushWindowMs = MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS
+        )
+
+        val emissions = mutableListOf<List<LogEntry>>()
+        val collectorJob = backgroundScope.launch(dispatcher) {
+            coordinator.logs.collect { emissions.add(it) }
+        }
+
+        coordinator.start(autoLoadSavedProfiles = false)
+        runCurrent()
+        emissions.clear()
+
+        // Emit a burst of 1,000 log events within the same 200ms window
+        val burstCount = 1_000
+        for (i in 1..burstCount) {
+            env.logEventsFlow.emit(LogEntry(type = "INFO", payload = "line-$i", timeText = "12:00:00"))
+        }
+        runCurrent()
+
+        // Before the 200ms flush window completes, _logs must not churn on every line
+        assertTrue(coordinator.logs.value.isEmpty())
+        assertEquals(0, emissions.size)
+
+        advanceTimeBy(199L)
+        runCurrent()
+        assertTrue(coordinator.logs.value.isEmpty())
+        assertEquals(0, emissions.size)
+
+        advanceTimeBy(1L)
+        runCurrent()
+
+        // Entire 1,000-line burst coalesces into a single _logs update (>99% reduction)
+        assertEquals(1, emissions.size)
+        val snapshot = coordinator.logs.value
+        assertEquals(MainCoordinator.MAX_LOG_ENTRIES, snapshot.size)
+        assertEquals("line-$burstCount", snapshot.first().payload)
+        assertEquals("line-${burstCount - MainCoordinator.MAX_LOG_ENTRIES + 1}", snapshot.last().payload)
+
+        // Continuous traffic across fixed 200ms windows flushes periodically without starvation
+        env.logEventsFlow.emit(LogEntry(type = "WARN", payload = "stream-1", timeText = "12:00:01"))
+        runCurrent()
+        advanceTimeBy(100L)
+        runCurrent()
+        env.logEventsFlow.emit(LogEntry(type = "WARN", payload = "stream-2", timeText = "12:00:01"))
+        runCurrent()
+        advanceTimeBy(100L)
+        runCurrent()
+        assertEquals(2, emissions.size)
+        assertEquals("stream-2", coordinator.logs.value.first().payload)
+        assertEquals("stream-1", coordinator.logs.value[1].payload)
+
+        // clearLogs cancels pending flush and clears both _logs and buffered entries
+        env.logEventsFlow.emit(LogEntry(type = "ERROR", payload = "pending-before-clear", timeText = "12:00:02"))
+        runCurrent()
+        coordinator.clearLogs()
+        assertTrue(coordinator.logs.value.isEmpty())
+
+        advanceTimeBy(MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS * 2)
+        runCurrent()
+        assertTrue("Cleared buffered logs must not reappear after flush window", coordinator.logs.value.isEmpty())
+
+        // Subsequent log after clearLogs only contains new entries
+        env.logEventsFlow.emit(LogEntry(type = "INFO", payload = "fresh-after-clear", timeText = "12:00:03"))
+        runCurrent()
+        advanceTimeBy(MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS)
+        runCurrent()
+        assertEquals(listOf("fresh-after-clear"), coordinator.logs.value.map { it.payload })
+
+        collectorJob.cancel()
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -1061,7 +1213,7 @@ class MainCoordinatorTest {
         val serviceStateFlow = MutableStateFlow(ConnectionStatus.Disconnected)
         val appliedRouteSnapshotFlow = MutableStateFlow<VpnRouteSnapshot?>(null)
         val serviceErrorsFlow = MutableStateFlow<String?>(null)
-        val logEventsFlow = MutableSharedFlow<LogEntry>(extraBufferCapacity = 16)
+        val logEventsFlow = MutableSharedFlow<LogEntry>(extraBufferCapacity = 1024)
         override val serviceState: StateFlow<ConnectionStatus> = serviceStateFlow
         override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = appliedRouteSnapshotFlow
         override val serviceErrors: StateFlow<String?> = serviceErrorsFlow
@@ -1078,12 +1230,14 @@ class MainCoordinatorTest {
         private val selectors = mutableMapOf<String, String>()
         var stopVpnCalls = 0
         var closeAllConnectionsCalls = 0
+        var queryLiveProxiesCalls = 0
         var directDelayResult = -1
         var applySettingsResult = true
         var liveProxiesResult: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
         var loadCoreConfigHandler: ((String) -> Boolean)? = null
         var lastLoadErrorValue: String? = null
         var testGroupDelayHandler: (suspend (String) -> Map<String, Int>?)? = null
+        var testProxyDelayHandler: (suspend (String) -> MihomoControllerClient.ProxyDelayResult)? = null
         var geoHandler: (suspend () -> Boolean)? = null
 
         override fun clearServiceError() { serviceErrorsFlow.value = null }
@@ -1111,7 +1265,10 @@ class MainCoordinatorTest {
             nativeSelectorPatches.add(groupName to nodeName)
             return true
         }
-        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = liveProxiesResult
+        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? {
+            queryLiveProxiesCalls++
+            return liveProxiesResult
+        }
         override suspend fun queryNativeGroupNames(): List<String> = emptyList()
         override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
         override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean {
@@ -1122,7 +1279,10 @@ class MainCoordinatorTest {
             groupDelayCalls.add(groupName)
             return testGroupDelayHandler?.invoke(groupName)
         }
-        override suspend fun testControllerProxyDelay(proxyName: String): Int? = null
+        override suspend fun testControllerProxyDelay(proxyName: String): MihomoControllerClient.ProxyDelayResult {
+            return testProxyDelayHandler?.invoke(proxyName)
+                ?: MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+        }
         override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
         override suspend fun measureDirectHttpDelay(): Int = directDelayResult
         override suspend fun measureTcpConnectDelay(host: String, port: Int): Int {
