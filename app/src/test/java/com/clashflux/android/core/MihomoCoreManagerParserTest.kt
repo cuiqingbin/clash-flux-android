@@ -2,12 +2,18 @@ package com.clashflux.android.core
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -17,6 +23,16 @@ class MihomoCoreManagerParserTest {
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
+
+    @Before
+    fun resetAppsSyncStateBefore() {
+        MihomoCoreManager.resetLastNotifiedAppsPayloadForTest()
+    }
+
+    @After
+    fun resetAppsSyncStateAfter() {
+        MihomoCoreManager.resetLastNotifiedAppsPayloadForTest()
+    }
 
     @Test
     fun parseInetSocketAddress_handlesIpv4BracketedIpv6AndRejectsInvalidInputs() {
@@ -158,5 +174,72 @@ class MihomoCoreManagerParserTest {
             "1000:android.uid.system,10199:org.mozilla.firefox,10248:com.android.vending,10301:com.weirdpkgname",
             MihomoCoreManager.formatInstalledAppsUidList(entries)
         )
+    }
+
+    @Test
+    fun notifyInstalledAppsIfChanged_deduplicatesPayloadsAndSerializesConcurrentCallers() {
+        val notifiedPayloads = mutableListOf<String>()
+        assertTrue(MihomoCoreManager.notifyInstalledAppsIfChanged("1000:android") { notifiedPayloads.add(it) })
+        assertFalse(MihomoCoreManager.notifyInstalledAppsIfChanged("1000:android") { notifiedPayloads.add(it) })
+        assertTrue(MihomoCoreManager.notifyInstalledAppsIfChanged("1000:android,1001:com.app") { notifiedPayloads.add(it) })
+        assertEquals(listOf("1000:android", "1000:android,1001:com.app"), notifiedPayloads)
+
+        MihomoCoreManager.resetLastNotifiedAppsPayloadForTest()
+        val concurrentCount = AtomicInteger(0)
+        val threads = 8
+        val startGate = CountDownLatch(1)
+        val doneLatch = CountDownLatch(threads)
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            repeat(threads) {
+                pool.execute {
+                    startGate.await(5, TimeUnit.SECONDS)
+                    try {
+                        MihomoCoreManager.notifyInstalledAppsIfChanged("1000:android,10100:com.example") {
+                            Thread.sleep(10)
+                            concurrentCount.incrementAndGet()
+                        }
+                    } finally {
+                        doneLatch.countDown()
+                    }
+                }
+            }
+            startGate.countDown()
+            assertTrue(doneLatch.await(5, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(1, concurrentCount.get())
+    }
+
+    @Test
+    fun parseLogMessage_handlesMissingOrInvalidTimestampsMalformedJsonAndHoistedPlainRegex() {
+        val clockPattern = Regex("""^\d{2}:\d{2}:\d{2}$""")
+
+        val missingTimeJson = MihomoCoreManager.parseLogMessage("""{"level":"info","payload":"DNS ready"}""")
+        assertNotNull(missingTimeJson)
+        assertEquals("INFO", missingTimeJson!!.type)
+        assertEquals("DNS ready", missingTimeJson.payload)
+        assertTrue(clockPattern.matches(missingTimeJson.timeText))
+
+        val invalidNumericTimeJson = MihomoCoreManager.parseLogMessage(
+            """{"level":"error","message":"dial failed","time":"42"}"""
+        )
+        assertNotNull(invalidNumericTimeJson)
+        assertEquals("ERROR", invalidNumericTimeJson!!.type)
+        assertEquals("dial failed", invalidNumericTimeJson.payload)
+        assertTrue(clockPattern.matches(invalidNumericTimeJson.timeText))
+
+        val malformedJson = MihomoCoreManager.parseLogMessage("{not-valid-json")
+        assertNotNull(malformedJson)
+        assertEquals("INFO", malformedJson!!.type)
+        assertEquals("{not-valid-json", malformedJson.payload)
+        assertTrue(clockPattern.matches(malformedJson.timeText))
+
+        val bracketedPlain = MihomoCoreManager.parseLogMessage("[WARN]-route table refreshed")
+        assertNotNull(bracketedPlain)
+        assertEquals("WARN", bracketedPlain!!.type)
+        assertEquals("route table refreshed", bracketedPlain.payload)
+        assertTrue(clockPattern.matches(bracketedPlain.timeText))
     }
 }
