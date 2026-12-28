@@ -2,6 +2,7 @@ package com.clashflux.android.core
 
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
+import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -10,7 +11,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import org.yaml.snakeyaml.Yaml
 
 /**
  * Pure-Kotlin helper that parses Clash YAML proxy groups and merges live REST / Bridge snapshots.
@@ -25,6 +25,64 @@ object YamlProxyGroupParser {
         val groups: List<ProxyGroup>,
         val hostPortMap: Map<String, Pair<String, Int>>
     )
+
+    internal data class FileFingerprint(
+        val canonicalPath: String,
+        val fileLength: Long,
+        val lastModified: Long
+    )
+
+    private data class CachedFileParse(
+        val fingerprint: FileFingerprint,
+        val parsed: ParsedProxyConfig
+    )
+
+    @Volatile
+    private var lastFileCache: CachedFileParse? = null
+
+    internal fun clearCacheForTesting() {
+        lastFileCache = null
+    }
+
+    /**
+     * Parses [file] into [ParsedProxyConfig] while reusing the lightweight cached metadata from the
+     * most recent file parse when `(canonicalPath, fileLength, lastModified)` is unchanged, overlaying
+     * fresh [readSavedSelector] choices without re-reading or re-parsing the YAML file.
+     */
+    fun parseFile(
+        file: File,
+        readText: () -> String = { file.readText() },
+        readSavedSelector: (groupName: String) -> String? = { null }
+    ): ParsedProxyConfig {
+        val fingerprint = FileFingerprint(
+            canonicalPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath),
+            fileLength = file.length(),
+            lastModified = file.lastModified()
+        )
+        val cached = lastFileCache
+        if (cached != null && cached.fingerprint == fingerprint) {
+            return applySavedSelectors(cached.parsed, readSavedSelector)
+        }
+        val baseParsed = parse(readText(), readSavedSelector = { null })
+        lastFileCache = CachedFileParse(fingerprint = fingerprint, parsed = baseParsed)
+        return applySavedSelectors(baseParsed, readSavedSelector)
+    }
+
+    fun applySavedSelectors(
+        base: ParsedProxyConfig,
+        readSavedSelector: (groupName: String) -> String?
+    ): ParsedProxyConfig {
+        if (base.groups.isEmpty()) return base
+        val updatedGroups = base.groups.map { group ->
+            val savedNow = readSavedSelector(group.name)
+            if (!savedNow.isNullOrBlank() && group.all.any { it.name == savedNow }) {
+                group.copy(now = savedNow)
+            } else {
+                group
+            }
+        }
+        return base.copy(groups = updatedGroups)
+    }
 
     data class BridgeGroupSnapshot(
         val type: String,
@@ -91,11 +149,21 @@ object YamlProxyGroupParser {
         val text = ClashConfigEditor.sanitizeYaml(rawYaml)
         if (text.isBlank()) return ParsedProxyConfig(emptyList(), emptyMap())
 
-        val data = runCatching { Yaml().load<Map<String, Any>>(text) }.getOrNull()
+        val rawProxies: List<*>?
+        val rawGroups: List<*>?
+        if (ClashConfigEditor.isFlowStyleRoot(text)) {
+            val data = ClashConfigEditor.loadYamlMapFullDocument(text)
+            rawProxies = data?.get("proxies") as? List<*>
+            rawGroups = data?.get("proxy-groups") as? List<*>
+        } else {
+            rawProxies = ClashConfigEditor.parseListSectionWithFallback(text, "proxies")
+            rawGroups = ClashConfigEditor.parseListSectionWithFallback(text, "proxy-groups")
+        }
+
         val nodeTypeMap = mutableMapOf<String, String>()
         val hostPortMap = mutableMapOf<String, Pair<String, Int>>()
 
-        (data?.get("proxies") as? List<*>)?.forEach { p ->
+        rawProxies?.forEach { p ->
             val pMap = p as? Map<*, *> ?: return@forEach
             val pName = pMap["name"]?.toString() ?: return@forEach
             val pType = pMap["type"]?.toString() ?: "vless"
@@ -113,7 +181,6 @@ object YamlProxyGroupParser {
 
         val parsedGroups = mutableListOf<ProxyGroup>()
         val groupTypeMap = mutableMapOf<String, String>()
-        val rawGroups = data?.get("proxy-groups") as? List<*>
 
         if (!rawGroups.isNullOrEmpty()) {
             rawGroups.forEach { item ->

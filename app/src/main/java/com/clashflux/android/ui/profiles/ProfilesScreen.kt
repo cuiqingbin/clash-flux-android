@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -53,17 +52,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
-import com.clashflux.android.theme.StatusConnected
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.ContextMenuItem
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.copyToClipboard
+import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -163,12 +164,13 @@ fun ProfilesScreen(
                             text = "配置订阅",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semanticHeading()
                         )
                         Text(
                             text = "长按配置卡片或点击「⋮」唤出编辑菜单",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
                     if (hasRemoteProfiles) {
@@ -200,7 +202,7 @@ fun ProfilesScreen(
                     ) {
                         Text(
                             text = "暂无配置，请点击右下角按钮添加订阅",
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                            color = ClashFluxTheme.colors.mutedText,
                             fontSize = 14.sp
                         )
                     }
@@ -224,17 +226,21 @@ fun ProfilesScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(24.dp),
-            containerColor = VergePrimary,
-            contentColor = Color.White
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
         ) {
             if (isAddingProfile) {
-                CircularProgressIndicator(
+                LiveProgressIndicator(
+                    stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                     modifier = Modifier.size(22.dp),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     strokeWidth = 2.dp
                 )
             } else {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Add Profile")
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = stringResource(R.string.cd_add_profile)
+                )
             }
         }
 
@@ -276,9 +282,12 @@ fun ProfilesScreen(
                                 onRestoreProfileBackup(restoreTarget.id)
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     ) {
-                        Text("确认恢复", color = Color.White)
+                        Text("确认恢复")
                     }
                 },
                 dismissButton = {
@@ -300,9 +309,12 @@ fun ProfilesScreen(
                             onDeleteProfile(profileToDelete.id)
                             profileToDeleteId = null
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
                     ) {
-                        Text("删除", color = Color.White)
+                        Text("删除")
                     }
                 },
                 dismissButton = {
@@ -336,7 +348,7 @@ fun ProfilesScreen(
                     Text(
                         text = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
                         fontSize = 12.sp,
-                        color = if (targetProfile.isSelected) StatusConnected else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        color = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -346,7 +358,7 @@ fun ProfilesScreen(
                             icon = Icons.Default.CheckCircle,
                             title = "使用",
                             subtitle = "切换至此订阅配置并应用",
-                            tint = StatusConnected,
+                            tint = ClashFluxTheme.colors.success,
                             onClick = {
                                 onSelectProfile(targetProfile.id)
                                 menuProfileId = null
@@ -444,7 +456,7 @@ fun ProfilesScreen(
                             icon = Icons.Default.History,
                             title = "恢复上次备份",
                             subtitle = "一键回滚至上次编辑或更新前的配置版本",
-                            tint = Color(0xFFD97706),
+                            tint = ClashFluxTheme.colors.warning,
                             onClick = {
                                 profileToRestoreId = targetProfile.id
                                 menuProfileId = null

@@ -1,0 +1,58 @@
+package com.clashflux.android.ui.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+
+/**
+ * Attaches an accessible custom action and optional touchscreen long-press gesture to a card
+ * without registering a misleading no-op click action or fake clickable role.
+ */
+fun Modifier.accessibleCardLongPressAction(
+    actionLabel: String,
+    onAction: () -> Unit
+): Modifier = this
+    .pointerInput(onAction) {
+        detectTapGestures(
+            onLongPress = { onAction() }
+        )
+    }
+    .semantics {
+        customActions = listOf(
+            CustomAccessibilityAction(label = actionLabel) {
+                onAction()
+                true
+            }
+        )
+    }
+
+/**
+ * Attaches primary click and secondary long-press actions with explicit TalkBack labels and
+ * a card-level custom accessibility action for Switch Access and TalkBack local menus.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.accessibleCardClickAndLongPress(
+    onClickLabel: String,
+    onLongClickLabel: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+): Modifier = this
+    .combinedClickable(
+        onClick = onClick,
+        onClickLabel = onClickLabel,
+        onLongClick = onLongClick,
+        onLongClickLabel = onLongClickLabel
+    )
+    .semantics {
+        customActions = listOf(
+            CustomAccessibilityAction(label = onLongClickLabel) {
+                onLongClick()
+                true
+            }
+        )
+    }

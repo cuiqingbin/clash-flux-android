@@ -79,7 +79,7 @@ interface MainRuntimeEnvironment {
     suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot?
     suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean
     suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>?
-    suspend fun testControllerProxyDelay(proxyName: String): Int?
+    suspend fun testControllerProxyDelay(proxyName: String): MihomoControllerClient.ProxyDelayResult
     suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int>
     suspend fun measureDirectHttpDelay(): Int
     suspend fun measureTcpConnectDelay(host: String, port: Int): Int
@@ -103,7 +103,8 @@ class MainCoordinator(
     private val fileExists: (String) -> Boolean = { path -> File(path).let { it.exists() && it.length() > 0L } },
     private val readFileText: (String) -> String = { path -> File(path).readText() },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
-    private val connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS
+    private val connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
+    private val logFlushWindowMs: Long = DEFAULT_LOG_FLUSH_WINDOW_MS
 ) {
 
     val status: StateFlow<ConnectionStatus> = env.serviceState
@@ -150,6 +151,9 @@ class MainCoordinator(
 
     private val connectionsMonitoringActive = MutableStateFlow(false)
     private val settingsApplyMutex = Mutex()
+    private val logBufferLock = Any()
+    private val logBuffer = ArrayDeque<LogEntry>(MAX_LOG_ENTRIES)
+    private var logFlushJob: Job? = null
     private var connectWatchdogJob: Job? = null
     private var selectProfileJob: Job? = null
     private val selectProfileRequestSeq = AtomicLong(0L)
@@ -212,9 +216,9 @@ class MainCoordinator(
             }
         }
 
-        scope.launch {
+        scope.launch(ioDispatcher) {
             env.logEvents.collect { entry ->
-                _logs.update { current -> (listOf(entry) + current).take(MAX_LOG_ENTRIES) }
+                enqueueLogEntry(entry)
             }
         }
 
@@ -846,12 +850,13 @@ class MainCoordinator(
             rules to policies.toList()
         }
 
-    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
@@ -859,12 +864,13 @@ class MainCoordinator(
             ClashConfigEditor.extractProxies(yaml)
         }
 
-    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean {
-        val yaml = profileStore.readProfileYaml(profileId)
-        if (yaml.isBlank()) return false
-        val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
-        return saveProfileYaml(profileId, updatedYaml)
-    }
+    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean =
+        withContext(ioDispatcher) {
+            val yaml = profileStore.readProfileYaml(profileId)
+            if (yaml.isBlank()) return@withContext false
+            val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
+            saveProfileYaml(profileId, updatedYaml)
+        }
 
     // --- Connections & Logs ---
 
@@ -882,8 +888,34 @@ class MainCoordinator(
         }
     }
 
+    private fun enqueueLogEntry(entry: LogEntry) {
+        synchronized(logBufferLock) {
+            logBuffer.addFirst(entry)
+            while (logBuffer.size > MAX_LOG_ENTRIES) {
+                logBuffer.removeLast()
+            }
+            if (logFlushWindowMs <= 0L) {
+                _logs.value = logBuffer.toList()
+            } else if (logFlushJob?.isActive != true) {
+                logFlushJob = scope.launch(ioDispatcher) {
+                    delay(logFlushWindowMs)
+                    synchronized(logBufferLock) {
+                        if (!isActive) return@synchronized
+                        logFlushJob = null
+                        _logs.value = logBuffer.toList()
+                    }
+                }
+            }
+        }
+    }
+
     fun clearLogs() {
-        _logs.value = emptyList()
+        synchronized(logBufferLock) {
+            logFlushJob?.cancel()
+            logFlushJob = null
+            logBuffer.clear()
+            _logs.value = emptyList()
+        }
     }
 
     private suspend fun syncSelectorsToCore() {
@@ -915,7 +947,7 @@ class MainCoordinator(
         try {
             if (!fileExists(filePath)) return
             val resolvedProfileId = profileId ?: _profiles.value.find { it.filePath == filePath }?.id
-            val parsed = YamlProxyGroupParser.parse(readFileText(filePath)) { groupName ->
+            val selectorReader: (String) -> String? = { groupName ->
                 val scopedKey = YamlProxyGroupParser.scopedSelectorKey(resolvedProfileId, groupName)
                 env.getSelectorChoice(scopedKey) ?: if (scopedKey != groupName) {
                     env.getSelectorChoice(groupName)?.takeUnless {
@@ -924,6 +956,16 @@ class MainCoordinator(
                 } else {
                     null
                 }
+            }
+            val diskFile = File(filePath)
+            val parsed = if (diskFile.isFile) {
+                YamlProxyGroupParser.parseFile(
+                    file = diskFile,
+                    readText = { readFileText(filePath) },
+                    readSavedSelector = selectorReader
+                )
+            } else {
+                YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
             }
             delayCoordinator.resetForConfigChange()
             nodeHostPortMap.clear()
@@ -944,5 +986,6 @@ class MainCoordinator(
         const val AUTO_UPDATE_INTERVAL_MS = 6L * 60 * 60 * 1000L
         const val MAX_CONCURRENT_PROFILE_UPDATES = 3
         const val MAX_LOG_ENTRIES = 300
+        const val DEFAULT_LOG_FLUSH_WINDOW_MS = 200L
     }
 }

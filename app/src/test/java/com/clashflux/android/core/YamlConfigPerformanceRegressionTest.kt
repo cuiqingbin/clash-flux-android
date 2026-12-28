@@ -1,0 +1,175 @@
+package com.clashflux.android.core
+
+import com.clashflux.android.data.ProfileRepository
+import com.clashflux.android.model.ClashRule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class YamlConfigPerformanceRegressionTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
+
+    @Before
+    fun setUp() {
+        ClashConfigEditor.resetParseCountersForTesting()
+        YamlProxyGroupParser.clearCacheForTesting()
+    }
+
+    private fun buildLargeYaml(ruleCount: Int): String = buildString(ruleCount * 40) {
+        appendLine("port: 7890")
+        appendLine("socks-port: 7891")
+        appendLine("mixed-port: 7892")
+        appendLine("mode: rule")
+        appendLine("proxies:")
+        appendLine("  - name: HK-01")
+        appendLine("    type: ss")
+        appendLine("    server: 198.51.100.10")
+        appendLine("    port: 8388")
+        appendLine("    cipher: aes-128-gcm")
+        appendLine("    password: secret")
+        appendLine("  - name: JP-01")
+        appendLine("    type: trojan")
+        appendLine("    server: 198.51.100.20")
+        appendLine("    port: 443")
+        appendLine("    password: secret")
+        appendLine("proxy-groups:")
+        appendLine("  - name: Proxy")
+        appendLine("    type: select")
+        appendLine("    proxies:")
+        appendLine("      - HK-01")
+        appendLine("      - JP-01")
+        appendLine("      - DIRECT")
+        appendLine("rules:")
+        for (i in 0 until ruleCount) {
+            appendLine("  - DOMAIN-SUFFIX,site$i.example.com,Proxy")
+        }
+        appendLine("  - MATCH,Proxy")
+    }
+
+    @Test
+    fun activeProfileProxySaveFlow_executesAtMostOneFullDocumentParseOnTenThousandRules() {
+        val largeYaml = buildLargeYaml(10_000)
+
+        // 1. saveProxies (extractProxies + reconcileProxyGroups) must NOT do full-doc or rule parses
+        ClashConfigEditor.resetParseCountersForTesting()
+        val proxies = ClashConfigEditor.extractProxies(largeYaml).map { it.toMutableMap() }
+        proxies[0]["name"] = "HK-01-Edited"
+
+        val t0 = System.nanoTime()
+        val updatedYaml = ClashConfigEditor.saveProxies(largeYaml, proxies)
+        val saveProxiesMs = (System.nanoTime() - t0) / 1_000_000L
+
+        assertEquals("saveProxies must not trigger full-document YAML parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals("saveProxies must not parse rules section", 0, ClashConfigEditor.rulesParseCount.get())
+
+        // 2. MainCoordinator.saveProfileYaml runs validateYamlSyntax (1 full parse)
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(updatedYaml))
+        assertEquals(1, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // 3. prepareRuntimeYaml runs ensureMobileRuntimeDefaults + single-pass prepareRuntimeRules (0 full parses, 1 rule parse)
+        val t1 = System.nanoTime()
+        val runtimeYaml = ProfileRepository.prepareRuntimeYaml(updatedYaml, bypassLan = true)
+        val prepareMs = (System.nanoTime() - t1) / 1_000_000L
+
+        assertEquals("prepareRuntimeYaml must not trigger full-document YAML parses", 1, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals("prepareRuntimeYaml must parse rules at most once", 1, ClashConfigEditor.rulesParseCount.get())
+        assertTrue(runtimeYaml.contains("192.168.0.0/16"))
+
+        // 4. YamlProxyGroupParser.parse slices proxies & proxy-groups (0 full parses)
+        val t2 = System.nanoTime()
+        val parsedGroups = YamlProxyGroupParser.parse(updatedYaml)
+        val parseGroupsMs = (System.nanoTime() - t2) / 1_000_000L
+
+        assertEquals(1, parsedGroups.groups.size)
+        assertTrue(parsedGroups.groups.first().all.any { it.name == "HK-01-Edited" })
+        assertEquals("Entire proxy-save pipeline must perform at most 1 full-document parse", 1, ClashConfigEditor.fullDocumentParseCount.get())
+
+        println(
+            "10k-rule benchmark: saveProxies=${saveProxiesMs}ms, prepareRuntimeYaml=${prepareMs}ms, YamlProxyGroupParser.parse=${parseGroupsMs}ms"
+        )
+    }
+
+    @Test
+    fun clashRuleFromLine_skipsUuidAllocationWhenGenerateIdIsFalse() {
+        val noIdRule = ClashRule.fromLine("  - DOMAIN-SUFFIX,example.com,DIRECT", generateId = false)
+        assertEquals("", noIdRule?.id)
+
+        val defaultIdRule = ClashRule.fromLine("  - DOMAIN-SUFFIX,example.com,DIRECT")
+        assertTrue(defaultIdRule != null && defaultIdRule.id.isNotBlank())
+    }
+
+    @Test
+    fun yamlProxyGroupParser_parseFileCachesByFingerprintAndOverlaysFreshSelectors() {
+        val file = tempFolder.newFile("cached_profile.yaml").apply {
+            writeText(buildLargeYaml(500))
+        }
+
+        var readCalls = 0
+        val first = YamlProxyGroupParser.parseFile(
+            file = file,
+            readText = {
+                readCalls++
+                file.readText()
+            },
+            readSavedSelector = { if (it == "Proxy") "HK-01" else null }
+        )
+        assertEquals(1, readCalls)
+        assertEquals("HK-01", first.groups.first().now)
+
+        // Second call with unchanged file must NOT re-read or re-parse, yet must apply updated selector
+        ClashConfigEditor.resetParseCountersForTesting()
+        val second = YamlProxyGroupParser.parseFile(
+            file = file,
+            readText = {
+                readCalls++
+                file.readText()
+            },
+            readSavedSelector = { if (it == "Proxy") "JP-01" else null }
+        )
+        assertEquals("Cache hit must not re-read file", 1, readCalls)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(0, ClashConfigEditor.sectionParseCount.get())
+        assertEquals("JP-01", second.groups.first().now)
+
+        // Mutating the file invalidates cache
+        file.writeText(file.readText() + "\n# modified")
+        val third = YamlProxyGroupParser.parseFile(
+            file = file,
+            readText = {
+                readCalls++
+                file.readText()
+            }
+        )
+        assertEquals("Modified file must invalidate cache", 2, readCalls)
+        assertEquals(1, third.groups.size)
+    }
+
+    @Test
+    fun extractProxies_fallsBackToFullDocumentParseWhenAnchorsCrossSections() {
+        val anchoredYaml = """
+            x-defaults: &ss_common
+              type: ss
+              cipher: aes-128-gcm
+              password: shared-password
+            proxies:
+              - <<: *ss_common
+                name: Anchored-Node
+                server: 198.51.100.50
+                port: 8388
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val proxies = ClashConfigEditor.extractProxies(anchoredYaml)
+        assertEquals(1, proxies.size)
+        assertEquals("Anchored-Node", proxies.first()["name"])
+        assertEquals("ss", proxies.first()["type"])
+        assertEquals("shared-password", proxies.first()["password"])
+    }
+}

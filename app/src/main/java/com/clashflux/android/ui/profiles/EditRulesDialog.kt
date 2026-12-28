@@ -5,7 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -16,14 +18,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleCheckboxRow
+import com.clashflux.android.ui.components.AccessibleDialogSurface
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.SearchField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
+    rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
+
+internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> =
+    rawText.lines().mapNotNull { ClashRule.fromLine(it) }
 
 private val RULE_TYPES = listOf(
     "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
@@ -64,6 +82,9 @@ fun EditRulesDialog(
     var filterText by remember { mutableStateOf("") }
     var isAdvancedMode by remember { mutableStateOf(false) }
     var rawTextRules by remember { mutableStateOf("") }
+    var isProcessingRules by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val isBusy = isSaving || isProcessingRules
 
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -82,20 +103,18 @@ fun EditRulesDialog(
     }
 
     Dialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
+        onDismissRequest = { if (!isBusy) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isSaving,
-            dismissOnClickOutside = !isSaving
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = !isBusy
         )
     ) {
-        Surface(
+        AccessibleDialogSurface(
+            paneTitle = "编辑规则",
             modifier = Modifier
                 .fillMaxWidth(if (isWideScreen) 0.88f else 0.96f)
-                .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxHeight(0.92f)
         ) {
             Column(
                 modifier = Modifier
@@ -118,26 +137,46 @@ fun EditRulesDialog(
                         Text(
                             text = "配置: $profileName (共 ${rules.size} 条规则)",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
 
                     // Top-right "高级" Button
                     Button(
                         onClick = {
+                            if (isBusy) return@Button
+                            isProcessingRules = true
                             if (!isAdvancedMode) {
-                                rawTextRules = rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
-                                isAdvancedMode = true
+                                val rulesSnapshot = rules
+                                scope.launch {
+                                    try {
+                                        rawTextRules = withContext(Dispatchers.Default) {
+                                            formatRulesForAdvancedEditor(rulesSnapshot)
+                                        }
+                                        isAdvancedMode = true
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             } else {
-                                // Parse raw text back into rules list (including intentionally cleared list)
-                                rules = rawTextRules.lines().mapNotNull { ClashRule.fromLine(it) }
-                                isAdvancedMode = false
+                                val rawTextSnapshot = rawTextRules
+                                scope.launch {
+                                    try {
+                                        // Parse raw text back into rules list (including intentionally cleared list)
+                                        rules = withContext(Dispatchers.Default) {
+                                            parseAdvancedEditorRules(rawTextSnapshot)
+                                        }
+                                        isAdvancedMode = false
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             }
                         },
-                        enabled = !isSaving,
+                        enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isAdvancedMode) VergePrimary else MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = if (isAdvancedMode) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                            containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp)
@@ -160,7 +199,7 @@ fun EditRulesDialog(
                             Text(
                                 text = "高级规则编辑（每行一条规则，格式: 类型,内容,策略[,no-resolve]）",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                color = ClashFluxTheme.colors.mutedText,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             OutlinedTextField(
@@ -168,6 +207,7 @@ fun EditRulesDialog(
                                 onValueChange = { input ->
                                     rawTextRules = input.filter { ch -> ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t' }
                                 },
+                                label = { Text("高级规则文本") },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
@@ -236,7 +276,13 @@ fun EditRulesDialog(
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
-                                Box(modifier = Modifier.weight(0.42f)) { formSection() }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.42f)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    formSection()
+                                }
                                 Box(modifier = Modifier.weight(0.58f)) { listSection() }
                             }
                         } else {
@@ -244,9 +290,15 @@ fun EditRulesDialog(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                formSection()
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.45f)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    formSection()
+                                }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                                Box(modifier = Modifier.weight(1f)) { listSection() }
+                                Box(modifier = Modifier.weight(0.55f)) { listSection() }
                             }
                         }
                     }
@@ -254,8 +306,9 @@ fun EditRulesDialog(
 
                 if (!saveError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
+                    LiveStatusText(
                         text = saveError,
+                        mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
@@ -271,7 +324,7 @@ fun EditRulesDialog(
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
-                        enabled = !isSaving,
+                        enabled = !isBusy,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.padding(end = 12.dp)
                     ) {
@@ -280,27 +333,41 @@ fun EditRulesDialog(
 
                     Button(
                         onClick = {
-                            val finalRules = if (isAdvancedMode) {
-                                rawTextRules.lines().mapNotNull { ClashRule.fromLine(it) }
+                            if (isBusy) return@Button
+                            if (isAdvancedMode) {
+                                val rawTextSnapshot = rawTextRules
+                                isProcessingRules = true
+                                scope.launch {
+                                    try {
+                                        val finalRules = withContext(Dispatchers.Default) {
+                                            parseAdvancedEditorRules(rawTextSnapshot)
+                                        }
+                                        onSave(finalRules)
+                                    } finally {
+                                        isProcessingRules = false
+                                    }
+                                }
                             } else {
-                                rules
+                                onSave(rules)
                             }
-                            onSave(finalRules)
                         },
-                        enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中...", color = Color.White)
+                            Text("保存中...")
                         } else {
-                            Text("保存", color = Color.White)
+                            Text("保存")
                         }
                     }
                 }
@@ -332,126 +399,100 @@ private fun RuleFormSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 规则类型
-        Column {
-            Text(
-                text = "规则类型",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                modifier = Modifier.padding(bottom = 4.dp)
+        ExposedDropdownMenuBox(
+            expanded = typeDropdownOpen,
+            onExpandedChange = { typeDropdownOpen = !typeDropdownOpen }
+        ) {
+            OutlinedTextField(
+                value = RULE_TYPES.find { it.first == selectedType }?.second ?: selectedType,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("规则类型") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeDropdownOpen) },
+                modifier = Modifier
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
             )
-            ExposedDropdownMenuBox(
+            ExposedDropdownMenu(
                 expanded = typeDropdownOpen,
-                onExpandedChange = { typeDropdownOpen = !typeDropdownOpen }
+                onDismissRequest = { typeDropdownOpen = false }
             ) {
-                OutlinedTextField(
-                    value = RULE_TYPES.find { it.first == selectedType }?.second ?: selectedType,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeDropdownOpen) },
-                    modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                        .fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-                )
-                ExposedDropdownMenu(
-                    expanded = typeDropdownOpen,
-                    onDismissRequest = { typeDropdownOpen = false }
-                ) {
-                    RULE_TYPES.forEach { (typeKey, typeLabel) ->
-                        DropdownMenuItem(
-                            text = { Text(typeLabel, fontSize = 13.sp) },
-                            onClick = {
-                                onTypeSelected(typeKey)
-                                typeDropdownOpen = false
-                            }
-                        )
-                    }
+                RULE_TYPES.forEach { (typeKey, typeLabel) ->
+                    DropdownMenuItem(
+                        text = { Text(typeLabel, fontSize = 13.sp) },
+                        onClick = {
+                            onTypeSelected(typeKey)
+                            typeDropdownOpen = false
+                        }
+                    )
                 }
             }
         }
 
         // 规则内容
         if (selectedType != "MATCH") {
-            Column {
-                Text(
-                    text = "规则内容",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                OutlinedTextField(
-                    value = rulePayload,
-                    onValueChange = onPayloadChanged,
-                    placeholder = {
-                        val hint = when (selectedType) {
-                            "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
-                            "GEOIP" -> "CN"
-                            "GEOSITE" -> "geolocation-cn"
-                            "PROCESS-NAME" -> "chrome.exe"
-                            else -> "example.com"
-                        }
-                        Text(hint, fontSize = 13.sp)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-                    singleLine = true
-                )
-            }
+            OutlinedTextField(
+                value = rulePayload,
+                onValueChange = onPayloadChanged,
+                label = { Text("规则内容") },
+                placeholder = {
+                    val hint = when (selectedType) {
+                        "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
+                        "GEOIP" -> "CN"
+                        "GEOSITE" -> "geolocation-cn"
+                        "PROCESS-NAME" -> "chrome.exe"
+                        else -> "example.com"
+                    }
+                    Text(hint, fontSize = 13.sp)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                singleLine = true
+            )
         }
 
         // 代理策略
-        Column {
-            Text(
-                text = "代理策略",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                modifier = Modifier.padding(bottom = 4.dp)
+        ExposedDropdownMenuBox(
+            expanded = policyDropdownOpen,
+            onExpandedChange = { policyDropdownOpen = !policyDropdownOpen }
+        ) {
+            OutlinedTextField(
+                value = selectedPolicy,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("代理策略") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = policyDropdownOpen) },
+                modifier = Modifier
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
             )
-            ExposedDropdownMenuBox(
+            ExposedDropdownMenu(
                 expanded = policyDropdownOpen,
-                onExpandedChange = { policyDropdownOpen = !policyDropdownOpen }
+                onDismissRequest = { policyDropdownOpen = false }
             ) {
-                OutlinedTextField(
-                    value = selectedPolicy,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = policyDropdownOpen) },
-                    modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                        .fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-                )
-                ExposedDropdownMenu(
-                    expanded = policyDropdownOpen,
-                    onDismissRequest = { policyDropdownOpen = false }
-                ) {
-                    availablePolicies.forEach { policyName ->
-                        DropdownMenuItem(
-                            text = { Text(policyName, fontSize = 13.sp) },
-                            onClick = {
-                                onPolicySelected(policyName)
-                                policyDropdownOpen = false
-                            }
-                        )
-                    }
+                availablePolicies.forEach { policyName ->
+                    DropdownMenuItem(
+                        text = { Text(policyName, fontSize = 13.sp) },
+                        onClick = {
+                            onPolicySelected(policyName)
+                            policyDropdownOpen = false
+                        }
+                    )
                 }
             }
         }
 
         if (selectedType.startsWith("IP-CIDR") || selectedType == "GEOIP") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 2.dp)
+            AccessibleCheckboxRow(
+                checked = noResolve,
+                onCheckedChange = onNoResolveChanged,
+                checkboxLeading = true
             ) {
-                Checkbox(
-                    checked = noResolve,
-                    onCheckedChange = onNoResolveChanged,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text("no-resolve（不触发 DNS 解析）", fontSize = 12.sp)
             }
         }
@@ -464,7 +505,10 @@ private fun RuleFormSection(
         Button(
             onClick = onPrependRule,
             enabled = canAdd,
-            colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -476,7 +520,10 @@ private fun RuleFormSection(
         Button(
             onClick = onAppendRule,
             enabled = canAdd,
-            colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -496,35 +543,15 @@ private fun RuleListSection(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Filter search input
-        OutlinedTextField(
+        SearchField(
             value = filterText,
             onValueChange = onFilterChanged,
-            placeholder = { Text("过滤条件", fontSize = 13.sp) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            trailingIcon = {
-                if (filterText.isNotEmpty()) {
-                    IconButton(onClick = { onFilterChanged("") }) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = "Clear",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            },
-            singleLine = true,
+            label = "过滤规则",
+            placeholder = "过滤条件",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp),
-            shape = RoundedCornerShape(8.dp),
-            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
+            shape = RoundedCornerShape(8.dp)
         )
 
         // Rules List
@@ -535,10 +562,11 @@ private fun RuleListSection(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
+                LiveStatusText(
                     text = if (filterText.isEmpty()) "暂无规则" else "无匹配规则",
+                    mode = LiveRegionMode.Polite,
                     fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    color = ClashFluxTheme.colors.mutedText
                 )
             }
         } else {
@@ -620,6 +648,21 @@ private fun RuleItemCard(
                         )
                     }
 
+                    if (rule.isCustom) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = customBorder.copy(alpha = 0.35f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_custom_rule),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                     // Policy text
                     Text(
                         text = rule.policy,
@@ -632,21 +675,21 @@ private fun RuleItemCard(
                         Text(
                             text = "[no-resolve]",
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            color = ClashFluxTheme.colors.mutedText
                         )
                     }
                 }
             }
 
-            // Trash / Delete button
+            // Trash / Delete button (default 48dp touch target)
+            val ruleTarget = if (rule.type == "MATCH") "MATCH" else rule.payload.ifBlank { rule.type }
             IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(32.dp)
+                onClick = onDelete
             ) {
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = "Delete Rule",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    contentDescription = stringResource(R.string.cd_rule_delete, ruleTarget),
+                    tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier.size(18.dp)
                 )
             }
