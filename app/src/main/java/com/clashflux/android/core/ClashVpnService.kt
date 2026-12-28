@@ -766,8 +766,10 @@ class ClashVpnService : VpnService() {
     private fun applySavedSelectorsToCore(context: Context, profileId: String?, configFile: File) {
         try {
             val prefs = context.getSharedPreferences(PREFS_SELECTORS, Context.MODE_PRIVATE)
-            val rawYaml = runCatching { configFile.readText() }.getOrDefault("")
-            val parsed = YamlProxyGroupParser.parse(rawYaml) { groupName ->
+            val parsed = YamlProxyGroupParser.parseFile(
+                file = configFile,
+                readText = { runCatching { configFile.readText() }.getOrDefault("") }
+            ) { groupName ->
                 val scopedKey = YamlProxyGroupParser.scopedSelectorKey(profileId, groupName)
                 prefs.getString(scopedKey, null) ?: if (scopedKey != groupName) {
                     prefs.getString(groupName, null)?.takeUnless {

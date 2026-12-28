@@ -559,25 +559,7 @@ class ProfileRepository internal constructor(private val baseDir: File) : Profil
                 httpPort = httpPort,
                 socksPort = socksPort
             )
-            var yaml = ClashConfigEditor.normalizeSubscriptionRules(mobileCompatible)
-            if (bypassLan && yaml.isNotBlank()) {
-                val rules = ClashConfigEditor.parseRules(yaml)
-                if (rules.isNotEmpty()) {
-                    val lanRules = listOf(
-                        ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
-                        ClashRule(type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
-                    )
-                    val existingKeys = rules.map { "${it.type.uppercase()}:${it.payload.lowercase()}" }.toSet()
-                    val missingLan = lanRules.filter { "${it.type}:${it.payload.lowercase()}" !in existingKeys }
-                    if (missingLan.isNotEmpty()) {
-                        yaml = ClashConfigEditor.saveRules(yaml, missingLan + rules)
-                    }
-                }
-            }
-            return yaml
+            return ClashConfigEditor.prepareRuntimeRules(mobileCompatible, bypassLan = bypassLan)
         }
     }
 }

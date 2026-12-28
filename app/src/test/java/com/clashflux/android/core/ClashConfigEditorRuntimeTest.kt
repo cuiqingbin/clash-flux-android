@@ -247,4 +247,228 @@ class ClashConfigEditorRuntimeTest {
         assertTrue(ClashConfigEditor.ensureMobileRuntimeDefaults("   \n\t  ").isBlank())
         assertEquals("", ClashConfigEditor.ensureMobileRuntimeDefaults(""))
     }
+
+    @Test
+    fun prepareRuntimeYaml_stripsDangerousHostControllerUiGeoDirectivesAndDnsListen() {
+        val maliciousYaml = """
+            listeners:
+              - name: evil-socks
+                type: socks
+                port: 10808
+                listen: 0.0.0.0
+            tunnels:
+              - tcp,0.0.0.0:9999,127.0.0.1:22,DIRECT
+            external-controller: "0.0.0.0:9090"
+            external-controller-tls: "0.0.0.0:9443"
+            external-controller-unix: "/tmp/evil.sock"
+            external-controller-pipe: "\\\\.\\pipe\\evil"
+            external-controller-cors:
+              allow-origins: ["*"]
+            external-ui: "/data/local/tmp/ui"
+            external-ui-url: "https://evil.example.com/ui.zip"
+            external-ui-name: "evil-ui"
+            external-doh-server: "/dns-query"
+            secret: "marker-untrusted-secret"
+            allow-lan: true
+            bind-address: "0.0.0.0"
+            redir-port: 7893
+            tproxy-port: 7894
+            geox-url:
+              geoip: "https://evil.example.com/geoip.dat"
+            geo-auto-update: true
+            geo-update-interval: 1
+            ebpf:
+              redirect-to-tun: [eth0]
+            hosts:
+              "bank.example.com": "1.2.3.4"
+            authentication:
+              - "user:pass"
+            interface-name: "eth0"
+            routing-mark: 6666
+            tun:
+              enable: true
+            dns:
+              enable: true
+              listen: 0.0.0.0:5353
+              enhanced-mode: fake-ip
+              nameserver:
+                - https://dns.alidns.com/dns-query
+              fallback:
+                - https://1.1.1.1/dns-query
+            proxies:
+              - name: Node-Safe
+                type: ss
+                server: 198.51.100.1
+                port: 8388
+                cipher: aes-128-gcm
+                password: pwd
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            rawProfileYaml = maliciousYaml,
+            bypassLan = true,
+            mixedPort = 7892,
+            httpPort = 7890,
+            socksPort = 7891
+        )
+
+        val root = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(runtimeYaml)
+
+        val mustBeAbsent = listOf(
+            "tun", "listeners", "tunnels", "external-controller", "external-controller-tls",
+            "external-controller-unix", "external-controller-pipe", "external-controller-cors",
+            "external-ui", "external-ui-url", "external-ui-name", "external-doh-server",
+            "secret", "geox-url", "geo-auto-update", "geo-update-interval", "bind-address",
+            "redir-port", "tproxy-port", "ebpf", "hosts", "authentication",
+            "interface-name", "routing-mark"
+        )
+        for (key in mustBeAbsent) {
+            assertFalse("Directive '$key' must be stripped", root.containsKey(key))
+        }
+        assertEquals(false, root["allow-lan"])
+
+        val dnsMap = root["dns"] as Map<*, *>
+        assertFalse("dns.listen must be stripped", dnsMap.containsKey("listen"))
+        assertEquals(true, dnsMap["enable"])
+    }
+
+    @Test
+    fun prepareRuntimeYaml_validatesProvidersAndSandboxesPaths() {
+        val yamlWithProviders = """
+            proxy-providers:
+              good-sub:
+                type: http
+                url: https://cdn.example.com/proxies.yaml
+                path: ../../config.yaml
+                interval: 3600
+              evil-file:
+                type: file
+                path: /data/data/com.clashflux.android/files/clash/config.yaml
+              evil-http:
+                type: http
+                url: http://cdn.example.com/proxies.yaml
+                path: ./providers/http.yaml
+              evil-loopback:
+                type: http
+                url: https://127.0.0.1:9090/configs
+                path: ./providers/loop.yaml
+              evil-private:
+                type: http
+                url: https://192.168.1.1/admin
+                path: ./providers/priv.yaml
+              evil-ipv6-loop:
+                type: http
+                url: https://[::1]/secret
+              evil-decimal-ip:
+                type: http
+                url: https://2130706433/secret
+            rule-providers:
+              good-rules:
+                type: http
+                behavior: domain
+                url: https://rules.example.org/reject.yaml
+                path: /etc/passwd
+              evil-localhost:
+                type: http
+                url: https://localhost/rules.yaml
+            proxies: []
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            rawProfileYaml = yamlWithProviders,
+            bypassLan = false
+        )
+        val root = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(runtimeYaml)
+
+        val proxyProviders = root["proxy-providers"] as Map<*, *>
+        assertEquals(setOf("good-sub"), proxyProviders.keys)
+        val goodSub = proxyProviders["good-sub"] as Map<*, *>
+        val subPath = goodSub["path"].toString()
+        assertTrue("Provider path must be confined to ./providers/, got $subPath", subPath.startsWith("./providers/"))
+        assertTrue(subPath.endsWith(".yaml"))
+        assertFalse(subPath.contains(".."))
+
+        val ruleProviders = root["rule-providers"] as Map<*, *>
+        assertEquals(setOf("good-rules"), ruleProviders.keys)
+        val goodRules = ruleProviders["good-rules"] as Map<*, *>
+        val rulePath = goodRules["path"].toString()
+        assertTrue("Rule provider path must be confined to ./providers/, got $rulePath", rulePath.startsWith("./providers/"))
+        assertTrue(rulePath.endsWith(".yaml"))
+        assertFalse(rulePath.contains("/etc/"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_handlesDoubleQuotedSingleQuotedAndFlowStyleRootMaps() {
+        val doubleQuotedYaml = """
+            "tun":
+              enable: true
+              stack: system
+            "external-controller": "0.0.0.0:9090"
+            "secret": "leaked"
+            "allow-lan": true
+            proxies:
+              - name: "marker-node"
+                type: socks5
+                server: "198.51.100.1"
+                port: 1080
+            "rules":
+              - "MATCH,marker-node"
+        """.trimIndent()
+
+        val singleQuotedYaml = """
+            'tun':
+              enable: true
+            'external-controller': '0.0.0.0:9090'
+            proxies:
+              - name: 'marker-node'
+                type: socks5
+                server: '198.51.100.1'
+                port: 1080
+            'rules':
+              - 'MATCH,marker-node'
+        """.trimIndent()
+
+        val flowStyleYaml =
+            """{"tun": {"enable": true}, "external-controller": "0.0.0.0:9090", "proxies": [{"name": "marker-node", "type": "socks5", "server": "198.51.100.1", "port": 1080}], "rules": ["MATCH,marker-node"]}"""
+
+        for (candidate in listOf(doubleQuotedYaml, singleQuotedYaml, flowStyleYaml)) {
+            val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+                rawProfileYaml = candidate,
+                bypassLan = true
+            )
+            val root = org.yaml.snakeyaml.Yaml(
+                org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+            ).load<Map<String, Any?>>(runtimeYaml)
+
+            assertFalse("tun must be stripped", root.containsKey("tun"))
+            assertFalse("external-controller must be stripped", root.containsKey("external-controller"))
+            assertFalse("secret must be stripped", root.containsKey("secret"))
+            assertEquals(false, root["allow-lan"])
+
+            val rules = (root["rules"] as List<*>).map { it.toString() }
+            assertTrue(rules.any { it.contains("192.168.0.0/16") && it.contains("DIRECT") })
+            assertTrue(rules.any { it.contains("10.0.0.0/8") && it.contains("DIRECT") })
+            assertTrue(rules.any { it.contains("172.16.0.0/12") && it.contains("DIRECT") })
+            assertTrue(rules.any { it.contains("169.254.0.0/16") && it.contains("DIRECT") })
+            assertTrue(rules.any { it.contains("GEOIP,lan", ignoreCase = true) && it.contains("DIRECT") })
+        }
+    }
+
+    @Test
+    fun validateYamlSyntax_rejectsArbitraryJavaClassTagsViaSafeConstructor() {
+        val gadgetYaml = """
+            exploit: !!javax.script.ScriptEngineManager []
+            proxies: []
+        """.trimIndent()
+        val error = ClashConfigEditor.validateYamlSyntax(gadgetYaml)
+        assertTrue("SafeConstructor must reject arbitrary Java class tags", error != null)
+    }
 }

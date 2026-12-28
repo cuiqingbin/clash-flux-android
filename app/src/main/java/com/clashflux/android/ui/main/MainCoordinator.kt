@@ -915,7 +915,7 @@ class MainCoordinator(
         try {
             if (!fileExists(filePath)) return
             val resolvedProfileId = profileId ?: _profiles.value.find { it.filePath == filePath }?.id
-            val parsed = YamlProxyGroupParser.parse(readFileText(filePath)) { groupName ->
+            val selectorReader: (String) -> String? = { groupName ->
                 val scopedKey = YamlProxyGroupParser.scopedSelectorKey(resolvedProfileId, groupName)
                 env.getSelectorChoice(scopedKey) ?: if (scopedKey != groupName) {
                     env.getSelectorChoice(groupName)?.takeUnless {
@@ -924,6 +924,16 @@ class MainCoordinator(
                 } else {
                     null
                 }
+            }
+            val diskFile = File(filePath)
+            val parsed = if (diskFile.isFile) {
+                YamlProxyGroupParser.parseFile(
+                    file = diskFile,
+                    readText = { readFileText(filePath) },
+                    readSavedSelector = selectorReader
+                )
+            } else {
+                YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
             }
             delayCoordinator.resetForConfigChange()
             nodeHostPortMap.clear()

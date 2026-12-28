@@ -99,7 +99,7 @@ data class ClashRule(
             return parts.map { unquoteOuter(it) }
         }
 
-        fun fromLine(rawLine: String): ClashRule? {
+        fun fromLine(rawLine: String, generateId: Boolean = true): ClashRule? {
             val sanitized = stripControlChars(rawLine)
             val (beforeComment, isCustom) = stripInlineComment(sanitized)
             var cleanLine = beforeComment.trim()
@@ -113,8 +113,10 @@ data class ClashRule(
             val parts = splitTopLevelCommas(cleanLine)
             if (parts.size >= 2) {
                 val type = parts[0].uppercase()
+                val ruleId = if (generateId) UUID.randomUUID().toString() else ""
                 if (type == "MATCH") {
                     return ClashRule(
+                        id = ruleId,
                         type = "MATCH",
                         payload = "",
                         policy = parts[1],
@@ -123,6 +125,7 @@ data class ClashRule(
                 } else if (parts.size >= 3) {
                     val hasNoResolve = parts.drop(3).any { it.equals("no-resolve", ignoreCase = true) }
                     return ClashRule(
+                        id = ruleId,
                         type = type,
                         payload = parts[1],
                         policy = parts[2],
