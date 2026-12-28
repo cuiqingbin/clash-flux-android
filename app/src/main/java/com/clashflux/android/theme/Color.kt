@@ -75,15 +75,22 @@ val VergeLightBorder = Color(0xFFDCE3F0)
 val VergeLightTextPrimary = Color(0xFF0F172A)
 val VergeLightTextSecondary = Color(0xFF475569)
 
-// Traffic & Status Colors (legacy constants)
-val TrafficDownload = Color(0xFF065F46) // Green
-val TrafficUpload = Color(0xFF92400E)   // Amber/Orange
-val StatusConnected = Color(0xFF065F46)
-val StatusDisconnected = Color(0xFF4B5563)
-val StatusConnecting = Color(0xFF1D4ED8)
+// Traffic & Status Colors (Dark / Light high-contrast tokens)
+val TrafficDownload = ClashDarkSuccess
+val TrafficUpload = ClashDarkWarning
+val TrafficDownloadLight = ClashLightSuccess
+val TrafficUploadLight = ClashLightWarning
+val StatusConnected = ClashDarkSuccess
+val StatusConnectedLight = ClashLightSuccess
+val StatusDisconnected = ClashLightNeutral
+val StatusConnecting = ClashLightInfo
 
-// Latency Colors (legacy constants)
-val LatencyGood = Color(0xFF065F46)
-val LatencyMedium = Color(0xFF92400E)
-val LatencyBad = Color(0xFFB91C1C)
-val LatencyTimeout = Color(0xFF4B5563)
+// Latency Colors (Dark / Light high-contrast tokens)
+val LatencyGood = ClashDarkSuccess
+val LatencyMedium = ClashDarkWarning
+val LatencyBad = ClashDarkDanger
+val LatencyTimeout = ClashDarkNeutral
+val LatencyGoodLight = ClashLightSuccess
+val LatencyMediumLight = ClashLightWarning
+val LatencyBadLight = ClashLightDanger
+val LatencyTimeoutLight = ClashLightNeutral

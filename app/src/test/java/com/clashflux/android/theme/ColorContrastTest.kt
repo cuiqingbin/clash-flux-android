@@ -159,4 +159,41 @@ class ColorContrastTest {
         assertContrastAtLeast("Light active chip border/surface", LightColorScheme.primary, LightColorScheme.surface, 3.0)
         assertContrastAtLeast("Dark active chip border/surface", DarkColorScheme.primary, DarkColorScheme.surface, 3.0)
     }
+
+    @Test
+    fun lightAndDarkChartAndTrafficSemanticColors_meetWcagAa() {
+        val lightSurfaces = listOf(VergeLightSurface, VergeLightSurfaceVariant)
+        val lightSemanticColors = listOf(
+            "TrafficDownloadLight" to TrafficDownloadLight,
+            "TrafficUploadLight" to TrafficUploadLight,
+            "StatusConnectedLight" to StatusConnectedLight,
+            "LatencyGoodLight" to LatencyGoodLight,
+            "LatencyMediumLight" to LatencyMediumLight,
+            "LatencyBadLight" to LatencyBadLight,
+            "LatencyTimeoutLight" to LatencyTimeoutLight
+        )
+
+        for ((name, fg) in lightSemanticColors) {
+            for (bg in lightSurfaces) {
+                assertContrastAtLeast("$name on light surface", fg, bg, 4.5)
+            }
+        }
+
+        val darkSurfaces = listOf(VergeDarkSurface, VergeDarkSurfaceVariant)
+        val darkSemanticColors = listOf(
+            "TrafficDownload" to TrafficDownload,
+            "TrafficUpload" to TrafficUpload,
+            "StatusConnected" to StatusConnected,
+            "LatencyGood" to LatencyGood,
+            "LatencyMedium" to LatencyMedium,
+            "LatencyBad" to LatencyBad,
+            "LatencyTimeout" to LatencyTimeout
+        )
+
+        for ((name, fg) in darkSemanticColors) {
+            for (bg in darkSurfaces) {
+                assertContrastAtLeast("$name on dark surface", fg, bg, 4.5)
+            }
+        }
+    }
 }

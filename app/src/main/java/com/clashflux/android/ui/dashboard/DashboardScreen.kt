@@ -31,15 +31,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.semanticHeading
@@ -87,32 +88,55 @@ fun DashboardScreen(
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "代理转发模式",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.semanticHeading()
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                val modeDesc = when (selectedMode) {
-                    ProxyMode.Rule -> "按规则智能分流国内外流量"
-                    ProxyMode.Global -> "全部流量通过选定节点代理"
-                    ProxyMode.Direct -> "全部流量直接连接不走代理"
+            val isLargeFont = LocalDensity.current.fontScale >= 1.5f
+            val modeDesc = when (selectedMode) {
+                ProxyMode.Rule -> "按规则智能分流国内外流量"
+                ProxyMode.Global -> "全部流量通过选定节点代理"
+                ProxyMode.Direct -> "全部流量直接连接不走代理"
+            }
+            if (isLargeFont) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "代理转发模式",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.semanticHeading()
+                    )
+                    Text(
+                        text = modeDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extendedColors.mutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = modeDesc,
-                    fontSize = 11.sp,
-                    color = extendedColors.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            } else {
+                ResponsiveHeaderRow(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    leading = {
+                        Text(
+                            text = "代理转发模式",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semanticHeading()
+                        )
+                    },
+                    trailing = {
+                        Text(
+                            text = modeDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extendedColors.mutedText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
 
@@ -129,12 +153,10 @@ fun DashboardScreen(
             speedHistory = speedHistory
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val stackShortcuts = LocalDensity.current.fontScale >= 1.5f
+        val profileShortcut: @Composable (Modifier) -> Unit = { cardModifier ->
             DashboardShortcutCard(
-                modifier = Modifier.weight(1f),
+                modifier = cardModifier,
                 icon = Icons.Default.Dns,
                 accentColor = extendedColors.info,
                 label = "当前配置订阅",
@@ -142,18 +164,23 @@ fun DashboardScreen(
                 actionHint = "点击管理配置与分流规则",
                 onClick = onNavigateToProfiles
             )
-
+        }
+        val proxyShortcut: @Composable (Modifier) -> Unit = { cardModifier ->
             DashboardShortcutCard(
-                modifier = Modifier.weight(1f),
+                modifier = cardModifier,
                 icon = Icons.Default.Public,
-                accentColor = extendedColors.success,
+                accentColor = extendedColors.trafficDownload,
                 label = "当前出站节点",
                 value = currentNodeName.ifEmpty { "未配置节点" },
                 actionHint = "点击切换节点或延迟测速",
                 onClick = onNavigateToProxies,
                 trailingContent = {
                     if (currentNodeDelay > 0) {
-                        val badgeColor = if (currentNodeDelay < 260) extendedColors.success else extendedColors.warning
+                        val badgeColor = if (currentNodeDelay < 260) {
+                            extendedColors.latencyGood
+                        } else {
+                            extendedColors.latencyMedium
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -162,9 +189,8 @@ fun DashboardScreen(
                         ) {
                             Text(
                                 text = "${currentNodeDelay}ms",
-                                fontSize = 10.sp,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
                                 color = badgeColor
                             )
                         }
@@ -173,6 +199,24 @@ fun DashboardScreen(
                     }
                 }
             )
+        }
+
+        if (stackShortcuts) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                profileShortcut(Modifier.fillMaxWidth())
+                proxyShortcut(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                profileShortcut(Modifier.weight(1f))
+                proxyShortcut(Modifier.weight(1f))
+            }
         }
     }
 }
@@ -220,26 +264,26 @@ private fun DashboardShortcutCard(
 
         Text(
             text = label,
-            fontSize = 11.sp,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
             color = extendedColors.mutedText
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value,
-            fontSize = 15.sp,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = actionHint,
-            fontSize = 10.sp,
+            style = MaterialTheme.typography.labelSmall,
             color = accentColor,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }

@@ -8,21 +8,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
 
 @Composable
@@ -30,67 +39,108 @@ fun LatencyBadge(
     delay: Int?,
     modifier: Modifier = Modifier,
     isTesting: Boolean = false,
+    announceChanges: Boolean = false,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null
 ) {
     val extendedColors = ClashFluxTheme.colors
+    val liveModifier = if (announceChanges) {
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    } else {
+        Modifier
+    }
 
     val badgeContent: @Composable (Modifier) -> Unit = { contentModifier ->
         when {
             isTesting -> {
+                val testingDesc = stringResource(R.string.cd_latency_testing)
                 CircularProgressIndicator(
                     modifier = contentModifier
                         .size(16.dp)
-                        .semantics { contentDescription = "正在测试延迟" },
+                        .then(liveModifier)
+                        .semantics {
+                            contentDescription = testingDesc
+                            stateDescription = testingDesc
+                        },
                     strokeWidth = 2.dp,
-                    color = extendedColors.success
+                    color = extendedColors.latencyGood
                 )
             }
 
             delay == null -> {
+                val untestedDesc = stringResource(R.string.cd_latency_untested)
                 Box(
                     modifier = contentModifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .then(liveModifier)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = untestedDesc
+                        }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "-",
                         color = extendedColors.mutedText,
-                        fontSize = 11.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
 
             else -> {
-                val (color, text) = when {
-                    delay <= 0 -> extendedColors.neutral to "Timeout"
-                    delay < 300 -> extendedColors.success to "${delay}ms"
-                    delay < 800 -> extendedColors.warning to "${delay}ms"
-                    else -> extendedColors.danger to "${delay}ms"
+                val timeoutLabel = stringResource(R.string.latency_timeout)
+                val (color, icon, text, spokenDescription) = when {
+                    delay <= 0 -> LatencyTierVisual(
+                        color = extendedColors.latencyTimeout,
+                        icon = Icons.Default.WifiOff,
+                        text = timeoutLabel,
+                        description = stringResource(R.string.cd_latency_timeout)
+                    )
+                    delay < 300 -> LatencyTierVisual(
+                        color = extendedColors.latencyGood,
+                        icon = Icons.Default.CheckCircle,
+                        text = "${delay}ms",
+                        description = stringResource(R.string.cd_latency_measured, delay)
+                    )
+                    delay < 800 -> LatencyTierVisual(
+                        color = extendedColors.latencyMedium,
+                        icon = Icons.Default.WarningAmber,
+                        text = "${delay}ms",
+                        description = stringResource(R.string.cd_latency_measured, delay)
+                    )
+                    else -> LatencyTierVisual(
+                        color = extendedColors.latencyBad,
+                        icon = Icons.Default.ErrorOutline,
+                        text = "${delay}ms",
+                        description = stringResource(R.string.cd_latency_measured, delay)
+                    )
                 }
 
                 Box(
                     modifier = contentModifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(color.copy(alpha = 0.15f))
+                        .then(liveModifier)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = spokenDescription
+                        }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(color)
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(11.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = text,
                             color = color,
-                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -115,3 +165,10 @@ fun LatencyBadge(
         badgeContent(modifier)
     }
 }
+
+private data class LatencyTierVisual(
+    val color: androidx.compose.ui.graphics.Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val text: String,
+    val description: String
+)

@@ -19,15 +19,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,18 +40,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleTouchTargetBox
+import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
+import com.clashflux.android.ui.components.SearchField
+import com.clashflux.android.ui.components.TrafficDirection
+import com.clashflux.android.ui.components.TrafficDirectionCounter
 import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.minTouchTarget
@@ -146,27 +149,24 @@ fun ConnectionsScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "连接详情与日志",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.semanticHeading()
-                )
-                Text(
-                    text = "活动连接: ${connections.size} 个 · 内核日志: ${logs.size} 条",
-                    fontSize = 12.sp,
-                    color = ClashFluxTheme.colors.mutedText
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        ResponsiveHeaderRow(
+            leading = {
+                Column {
+                    Text(
+                        text = "连接详情与日志",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.semanticHeading()
+                    )
+                    Text(
+                        text = "活动连接: ${connections.size} 个 · 内核日志: ${logs.size} 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClashFluxTheme.colors.mutedText
+                    )
+                }
+            },
+            trailing = {
                 if (selectedTab == 1) {
                     IconButton(
                         onClick = {
@@ -180,7 +180,9 @@ fun ConnectionsScreen(
                     ) {
                         Icon(
                             imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (isLogPaused) "恢复滚动" else "暂停日志",
+                            contentDescription = stringResource(
+                                if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
+                            ),
                             tint = if (isLogPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
                         )
                     }
@@ -197,12 +199,14 @@ fun ConnectionsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteSweep,
-                        contentDescription = "Clear List",
+                        contentDescription = stringResource(
+                            if (selectedTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
+                        ),
                         tint = ClashFluxTheme.colors.danger
                     )
                 }
             }
-        }
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -234,12 +238,12 @@ fun ConnectionsScreen(
                             role = Role.Tab,
                             onClick = { selectedTab = index }
                         )
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = title,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = if (isSelected) MaterialTheme.colorScheme.onPrimary else ClashFluxTheme.colors.mutedText
                     )
@@ -249,28 +253,15 @@ fun ConnectionsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedTextField(
+        SearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = {
-                Text(
-                    text = if (selectedTab == 0) "搜索域名、应用、IP、规则或出站节点..." else "搜索日志关键字、域名或规则...",
-                    fontSize = 13.sp
-                )
-            },
-            leadingIcon = {
-                Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
+            label = if (selectedTab == 0) "搜索连接记录" else "搜索实时日志",
+            placeholder = if (selectedTab == 0) {
+                "搜索域名、应用、IP、规则或出站节点..."
+            } else {
+                "搜索日志关键字、域名或规则..."
+            }
         )
 
         if (selectedTab == 1) {
@@ -284,7 +275,7 @@ fun ConnectionsScreen(
             ) {
                 Text(
                     text = "内核日志:",
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = ClashFluxTheme.colors.mutedText
                 )
                 Row(
@@ -317,7 +308,7 @@ fun ConnectionsScreen(
                             ) {
                                 Text(
                                     text = level.uppercase(),
-                                    fontSize = 10.sp,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
                                 )
@@ -366,7 +357,7 @@ fun ConnectionsScreen(
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
                             )
@@ -386,46 +377,41 @@ fun ConnectionsScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    LiveStatusText(
                         text = if (searchQuery.isEmpty()) "暂无连接记录（访问网页后将实时显示）" else "未匹配到相关连接",
+                        mode = LiveRegionMode.Polite,
                         color = ClashFluxTheme.colors.mutedText,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             } else {
                 val activeDown = filteredConnections.sumOf { it.first.download }
                 val activeUp = filteredConnections.sumOf { it.first.upload }
-                Row(
+                ResponsiveHeaderRow(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                         .padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "当前 ${filteredConnections.size} 条 · 长按复制",
-                        fontSize = 11.sp,
-                        color = ClashFluxTheme.colors.mutedText
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    leading = {
                         Text(
-                            text = "↓ ${TrafficStats.formatBytes(activeDown)}",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ClashFluxTheme.colors.success
+                            text = "当前 ${filteredConnections.size} 条 · 点击复制或长按",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ClashFluxTheme.colors.mutedText
                         )
-                        Text(
-                            text = "↑ ${TrafficStats.formatBytes(activeUp)}",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ClashFluxTheme.colors.warning
-                        )
+                    },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TrafficDirectionCounter(
+                                direction = TrafficDirection.DOWNLOAD,
+                                valueText = TrafficStats.formatBytes(activeDown)
+                            )
+                            TrafficDirectionCounter(
+                                direction = TrafficDirection.UPLOAD,
+                                valueText = TrafficStats.formatBytes(activeUp)
+                            )
+                        }
                     }
-                }
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -466,7 +452,7 @@ fun ConnectionsScreen(
         } else {
             if (isLogPaused) {
                 WarningBanner(
-                    message = "日志流已暂停 (${displayedLogs.size} 条快照 · 长按日志可复制)",
+                    message = "日志流已暂停 (${displayedLogs.size} 条快照 · 点击复制按钮或长按日志可复制)",
                     actionLabel = "点击恢复",
                     onBannerClick = { isLogPaused = false }
                 )
@@ -479,10 +465,11 @@ fun ConnectionsScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    LiveStatusText(
                         text = if (searchQuery.isEmpty()) "暂无内核日志记录" else "未匹配到相关日志",
+                        mode = LiveRegionMode.Polite,
                         color = ClashFluxTheme.colors.mutedText,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             } else {

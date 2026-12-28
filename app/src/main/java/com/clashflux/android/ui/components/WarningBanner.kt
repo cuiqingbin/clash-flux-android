@@ -17,7 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -35,6 +38,7 @@ fun WarningBanner(
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
     onBannerClick: (() -> Unit)? = null,
+    liveRegionMode: LiveRegionMode? = LiveRegionMode.Polite,
     fontSize: TextUnit = 12.sp,
     lineHeight: TextUnit = 16.sp
 ) {
@@ -44,6 +48,13 @@ fun WarningBanner(
         .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
         .clip(RoundedCornerShape(10.dp))
         .background(extendedColors.warningContainer)
+        .then(
+            if (liveRegionMode != null) {
+                Modifier.semantics { liveRegion = liveRegionMode }
+            } else {
+                Modifier
+            }
+        )
         .then(
             if (onBannerClick != null) {
                 Modifier.clickable(role = Role.Button, onClick = onBannerClick)

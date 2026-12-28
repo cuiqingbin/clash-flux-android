@@ -34,7 +34,14 @@ data class ClashFluxExtendedColors(
     val warningContainer: Color,
     val brandGradientStart: Color,
     val brandGradientEnd: Color,
-    val onBrandGradient: Color
+    val onBrandGradient: Color,
+    val trafficDownload: Color = success,
+    val trafficUpload: Color = warning,
+    val statusConnected: Color = success,
+    val latencyGood: Color = success,
+    val latencyMedium: Color = warning,
+    val latencyBad: Color = danger,
+    val latencyTimeout: Color = neutral
 )
 
 internal val LightClashFluxExtendedColors = ClashFluxExtendedColors(
@@ -48,7 +55,14 @@ internal val LightClashFluxExtendedColors = ClashFluxExtendedColors(
     warningContainer = WarningBannerContainer,
     brandGradientStart = BrandGradientStart,
     brandGradientEnd = BrandGradientEnd,
-    onBrandGradient = BrandOnGradient
+    onBrandGradient = BrandOnGradient,
+    trafficDownload = TrafficDownloadLight,
+    trafficUpload = TrafficUploadLight,
+    statusConnected = StatusConnectedLight,
+    latencyGood = LatencyGoodLight,
+    latencyMedium = LatencyMediumLight,
+    latencyBad = LatencyBadLight,
+    latencyTimeout = LatencyTimeoutLight
 )
 
 internal val DarkClashFluxExtendedColors = ClashFluxExtendedColors(
@@ -62,7 +76,14 @@ internal val DarkClashFluxExtendedColors = ClashFluxExtendedColors(
     warningContainer = WarningBannerContainer,
     brandGradientStart = BrandGradientStart,
     brandGradientEnd = BrandGradientEnd,
-    onBrandGradient = BrandOnGradient
+    onBrandGradient = BrandOnGradient,
+    trafficDownload = TrafficDownload,
+    trafficUpload = TrafficUpload,
+    statusConnected = StatusConnected,
+    latencyGood = LatencyGood,
+    latencyMedium = LatencyMedium,
+    latencyBad = LatencyBad,
+    latencyTimeout = LatencyTimeout
 )
 
 internal val LocalClashFluxExtendedColors = staticCompositionLocalOf {

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -44,12 +43,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import com.clashflux.android.BuildConfig
+import com.clashflux.android.R
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.core.MihomoCoreManager
 import com.clashflux.android.data.AppSettings
@@ -57,7 +58,10 @@ import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.StatusBanner
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
@@ -119,26 +123,12 @@ fun SettingsScreen(
 
         // Section: Android Features
         if (isVpnRunning && hasPendingVpnRestart) {
-            VergeCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "路由配置待重启生效",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "分应用代理、IPv6 或绕过局域网设置已更改，请重连 VPN 使新路由生效",
-                            fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
+            StatusBanner(
+                title = "路由配置待重启生效",
+                message = "分应用代理、IPv6 或绕过局域网设置已更改，请重连 VPN 使新路由生效",
+                contentColor = ClashFluxTheme.colors.mutedText,
+                useCardContainer = true,
+                action = {
                     Button(
                         onClick = onRestartVpn,
                         shape = RoundedCornerShape(10.dp),
@@ -157,7 +147,7 @@ fun SettingsScreen(
                         Text("立即重连", fontSize = 12.sp)
                     }
                 }
-            }
+            )
         }
 
         Text(
@@ -270,7 +260,8 @@ fun SettingsScreen(
                     }
                 }
                 if (isUpdatingGeo) {
-                    CircularProgressIndicator(
+                    LiveProgressIndicator(
+                        stateDescriptionText = stringResource(R.string.cd_loading_geo_update),
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.primary
@@ -334,11 +325,12 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            ResponsiveChipGroup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp
             ) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = settings.themeMode == mode

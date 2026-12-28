@@ -18,11 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,14 +41,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleDialogSurface
+import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.SearchField
 
 private data class EditableProxyItem(
     val rowId: Long,
@@ -133,7 +135,10 @@ fun EditProxiesDialog(
                     }
 
                     IconButton(onClick = onDismiss, enabled = !isSaving) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.cd_close_dialog)
+                        )
                     }
                 }
 
@@ -143,30 +148,12 @@ fun EditProxiesDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
+                    SearchField(
                         value = filterText,
                         onValueChange = { filterText = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("搜索节点名称或服务器", fontSize = 13.sp) },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Search",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (filterText.isNotEmpty()) {
-                                IconButton(onClick = { filterText = "" }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Clear,
-                                        contentDescription = "Clear",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                        label = "搜索节点",
+                        placeholder = "搜索节点名称或服务器",
+                        modifier = Modifier.weight(1f)
                     )
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -182,7 +169,7 @@ fun EditProxiesDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "Add",
+                            contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -199,8 +186,9 @@ fun EditProxiesDialog(
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        LiveStatusText(
                             text = if (filterText.isBlank()) "暂无代理节点" else "无匹配节点",
+                            mode = LiveRegionMode.Polite,
                             color = ClashFluxTheme.colors.mutedText,
                             fontSize = 14.sp
                         )
@@ -275,7 +263,7 @@ fun EditProxiesDialog(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Edit,
-                                                contentDescription = "Edit",
+                                                contentDescription = stringResource(R.string.cd_proxy_edit, name),
                                                 tint = ClashFluxTheme.colors.mutedIcon,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -289,7 +277,7 @@ fun EditProxiesDialog(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Delete",
+                                                contentDescription = stringResource(R.string.cd_proxy_delete, name),
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -303,8 +291,9 @@ fun EditProxiesDialog(
 
                 if (!saveError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
+                    LiveStatusText(
                         text = saveError,
+                        mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )

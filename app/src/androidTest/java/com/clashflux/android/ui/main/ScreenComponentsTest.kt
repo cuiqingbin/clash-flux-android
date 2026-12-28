@@ -79,7 +79,7 @@ class ScreenComponentsTest {
         assertEquals(0, toggleCount)
 
         // Clicking the dedicated power orb toggles connection
-        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        composeTestRule.onNodeWithContentDescription("开启 VPN 连接").performClick()
         assertEquals(1, toggleCount)
 
         composeTestRule.onNodeWithText("Default").performScrollTo().assertIsDisplayed()
@@ -122,9 +122,9 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("更新全部").performClick()
         assertEquals(1, updateAllClicks)
 
-        composeTestRule.onNodeWithContentDescription("Add Profile").performClick()
+        composeTestRule.onNodeWithContentDescription("添加订阅配置").performClick()
         composeTestRule.onNodeWithText("添加订阅配置").assertIsDisplayed()
-        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64")
+        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64 *")
             .performTextInput("https://example.com/bad")
 
         composeTestRule.onNodeWithText("添加并导入").performClick()
@@ -265,7 +265,7 @@ class ScreenComponentsTest {
         assertEquals(HERO_STATIC_SCALE to HERO_STATIC_CONNECTED_ALPHA, connectedPulse)
         assertEquals(HERO_STATIC_SCALE to HERO_STATIC_IDLE_ALPHA, connectingPulse)
         composeTestRule.onNodeWithText("已连接").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
         assertEquals(1, toggleCount)
     }
 
@@ -301,7 +301,7 @@ class ScreenComponentsTest {
         val settledPulse = checkNotNull(latestPulse)
         assertEquals(HERO_STATIC_SCALE, settledPulse.first, 0.001f)
         assertEquals(HERO_STATIC_CONNECTED_ALPHA, settledPulse.second, 0.001f)
-        composeTestRule.onNodeWithContentDescription("Toggle Connection").performClick()
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
         assertEquals(1, toggleCount)
     }
 
@@ -347,7 +347,7 @@ class ScreenComponentsTest {
             }
         }
 
-        composeTestRule.onNodeWithContentDescription("Toggle Connection")
+        composeTestRule.onNodeWithContentDescription("断开 VPN 连接")
             .assertIsToggleable()
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
@@ -387,13 +387,12 @@ class ScreenComponentsTest {
 
         composeTestRule.onNodeWithText("代理节点").assert(isHeading())
 
-        composeTestRule.onNodeWithContentDescription("按延迟排序")
-            .assertIsToggleable()
-            .assertIsOff()
+        composeTestRule.onNodeWithText("按延迟排序")
+            .assertIsNotSelected()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithContentDescription("Test Delay")
+        composeTestRule.onNodeWithContentDescription("测试策略组 Proxy 延迟")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
@@ -405,7 +404,7 @@ class ScreenComponentsTest {
             .assertIsNotSelected()
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithText("35 ms")
+        composeTestRule.onNodeWithContentDescription("延迟 35 毫秒")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -495,10 +494,10 @@ class ScreenComponentsTest {
         composeTestRule.onNode(
             SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑节点")
         ).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Edit")
+        composeTestRule.onNodeWithContentDescription("编辑节点 HK-01")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
-        composeTestRule.onNodeWithContentDescription("Delete")
+        composeTestRule.onNodeWithContentDescription("删除节点 HK-01")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -521,7 +520,7 @@ class ScreenComponentsTest {
         composeTestRule.onNode(
             SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑规则")
         ).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Delete Rule")
+        composeTestRule.onNodeWithContentDescription("删除规则 example.com")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
