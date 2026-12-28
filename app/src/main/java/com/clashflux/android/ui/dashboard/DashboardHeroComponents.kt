@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,15 +37,18 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.model.ConnectionStatus
-import com.clashflux.android.theme.VergeAccent
-import com.clashflux.android.theme.VergePrimary
-import com.clashflux.android.theme.VergePrimaryDark
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleTouchTargetBox
 import com.clashflux.android.ui.components.rememberReducedMotionEnabled
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -137,6 +141,14 @@ internal fun HeroConnectionCard(
         isConnecting = isConnecting,
         reducedMotion = reducedMotion
     )
+    val extendedColors = ClashFluxTheme.colors
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val statusStateText = when (status) {
+        ConnectionStatus.Connected -> "已连接"
+        ConnectionStatus.Connecting -> "正在连接"
+        ConnectionStatus.Disconnecting -> "正在断开"
+        ConnectionStatus.Disconnected -> "未连接"
+    }
 
     val cardShape = RoundedCornerShape(24.dp)
 
@@ -146,17 +158,16 @@ internal fun HeroConnectionCard(
             .shadow(
                 elevation = if (isConnected) 14.dp else 3.dp,
                 shape = cardShape,
-                ambientColor = if (isConnected) VergePrimary else Color.Black.copy(alpha = 0.08f),
-                spotColor = if (isConnected) VergePrimary else Color.Black.copy(alpha = 0.08f)
+                ambientColor = if (isConnected) primaryColor else Color.Black.copy(alpha = 0.08f),
+                spotColor = if (isConnected) primaryColor else Color.Black.copy(alpha = 0.08f)
             )
             .clip(cardShape)
             .background(
                 if (isConnected) {
                     Brush.linearGradient(
                         colors = listOf(
-                            VergePrimaryDark,
-                            VergePrimary,
-                            VergeAccent
+                            extendedColors.brandGradientStart,
+                            extendedColors.brandGradientEnd
                         ),
                         start = Offset(0f, 0f),
                         end = Offset(900f, 500f)
@@ -172,15 +183,15 @@ internal fun HeroConnectionCard(
             )
             .border(
                 width = 1.dp,
-                color = if (isConnected) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                color = if (isConnected) extendedColors.onBrandGradient.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
                 shape = cardShape
             )
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val circleColor = if (isConnected) {
-                Color.White.copy(alpha = 0.07f)
+                extendedColors.onBrandGradient.copy(alpha = 0.07f)
             } else {
-                VergePrimary.copy(alpha = 0.04f)
+                primaryColor.copy(alpha = 0.04f)
             }
             drawCircle(
                 color = circleColor,
@@ -215,7 +226,7 @@ internal fun HeroConnectionCard(
                     },
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isConnected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = if (isConnected) extendedColors.onBrandGradient else MaterialTheme.colorScheme.onSurface,
                     letterSpacing = (-0.3).sp
                 )
 
@@ -229,14 +240,14 @@ internal fun HeroConnectionCard(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.18f))
+                                .background(Color.Black.copy(alpha = 0.22f))
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Timer,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.9f),
+                                tint = extendedColors.onBrandGradient.copy(alpha = 0.95f),
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -245,26 +256,36 @@ internal fun HeroConnectionCard(
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = extendedColors.onBrandGradient
                             )
                         }
 
                         if (currentNodeName.isNotEmpty()) {
-                            Box(
+                            AccessibleTouchTargetBox(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .clickable { onNavigateToProxies() }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "切换代理节点",
+                                        onClick = onNavigateToProxies
+                                    )
                             ) {
-                                Text(
-                                    text = currentNodeName,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.22f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = currentNodeName,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = extendedColors.onBrandGradient,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -276,7 +297,7 @@ internal fun HeroConnectionCard(
                             "轻触右侧按钮立即启动代理"
                         },
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                        color = extendedColors.mutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -293,8 +314,8 @@ internal fun HeroConnectionCard(
                         .scale(pulseScale)
                         .clip(CircleShape)
                         .background(
-                            if (isConnected) Color.White.copy(alpha = pulseAlpha)
-                            else VergePrimary.copy(alpha = pulseAlpha)
+                            if (isConnected) extendedColors.onBrandGradient.copy(alpha = pulseAlpha)
+                            else primaryColor.copy(alpha = pulseAlpha)
                         )
                 )
 
@@ -304,15 +325,17 @@ internal fun HeroConnectionCard(
                         .shadow(
                             elevation = if (isConnected) 8.dp else 6.dp,
                             shape = CircleShape,
-                            ambientColor = if (isConnected) Color.Black.copy(alpha = 0.25f) else VergePrimary,
-                            spotColor = if (isConnected) Color.Black.copy(alpha = 0.25f) else VergePrimary
+                            ambientColor = if (isConnected) Color.Black.copy(alpha = 0.25f) else primaryColor,
+                            spotColor = if (isConnected) Color.Black.copy(alpha = 0.25f) else primaryColor
                         )
                         .clip(CircleShape)
                         .background(
                             if (isConnected) {
                                 Brush.linearGradient(listOf(Color.White, Color(0xFFF0F4FF)))
                             } else {
-                                Brush.linearGradient(listOf(VergePrimary, VergeAccent))
+                                Brush.linearGradient(
+                                    listOf(extendedColors.brandGradientStart, extendedColors.brandGradientEnd)
+                                )
                             }
                         )
                         .border(
@@ -320,13 +343,21 @@ internal fun HeroConnectionCard(
                             color = if (isConnected) Color.White else Color.White.copy(alpha = 0.25f),
                             shape = CircleShape
                         )
-                        .clickable { onToggleConnection() },
+                        .semantics {
+                            contentDescription = "Toggle Connection"
+                            stateDescription = statusStateText
+                        }
+                        .toggleable(
+                            value = isConnected,
+                            role = Role.Switch,
+                            onValueChange = { onToggleConnection() }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.PowerSettingsNew,
-                        contentDescription = "Toggle Connection",
-                        tint = if (isConnected) VergePrimaryDark else Color.White,
+                        contentDescription = null,
+                        tint = if (isConnected) extendedColors.brandGradientStart else extendedColors.onBrandGradient,
                         modifier = Modifier.size(32.dp)
                     )
                 }

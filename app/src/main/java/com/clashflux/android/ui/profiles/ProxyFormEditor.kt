@@ -20,7 +20,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,15 +27,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.clashflux.android.theme.VergePrimary
-import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.AccessibleSwitchRow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -358,43 +354,25 @@ internal fun ProxyDetailEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                AccessibleSwitchRow(
+                    checked = tlsEnabled,
+                    onCheckedChange = { tlsEnabled = it }
                 ) {
                     Text("启用 TLS", fontSize = 13.sp)
-                    Switch(
-                        checked = tlsEnabled,
-                        onCheckedChange = { tlsEnabled = it },
-                        colors = clashFluxSwitchColors()
-                    )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                AccessibleSwitchRow(
+                    checked = skipCertVerify,
+                    onCheckedChange = { skipCertVerify = it }
                 ) {
                     Text("跳过证书验证 (insecure)", fontSize = 13.sp)
-                    Switch(
-                        checked = skipCertVerify,
-                        onCheckedChange = { skipCertVerify = it },
-                        colors = clashFluxSwitchColors()
-                    )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                AccessibleSwitchRow(
+                    checked = udpEnabled,
+                    onCheckedChange = { udpEnabled = it }
                 ) {
                     Text("启用 UDP 转发", fontSize = 13.sp)
-                    Switch(
-                        checked = udpEnabled,
-                        onCheckedChange = { udpEnabled = it },
-                        colors = clashFluxSwitchColors()
-                    )
                 }
 
                 if (validationError != null) {
@@ -432,9 +410,12 @@ internal fun ProxyDetailEditDialog(
                         .onSuccess(onConfirm)
                         .onFailure { validationError = it.message }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = VergePrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
-                Text("确定", color = Color.White)
+                Text("确定")
             }
         },
         dismissButton = {

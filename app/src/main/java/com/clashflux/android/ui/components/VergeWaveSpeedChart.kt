@@ -18,8 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.TrafficDownload
-import com.clashflux.android.theme.TrafficUpload
+import com.clashflux.android.theme.ClashFluxTheme
 
 @Composable
 fun VergeWaveSpeedChart(
@@ -28,6 +27,9 @@ fun VergeWaveSpeedChart(
     height: Dp = 116.dp
 ) {
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val extendedColors = ClashFluxTheme.colors
+    val uploadColor = extendedColors.warning
+    val downloadColor = extendedColors.success
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
     val seriesPath = remember { Path() }
     val seriesFillPath = remember { Path() }
@@ -127,11 +129,11 @@ fun VergeWaveSpeedChart(
         // 1. Upload series (Amber/Orange) drawn first in back
         drawSpeedSeries(
             values = history.map { it.up },
-            lineColor = TrafficUpload,
+            lineColor = uploadColor,
             fillBrush = Brush.verticalGradient(
                 colors = listOf(
-                    TrafficUpload.copy(alpha = 0.22f),
-                    TrafficUpload.copy(alpha = 0.04f),
+                    uploadColor.copy(alpha = 0.22f),
+                    uploadColor.copy(alpha = 0.04f),
                     Color.Transparent
                 ),
                 startY = 0f,
@@ -142,11 +144,11 @@ fun VergeWaveSpeedChart(
         // 2. Download series (Emerald Green) drawn in front
         drawSpeedSeries(
             values = history.map { it.down },
-            lineColor = TrafficDownload,
+            lineColor = downloadColor,
             fillBrush = Brush.verticalGradient(
                 colors = listOf(
-                    TrafficDownload.copy(alpha = 0.30f),
-                    TrafficDownload.copy(alpha = 0.06f),
+                    downloadColor.copy(alpha = 0.30f),
+                    downloadColor.copy(alpha = 0.06f),
                     Color.Transparent
                 ),
                 startY = 0f,

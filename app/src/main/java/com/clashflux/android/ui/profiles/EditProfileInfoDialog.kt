@@ -10,14 +10,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.readClipboardText
 
 @Composable
@@ -35,13 +35,11 @@ fun EditProfileInfoDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        AccessibleDialogSurface(
+            paneTitle = "编辑配置信息",
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .wrapContentHeight(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .wrapContentHeight()
         ) {
             Column(
                 modifier = Modifier
@@ -109,7 +107,7 @@ fun EditProfileInfoDialog(
                     Text(
                         text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
                         fontSize = 11.sp,
-                        color = Color(0xFFD97706),
+                        color = ClashFluxTheme.colors.warning,
                         lineHeight = 15.sp
                     )
                 }
@@ -165,10 +163,13 @@ fun EditProfileInfoDialog(
                             val cleanUrl = url.trim()
                             onSave(cleanName, cleanUrl)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = VergePrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("保存", color = Color.White)
+                        Text("保存")
                     }
                 }
             }

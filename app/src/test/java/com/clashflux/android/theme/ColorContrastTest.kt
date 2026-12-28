@@ -1,0 +1,162 @@
+package com.clashflux.android.theme
+
+import androidx.compose.ui.graphics.Color
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Verifies WCAG 2.2 AA contrast ratios across Light and Dark theme palettes:
+ * - SC 1.4.3 Contrast (Minimum): >= 4.5:1 for normal text
+ * - SC 1.4.11 Non-text Contrast: >= 3.0:1 for UI controls, icons, and boundaries
+ */
+class ColorContrastTest {
+
+    private fun linearizeChannel(c: Float): Double {
+        val v = c.toDouble()
+        return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+    }
+
+    private fun relativeLuminance(color: Color): Double {
+        val r = linearizeChannel(color.red)
+        val g = linearizeChannel(color.green)
+        val b = linearizeChannel(color.blue)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    private fun compositeOver(foreground: Color, background: Color): Color {
+        val alpha = foreground.alpha
+        val inv = 1f - alpha
+        return Color(
+            red = foreground.red * alpha + background.red * inv,
+            green = foreground.green * alpha + background.green * inv,
+            blue = foreground.blue * alpha + background.blue * inv,
+            alpha = 1f
+        )
+    }
+
+    private fun contrastRatio(foreground: Color, background: Color): Double {
+        val fg = if (foreground.alpha < 1f) compositeOver(foreground, background) else foreground
+        val l1 = relativeLuminance(fg)
+        val l2 = relativeLuminance(background)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    private fun assertContrastAtLeast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minRatio: Double
+    ) {
+        val ratio = contrastRatio(foreground, background)
+        assertTrue(
+            "%s contrast ratio %.2f:1 is below required %.1f:1".format(label, ratio, minRatio),
+            ratio >= minRatio
+        )
+    }
+
+    @Test
+    fun lightColorScheme_textRolesMeetWcagAa() {
+        val scheme = LightColorScheme
+        val ext = LightClashFluxExtendedColors
+
+        assertContrastAtLeast("Light onPrimary/primary", scheme.onPrimary, scheme.primary, 4.5)
+        assertContrastAtLeast("Light onSecondary/secondary", scheme.onSecondary, scheme.secondary, 4.5)
+        assertContrastAtLeast("Light onError/error", scheme.onError, scheme.error, 4.5)
+        assertContrastAtLeast("Light primary/background", scheme.primary, scheme.background, 4.5)
+        assertContrastAtLeast("Light primary/surface", scheme.primary, scheme.surface, 4.5)
+        assertContrastAtLeast("Light primary/surfaceVariant", scheme.primary, scheme.surfaceVariant, 4.5)
+        assertContrastAtLeast(
+            "Light primary on 16% primary chip",
+            scheme.primary,
+            compositeOver(scheme.primary.copy(alpha = 0.16f), scheme.surface),
+            4.5
+        )
+        assertContrastAtLeast("Light mutedText/background", ext.mutedText, scheme.background, 4.5)
+        assertContrastAtLeast("Light mutedText/surface", ext.mutedText, scheme.surface, 4.5)
+        assertContrastAtLeast("Light mutedText/surfaceVariant", ext.mutedText, scheme.surfaceVariant, 4.5)
+        assertContrastAtLeast("Light info/surface", ext.info, scheme.surface, 4.5)
+    }
+
+    @Test
+    fun darkColorScheme_textRolesMeetWcagAa() {
+        val scheme = DarkColorScheme
+        val ext = DarkClashFluxExtendedColors
+
+        assertContrastAtLeast("Dark onPrimary/primary", scheme.onPrimary, scheme.primary, 4.5)
+        assertContrastAtLeast("Dark onSecondary/secondary", scheme.onSecondary, scheme.secondary, 4.5)
+        assertContrastAtLeast("Dark onError/error", scheme.onError, scheme.error, 4.5)
+        assertContrastAtLeast("Dark primary/background", scheme.primary, scheme.background, 4.5)
+        assertContrastAtLeast("Dark primary/surface", scheme.primary, scheme.surface, 4.5)
+        assertContrastAtLeast("Dark primary/surfaceVariant", scheme.primary, scheme.surfaceVariant, 4.5)
+        assertContrastAtLeast(
+            "Dark primary on 16% primary chip",
+            scheme.primary,
+            compositeOver(scheme.primary.copy(alpha = 0.16f), scheme.surface),
+            4.5
+        )
+        assertContrastAtLeast("Dark mutedText/background", ext.mutedText, scheme.background, 4.5)
+        assertContrastAtLeast("Dark mutedText/surface", ext.mutedText, scheme.surface, 4.5)
+        assertContrastAtLeast("Dark mutedText/surfaceVariant", ext.mutedText, scheme.surfaceVariant, 4.5)
+        assertContrastAtLeast("Dark info/surface", ext.info, scheme.surface, 4.5)
+    }
+
+    @Test
+    fun latencyBadgeAndSemanticStatusTokens_meetWcagAaOnTintedPills() {
+        listOf(
+            "Light" to (LightColorScheme to LightClashFluxExtendedColors),
+            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors)
+        ).forEach { (mode, pair) ->
+            val (scheme, ext) = pair
+            listOf(
+                "success" to ext.success,
+                "warning" to ext.warning,
+                "danger" to ext.danger,
+                "neutral" to ext.neutral
+            ).forEach { (name, token) ->
+                val pillOverSurface = compositeOver(token.copy(alpha = 0.15f), scheme.surface)
+                assertContrastAtLeast("$mode $name on 15% pill/surface", token, pillOverSurface, 4.5)
+                assertContrastAtLeast("$mode $name on surfaceVariant", token, scheme.surfaceVariant, 4.5)
+            }
+        }
+    }
+
+    @Test
+    fun warningBanner_meetsWcagAaInLightAndDark() {
+        val lightBg = compositeOver(WarningBannerContainer, LightColorScheme.surface)
+        assertContrastAtLeast("Light WarningBanner text", LightClashFluxExtendedColors.warning, lightBg, 4.5)
+        assertContrastAtLeast("Light WarningBanner action", LightColorScheme.primary, lightBg, 4.5)
+
+        val darkBg = compositeOver(WarningBannerContainer, DarkColorScheme.surface)
+        assertContrastAtLeast("Dark WarningBanner text", DarkClashFluxExtendedColors.warning, darkBg, 4.5)
+        assertContrastAtLeast("Dark WarningBanner action", DarkColorScheme.primary, darkBg, 4.5)
+    }
+
+    @Test
+    fun brandGradient_meetsWcagAaWithWhiteForeground() {
+        assertContrastAtLeast("BrandGradientStart", BrandOnGradient, BrandGradientStart, 4.5)
+        assertContrastAtLeast("BrandGradientEnd", BrandOnGradient, BrandGradientEnd, 4.5)
+    }
+
+    @Test
+    fun nonTextControlsAndIcons_meetWcagAaNonTextContrast() {
+        // Light & Dark muted icons (>= 3.0:1)
+        assertContrastAtLeast("Light mutedIcon/surface", LightClashFluxExtendedColors.mutedIcon, LightColorScheme.surface, 3.0)
+        assertContrastAtLeast("Dark mutedIcon/surface", DarkClashFluxExtendedColors.mutedIcon, DarkColorScheme.surface, 3.0)
+
+        // Switch unchecked borders & thumbs (SC 1.4.11 >= 3.0:1)
+        assertContrastAtLeast("Light switch border/surface", SwitchLightUncheckedBorder, LightColorScheme.surface, 3.0)
+        assertContrastAtLeast("Light switch border/track", SwitchLightUncheckedBorder, SwitchLightUncheckedTrack, 3.0)
+        assertContrastAtLeast("Light switch thumb/track", SwitchLightUncheckedThumb, SwitchLightUncheckedTrack, 3.0)
+
+        assertContrastAtLeast("Dark switch border/surface", SwitchDarkUncheckedBorder, DarkColorScheme.surface, 3.0)
+        assertContrastAtLeast("Dark switch border/track", SwitchDarkUncheckedBorder, SwitchDarkUncheckedTrack, 3.0)
+        assertContrastAtLeast("Dark switch thumb/track", SwitchDarkUncheckedThumb, SwitchDarkUncheckedTrack, 3.0)
+
+        // Active filter chip borders at 1.0 alpha
+        assertContrastAtLeast("Light active chip border/surface", LightColorScheme.primary, LightColorScheme.surface, 3.0)
+        assertContrastAtLeast("Dark active chip border/surface", DarkColorScheme.primary, DarkColorScheme.surface, 3.0)
+    }
+}

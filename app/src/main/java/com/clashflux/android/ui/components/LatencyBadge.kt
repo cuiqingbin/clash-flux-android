@@ -1,6 +1,7 @@
 package com.clashflux.android.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,76 +17,101 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.clashflux.android.theme.LatencyBad
-import com.clashflux.android.theme.LatencyGood
-import com.clashflux.android.theme.LatencyMedium
-import com.clashflux.android.theme.LatencyTimeout
+import com.clashflux.android.theme.ClashFluxTheme
 
 @Composable
 fun LatencyBadge(
     delay: Int?,
     modifier: Modifier = Modifier,
-    isTesting: Boolean = false
+    isTesting: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null
 ) {
-    if (isTesting) {
-        CircularProgressIndicator(
-            modifier = modifier.size(16.dp),
-            strokeWidth = 2.dp,
-            color = LatencyGood
-        )
-        return
+    val extendedColors = ClashFluxTheme.colors
+
+    val badgeContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        when {
+            isTesting -> {
+                CircularProgressIndicator(
+                    modifier = contentModifier
+                        .size(16.dp)
+                        .semantics { contentDescription = "正在测试延迟" },
+                    strokeWidth = 2.dp,
+                    color = extendedColors.success
+                )
+            }
+
+            delay == null -> {
+                Box(
+                    modifier = contentModifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "-",
+                        color = extendedColors.mutedText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            else -> {
+                val (color, text) = when {
+                    delay <= 0 -> extendedColors.neutral to "Timeout"
+                    delay < 300 -> extendedColors.success to "${delay}ms"
+                    delay < 800 -> extendedColors.warning to "${delay}ms"
+                    else -> extendedColors.danger to "${delay}ms"
+                }
+
+                Box(
+                    modifier = contentModifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(color.copy(alpha = 0.15f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = text,
+                            color = color,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
     }
 
-    if (delay == null) {
-        Box(
+    if (onClick != null) {
+        AccessibleTouchTargetBox(
             modifier = modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = onClickLabel ?: "测试节点延迟",
+                    onClick = onClick
+                )
         ) {
-            Text(
-                text = "-",
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
+            badgeContent(Modifier)
         }
-        return
-    }
-
-    val (color, text) = when {
-        delay <= 0 -> LatencyTimeout to "Timeout"
-        delay < 300 -> LatencyGood to "${delay}ms"
-        delay < 800 -> LatencyMedium to "${delay}ms"
-        else -> LatencyBad to "${delay}ms"
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.15f))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(color)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = text,
-                color = color,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
+    } else {
+        badgeContent(modifier)
     }
 }

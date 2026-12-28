@@ -33,11 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.TrafficDownload
-import com.clashflux.android.theme.TrafficUpload
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
+import com.clashflux.android.ui.components.semanticHeading
 import java.util.Locale
 
 @Composable
@@ -53,6 +52,10 @@ internal fun TrafficTelemetryCard(
     val downFraction = if (sessionTotal > 0L) {
         (sessionTraffic.down.toFloat() / sessionTotal.toFloat()).coerceIn(0.08f, 0.92f)
     } else 0.5f
+    val extendedColors = ClashFluxTheme.colors
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val downloadColor = extendedColors.success
+    val uploadColor = extendedColors.warning
 
     VergeCard(
         modifier = Modifier.fillMaxWidth(),
@@ -68,13 +71,13 @@ internal fun TrafficTelemetryCard(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(VergePrimary.copy(alpha = 0.12f)),
+                        .background(primaryColor.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Speed,
                         contentDescription = null,
-                        tint = VergePrimary,
+                        tint = primaryColor,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -83,7 +86,8 @@ internal fun TrafficTelemetryCard(
                     text = "实时速率与流量监控",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semanticHeading()
                 )
             }
 
@@ -98,7 +102,7 @@ internal fun TrafficTelemetryCard(
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    color = extendedColors.mutedText
                 )
             }
         }
@@ -113,10 +117,10 @@ internal fun TrafficTelemetryCard(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(TrafficDownload.copy(alpha = 0.08f))
+                    .background(downloadColor.copy(alpha = 0.08f))
                     .border(
                         width = 1.dp,
-                        color = TrafficDownload.copy(alpha = 0.20f),
+                        color = downloadColor.copy(alpha = 0.25f),
                         shape = RoundedCornerShape(14.dp)
                     )
                     .padding(horizontal = 12.dp, vertical = 11.dp)
@@ -131,7 +135,7 @@ internal fun TrafficTelemetryCard(
                             Icon(
                                 imageVector = Icons.Default.ArrowDownward,
                                 contentDescription = null,
-                                tint = TrafficDownload,
+                                tint = downloadColor,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -139,7 +143,7 @@ internal fun TrafficTelemetryCard(
                                 text = "下行速率",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = TrafficDownload
+                                color = downloadColor
                             )
                         }
                         Text(
@@ -147,7 +151,7 @@ internal fun TrafficTelemetryCard(
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium,
-                            color = TrafficDownload.copy(alpha = 0.85f)
+                            color = downloadColor
                         )
                     }
 
@@ -167,10 +171,10 @@ internal fun TrafficTelemetryCard(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(TrafficUpload.copy(alpha = 0.08f))
+                    .background(uploadColor.copy(alpha = 0.08f))
                     .border(
                         width = 1.dp,
-                        color = TrafficUpload.copy(alpha = 0.20f),
+                        color = uploadColor.copy(alpha = 0.25f),
                         shape = RoundedCornerShape(14.dp)
                     )
                     .padding(horizontal = 12.dp, vertical = 11.dp)
@@ -185,7 +189,7 @@ internal fun TrafficTelemetryCard(
                             Icon(
                                 imageVector = Icons.Default.ArrowUpward,
                                 contentDescription = null,
-                                tint = TrafficUpload,
+                                tint = uploadColor,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -193,7 +197,7 @@ internal fun TrafficTelemetryCard(
                                 text = "上行速率",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = TrafficUpload
+                                color = uploadColor
                             )
                         }
                         Text(
@@ -201,7 +205,7 @@ internal fun TrafficTelemetryCard(
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium,
-                            color = TrafficUpload.copy(alpha = 0.85f)
+                            color = uploadColor
                         )
                     }
 
@@ -250,14 +254,14 @@ internal fun TrafficTelemetryCard(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(VergePrimary)
+                                .background(primaryColor)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "流量消耗统计",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -266,7 +270,7 @@ internal fun TrafficTelemetryCard(
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        color = VergePrimary
+                        color = primaryColor
                     )
                 }
 
@@ -284,7 +288,7 @@ internal fun TrafficTelemetryCard(
                         Text(
                             text = "本次总消耗",
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                            color = extendedColors.mutedText
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -308,7 +312,7 @@ internal fun TrafficTelemetryCard(
                             text = "↓ 下行已用",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TrafficDownload
+                            color = downloadColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -332,7 +336,7 @@ internal fun TrafficTelemetryCard(
                             text = "↑ 上行已用",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TrafficUpload
+                            color = uploadColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -356,14 +360,14 @@ internal fun TrafficTelemetryCard(
                         modifier = Modifier
                             .weight(downFraction)
                             .fillMaxSize()
-                            .background(TrafficDownload)
+                            .background(downloadColor)
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Box(
                         modifier = Modifier
                             .weight((1f - downFraction).coerceAtLeast(0.08f))
                             .fillMaxSize()
-                            .background(TrafficUpload)
+                            .background(uploadColor)
                     )
                 }
             }

@@ -48,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,8 +56,7 @@ import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.StatusConnected
-import com.clashflux.android.theme.VergePrimary
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.readClipboardText
 import java.text.SimpleDateFormat
@@ -78,7 +76,11 @@ internal fun ProfileCardItem(
     onDelete: () -> Unit,
     onShowMenu: () -> Unit
 ) {
-    val borderColor = if (profile.isSelected) VergePrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    val borderColor = if (profile.isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    }
 
     VergeCard(
         modifier = Modifier
@@ -102,7 +104,7 @@ internal fun ProfileCardItem(
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = "Active",
-                        tint = StatusConnected,
+                        tint = ClashFluxTheme.colors.success,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -126,7 +128,7 @@ internal fun ProfileCardItem(
                     Text(
                         text = "更新时间: $dateStr$expireText",
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        color = ClashFluxTheme.colors.mutedText
                     )
                 }
             }
@@ -137,13 +139,13 @@ internal fun ProfileCardItem(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = VergePrimary
+                            color = MaterialTheme.colorScheme.primary
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Update",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            tint = ClashFluxTheme.colors.mutedIcon,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -153,7 +155,7 @@ internal fun ProfileCardItem(
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "More Options",
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        tint = ClashFluxTheme.colors.mutedIcon,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -162,7 +164,7 @@ internal fun ProfileCardItem(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete",
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        tint = ClashFluxTheme.colors.mutedIcon,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -179,12 +181,12 @@ internal fun ProfileCardItem(
                     Text(
                         text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        color = ClashFluxTheme.colors.mutedText
                     )
                     Text(
                         text = "总量: ${TrafficStats.formatBytes(profile.totalBytes)}",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        color = ClashFluxTheme.colors.mutedText
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -194,7 +196,7 @@ internal fun ProfileCardItem(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = if (profile.progress > 0.85f) Color(0xFFEF4444) else VergePrimary,
+                    color = if (profile.progress > 0.85f) ClashFluxTheme.colors.danger else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
@@ -295,7 +297,7 @@ internal fun AddProfileDialog(
                     Text(
                         text = "提示：当前使用明文 HTTP 订阅，建议优先使用 HTTPS 以保障配置传输安全",
                         fontSize = 11.sp,
-                        color = Color(0xFFD97706),
+                        color = ClashFluxTheme.colors.warning,
                         lineHeight = 15.sp
                     )
                 }
@@ -377,7 +379,7 @@ internal fun AddProfileDialog(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("导入中...")

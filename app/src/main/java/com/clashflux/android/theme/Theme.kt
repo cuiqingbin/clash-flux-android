@@ -11,35 +11,101 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val DarkColorScheme = darkColorScheme(
-    primary = VergePrimary,
-    onPrimary = VergeDarkTextPrimary,
-    secondary = VergeAccent,
+@Immutable
+data class ClashFluxExtendedColors(
+    val success: Color,
+    val warning: Color,
+    val danger: Color,
+    val neutral: Color,
+    val mutedText: Color,
+    val mutedIcon: Color,
+    val info: Color,
+    val warningContainer: Color,
+    val brandGradientStart: Color,
+    val brandGradientEnd: Color,
+    val onBrandGradient: Color
+)
+
+internal val LightClashFluxExtendedColors = ClashFluxExtendedColors(
+    success = ClashLightSuccess,
+    warning = ClashLightWarning,
+    danger = ClashLightDanger,
+    neutral = ClashLightNeutral,
+    mutedText = ClashLightMutedText,
+    mutedIcon = ClashLightMutedIcon,
+    info = ClashLightInfo,
+    warningContainer = WarningBannerContainer,
+    brandGradientStart = BrandGradientStart,
+    brandGradientEnd = BrandGradientEnd,
+    onBrandGradient = BrandOnGradient
+)
+
+internal val DarkClashFluxExtendedColors = ClashFluxExtendedColors(
+    success = ClashDarkSuccess,
+    warning = ClashDarkWarning,
+    danger = ClashDarkDanger,
+    neutral = ClashDarkNeutral,
+    mutedText = ClashDarkMutedText,
+    mutedIcon = ClashDarkMutedIcon,
+    info = ClashDarkInfo,
+    warningContainer = WarningBannerContainer,
+    brandGradientStart = BrandGradientStart,
+    brandGradientEnd = BrandGradientEnd,
+    onBrandGradient = BrandOnGradient
+)
+
+internal val LocalClashFluxExtendedColors = staticCompositionLocalOf {
+    LightClashFluxExtendedColors
+}
+
+object ClashFluxTheme {
+    val colors: ClashFluxExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalClashFluxExtendedColors.current
+}
+
+internal val DarkColorScheme = darkColorScheme(
+    primary = ClashDarkPrimary,
+    onPrimary = ClashDarkOnPrimary,
+    secondary = ClashDarkSecondary,
+    onSecondary = ClashDarkOnSecondary,
+    error = ClashDarkError,
+    onError = ClashDarkOnError,
     background = VergeDarkBackground,
     surface = VergeDarkSurface,
     surfaceVariant = VergeDarkSurfaceVariant,
     onBackground = VergeDarkTextPrimary,
     onSurface = VergeDarkTextPrimary,
+    onSurfaceVariant = ClashDarkMutedText,
     outline = VergeDarkBorder,
     outlineVariant = VergeDarkBorder
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = VergePrimary,
-    onPrimary = VergeLightSurface,
-    secondary = VergeAccent,
+internal val LightColorScheme = lightColorScheme(
+    primary = ClashLightPrimary,
+    onPrimary = ClashLightOnPrimary,
+    secondary = ClashLightSecondary,
+    onSecondary = ClashLightOnSecondary,
+    error = ClashLightError,
+    onError = ClashLightOnError,
     background = VergeLightBackground,
     surface = VergeLightSurface,
     surfaceVariant = VergeLightSurfaceVariant,
     onBackground = VergeLightTextPrimary,
     onSurface = VergeLightTextPrimary,
+    onSurfaceVariant = ClashLightMutedText,
     outline = VergeLightBorder,
     outlineVariant = VergeLightBorder
 )
@@ -58,6 +124,7 @@ fun ClashFluxTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val extendedColors = if (darkTheme) DarkClashFluxExtendedColors else LightClashFluxExtendedColors
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -69,22 +136,24 @@ fun ClashFluxTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalClashFluxExtendedColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }
 
 @Composable
 fun clashFluxSwitchColors(): SwitchColors {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return SwitchDefaults.colors(
-        checkedThumbColor = Color.White,
-        checkedTrackColor = VergePrimary,
+        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+        checkedTrackColor = MaterialTheme.colorScheme.primary,
         checkedBorderColor = Color.Transparent,
-        uncheckedThumbColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF64748B),
-        uncheckedTrackColor = if (isDark) Color(0xFF283044) else Color(0xFFE2E8F0),
-        uncheckedBorderColor = if (isDark) Color(0xFF64748B) else Color(0xFF94A3B8)
+        uncheckedThumbColor = if (isDark) SwitchDarkUncheckedThumb else SwitchLightUncheckedThumb,
+        uncheckedTrackColor = if (isDark) SwitchDarkUncheckedTrack else SwitchLightUncheckedTrack,
+        uncheckedBorderColor = if (isDark) SwitchDarkUncheckedBorder else SwitchLightUncheckedBorder
     )
 }

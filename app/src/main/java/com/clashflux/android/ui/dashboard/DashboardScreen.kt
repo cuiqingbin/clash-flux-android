@@ -39,10 +39,10 @@ import androidx.compose.ui.unit.sp
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.TrafficStats
-import com.clashflux.android.theme.LatencyGood
-import com.clashflux.android.theme.LatencyMedium
+import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
+import com.clashflux.android.ui.components.semanticHeading
 
 @Composable
 fun DashboardScreen(
@@ -65,6 +65,7 @@ fun DashboardScreen(
     val scrollState = rememberScrollState()
     val isConnected = status == ConnectionStatus.Connected
     val isConnecting = status == ConnectionStatus.Connecting || status == ConnectionStatus.Disconnecting
+    val extendedColors = ClashFluxTheme.colors
 
     Column(
         modifier = modifier
@@ -97,7 +98,8 @@ fun DashboardScreen(
                     text = "代理转发模式",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semanticHeading()
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 val modeDesc = when (selectedMode) {
@@ -108,7 +110,7 @@ fun DashboardScreen(
                 Text(
                     text = modeDesc,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.48f),
+                    color = extendedColors.mutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -134,7 +136,7 @@ fun DashboardScreen(
             DashboardShortcutCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Default.Dns,
-                accentColor = Color(0xFF3B82F6),
+                accentColor = extendedColors.info,
                 label = "当前配置订阅",
                 value = currentProfileName.ifEmpty { "未选择配置" },
                 actionHint = "点击管理配置与分流规则",
@@ -144,14 +146,14 @@ fun DashboardScreen(
             DashboardShortcutCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Default.Public,
-                accentColor = Color(0xFF10B981),
+                accentColor = extendedColors.success,
                 label = "当前出站节点",
                 value = currentNodeName.ifEmpty { "未配置节点" },
                 actionHint = "点击切换节点或延迟测速",
                 onClick = onNavigateToProxies,
                 trailingContent = {
                     if (currentNodeDelay > 0) {
-                        val badgeColor = if (currentNodeDelay < 260) LatencyGood else LatencyMedium
+                        val badgeColor = if (currentNodeDelay < 260) extendedColors.success else extendedColors.warning
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -186,6 +188,7 @@ private fun DashboardShortcutCard(
     modifier: Modifier = Modifier,
     trailingContent: @Composable () -> Unit = { ShortcutChevronIcon() }
 ) {
+    val extendedColors = ClashFluxTheme.colors
     VergeCard(
         modifier = modifier.clickable(onClick = onClick),
         contentPadding = PaddingValues(15.dp)
@@ -219,7 +222,7 @@ private fun DashboardShortcutCard(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+            color = extendedColors.mutedText
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
@@ -234,7 +237,7 @@ private fun DashboardShortcutCard(
         Text(
             text = actionHint,
             fontSize = 10.sp,
-            color = accentColor.copy(alpha = 0.85f),
+            color = accentColor,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -254,7 +257,7 @@ private fun ShortcutChevronIcon() {
         Icon(
             imageVector = Icons.Default.ChevronRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+            tint = ClashFluxTheme.colors.mutedIcon,
             modifier = Modifier.size(16.dp)
         )
     }

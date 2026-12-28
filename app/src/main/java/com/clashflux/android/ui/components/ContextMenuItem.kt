@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.theme.ClashFluxTheme
 
 @Composable
 fun ContextMenuItem(
@@ -32,6 +33,7 @@ fun ContextMenuItem(
     onClick: () -> Unit
 ) {
     val contentAlpha = if (enabled) 1f else 0.4f
+    val extendedColors = ClashFluxTheme.colors
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -41,12 +43,13 @@ fun ContextMenuItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = title,
+                contentDescription = null,
                 tint = tint.copy(alpha = tint.alpha * contentAlpha),
                 modifier = Modifier.size(24.dp)
             )
@@ -61,13 +64,13 @@ fun ContextMenuItem(
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f * contentAlpha)
+                    color = extendedColors.mutedText.copy(alpha = contentAlpha)
                 )
             }
             Icon(
                 imageVector = Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f * contentAlpha),
+                tint = extendedColors.mutedIcon.copy(alpha = contentAlpha),
                 modifier = Modifier.size(20.dp)
             )
         }
