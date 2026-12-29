@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -17,14 +15,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.theme.ClashFluxTheme
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
 @Composable
 fun ContextMenuItem(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     subtitle: String,
     tint: Color = MaterialTheme.colorScheme.onSurface,
@@ -47,7 +47,7 @@ fun ContextMenuItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = icon,
+                painter = painterResource(icon),
                 contentDescription = null,
                 tint = tint.copy(alpha = tint.alpha * contentAlpha),
                 modifier = Modifier.size(24.dp)
@@ -67,7 +67,7 @@ fun ContextMenuItem(
                 )
             }
             Icon(
-                imageVector = Icons.Default.ChevronRight,
+                painter = painterResource(R.drawable.ic_chevron_right),
                 contentDescription = null,
                 tint = extendedColors.mutedIcon.copy(alpha = contentAlpha),
                 modifier = Modifier.size(20.dp)

@@ -18,10 +18,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -55,6 +50,9 @@ import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.minTouchTarget
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
 @Composable
 internal fun EditProxyPortsDialog(
@@ -216,7 +214,7 @@ internal fun SettingClickableInfoItem(
 
 @Composable
 private fun SettingItemRow(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
@@ -237,7 +235,7 @@ private fun SettingItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = icon,
+                painter = painterResource(icon),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
@@ -263,7 +261,7 @@ private fun SettingItemRow(
 
 @Composable
 internal fun SettingNavigationItem(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -275,7 +273,7 @@ internal fun SettingNavigationItem(
         modifier = Modifier.clickable(role = Role.Button) { onClick() }
     ) {
         Icon(
-            imageVector = Icons.Default.ChevronRight,
+            painter = painterResource(R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = ClashFluxTheme.colors.mutedIcon,
             modifier = Modifier.size(20.dp)
@@ -285,7 +283,7 @@ internal fun SettingNavigationItem(
 
 @Composable
 internal fun SettingSwitchItem(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -311,7 +309,7 @@ internal fun SettingSwitchItem(
 
 @Composable
 internal fun SettingDropdownItem(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     subtitle: String,
     selectedValue: String,
@@ -350,7 +348,7 @@ internal fun SettingDropdownItem(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
+                    painter = painterResource(R.drawable.ic_keyboard_arrow_down),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
@@ -375,7 +373,7 @@ internal fun SettingDropdownItem(
                         trailingIcon = if (isSelected) {
                             {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    painter = painterResource(R.drawable.ic_check),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)

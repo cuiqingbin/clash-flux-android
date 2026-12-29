@@ -18,10 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +60,7 @@ import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.painterResource
 
 private const val MAX_UID_LABEL_CACHE = 256
 
@@ -187,7 +184,7 @@ fun ConnectionsScreen(
                             }
                         ) {
                             Icon(
-                                imageVector = if (isLogPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                painter = painterResource(if (isLogPaused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
                                 contentDescription = stringResource(
                                     if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
                                 ),
@@ -206,7 +203,7 @@ fun ConnectionsScreen(
                         }
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DeleteSweep,
+                            painter = painterResource(R.drawable.ic_delete_sweep),
                             contentDescription = stringResource(
                                 if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
                             ),

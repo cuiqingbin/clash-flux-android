@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +37,8 @@ import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
 import com.clashflux.android.ui.components.semanticHeading
 import java.util.Locale
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
 @Composable
 internal fun TrafficTelemetryCard(
@@ -73,7 +71,7 @@ internal fun TrafficTelemetryCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Speed,
+                            painter = painterResource(R.drawable.ic_speed),
                             contentDescription = null,
                             tint = primaryColor,
                             modifier = Modifier.size(16.dp)
@@ -127,7 +125,7 @@ internal fun TrafficTelemetryCard(
                         leading = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Default.ArrowDownward,
+                                    painter = painterResource(R.drawable.ic_arrow_downward),
                                     contentDescription = null,
                                     tint = downloadColor,
                                     modifier = Modifier.size(14.dp)
@@ -180,7 +178,7 @@ internal fun TrafficTelemetryCard(
                         leading = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
+                                    painter = painterResource(R.drawable.ic_arrow_upward),
                                     contentDescription = null,
                                     tint = uploadColor,
                                     modifier = Modifier.size(14.dp)

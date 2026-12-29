@@ -18,19 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AltRoute
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +53,7 @@ import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,7 +169,7 @@ fun ProfilesScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Sync,
+                                painter = painterResource(R.drawable.ic_sync),
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -238,7 +226,7 @@ fun ProfilesScreen(
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Default.Add,
+                    painter = painterResource(R.drawable.ic_add),
                     contentDescription = stringResource(R.string.cd_add_profile)
                 )
             }
@@ -355,7 +343,7 @@ fun ProfilesScreen(
 
                     if (!targetProfile.isSelected) {
                         ContextMenuItem(
-                            icon = Icons.Default.CheckCircle,
+                            icon = R.drawable.ic_check_circle,
                             title = "使用",
                             subtitle = "切换至此订阅配置并应用",
                             tint = ClashFluxTheme.colors.success,
@@ -367,7 +355,7 @@ fun ProfilesScreen(
                     }
 
                     ContextMenuItem(
-                        icon = Icons.Default.Edit,
+                        icon = R.drawable.ic_edit,
                         title = "编辑信息",
                         subtitle = "修改订阅名称和链接地址",
                         onClick = {
@@ -377,7 +365,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.Default.Description,
+                        icon = R.drawable.ic_description,
                         title = "编辑文件",
                         subtitle = "直接编辑 YAML 原始配置文件",
                         onClick = {
@@ -387,7 +375,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.AutoMirrored.Filled.AltRoute,
+                        icon = R.drawable.ic_alt_route,
                         title = "编辑规则",
                         subtitle = "图形化添加前置/后置规则、过滤分流策略",
                         onClick = {
@@ -397,7 +385,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.Default.Dns,
+                        icon = R.drawable.ic_dns,
                         title = "编辑节点",
                         subtitle = "查看、添加或修改配置文件中的代理节点",
                         onClick = {
@@ -407,7 +395,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.Default.ContentCopy,
+                        icon = R.drawable.ic_content_copy,
                         title = "复制链接",
                         subtitle = "复制此配置的订阅或节点 URL",
                         onClick = {
@@ -423,7 +411,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.Default.Refresh,
+                        icon = R.drawable.ic_refresh,
                         title = "更新订阅",
                         subtitle = "从远端重新拉取节点和规则",
                         enabled = targetProfile.id !in busyProfileIds,
@@ -434,7 +422,7 @@ fun ProfilesScreen(
                     )
 
                     ContextMenuItem(
-                        icon = Icons.Default.SaveAlt,
+                        icon = R.drawable.ic_save_alt,
                         title = "导出 YAML",
                         subtitle = "保存当前配置文件到本地存储或网盘",
                         onClick = {
@@ -453,7 +441,7 @@ fun ProfilesScreen(
                     }
                     if (hasBackup) {
                         ContextMenuItem(
-                            icon = Icons.Default.History,
+                            icon = R.drawable.ic_history,
                             title = "恢复上次备份",
                             subtitle = "一键回滚至上次编辑或更新前的配置版本",
                             tint = ClashFluxTheme.colors.warning,
@@ -466,7 +454,7 @@ fun ProfilesScreen(
 
                     val isBusy = targetProfile.id in busyProfileIds
                     ContextMenuItem(
-                        icon = Icons.Default.DeleteOutline,
+                        icon = R.drawable.ic_delete_outline,
                         title = "删除",
                         subtitle = if (isBusy) "配置正在更新中，暂不可删除" else "移除此配置及其本地文件",
                         tint = MaterialTheme.colorScheme.error,

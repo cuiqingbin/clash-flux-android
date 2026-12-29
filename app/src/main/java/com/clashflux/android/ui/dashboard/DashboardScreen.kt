@@ -18,10 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +39,9 @@ import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.semanticHeading
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
 @Composable
 fun DashboardScreen(
@@ -157,7 +155,7 @@ fun DashboardScreen(
         val profileShortcut: @Composable (Modifier) -> Unit = { cardModifier ->
             DashboardShortcutCard(
                 modifier = cardModifier,
-                icon = Icons.Default.Dns,
+                icon = R.drawable.ic_dns,
                 accentColor = extendedColors.info,
                 label = "当前配置订阅",
                 value = currentProfileName.ifEmpty { "未选择配置" },
@@ -168,7 +166,7 @@ fun DashboardScreen(
         val proxyShortcut: @Composable (Modifier) -> Unit = { cardModifier ->
             DashboardShortcutCard(
                 modifier = cardModifier,
-                icon = Icons.Default.Public,
+                icon = R.drawable.ic_public,
                 accentColor = extendedColors.trafficDownload,
                 label = "当前出站节点",
                 value = currentNodeName.ifEmpty { "未配置节点" },
@@ -223,7 +221,7 @@ fun DashboardScreen(
 
 @Composable
 private fun DashboardShortcutCard(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     accentColor: Color,
     label: String,
     value: String,
@@ -250,7 +248,7 @@ private fun DashboardShortcutCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = icon,
+                    painter = painterResource(icon),
                     contentDescription = null,
                     tint = accentColor,
                     modifier = Modifier.size(19.dp)
@@ -299,7 +297,7 @@ private fun ShortcutChevronIcon() {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Default.ChevronRight,
+            painter = painterResource(R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = ClashFluxTheme.colors.mutedIcon,
             modifier = Modifier.size(16.dp)

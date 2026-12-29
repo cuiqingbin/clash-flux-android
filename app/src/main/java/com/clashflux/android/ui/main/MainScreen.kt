@@ -14,12 +14,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -37,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,13 +49,16 @@ import com.clashflux.android.ui.profiles.ProfilesScreen
 import com.clashflux.android.ui.proxies.ProxiesScreen
 import com.clashflux.android.ui.settings.PerAppProxyScreen
 import com.clashflux.android.ui.settings.SettingsScreen
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
-enum class VergeTab(val label: String, val icon: ImageVector) {
-    Dashboard("仪表盘", Icons.Default.Dashboard),
-    Proxies("代理", Icons.Default.Public),
-    Profiles("订阅", Icons.Default.Dns),
-    Connections("连接", Icons.Default.Sensors),
-    Settings("设置", Icons.Default.Settings)
+enum class VergeTab(val label: String, @param:DrawableRes val icon: Int) {
+    Dashboard("仪表盘", R.drawable.ic_dashboard),
+    Proxies("代理", R.drawable.ic_public),
+    Profiles("订阅", R.drawable.ic_dns),
+    Connections("连接", R.drawable.ic_sensors),
+    Settings("设置", R.drawable.ic_settings)
 }
 
 internal const val CONNECTIONS_SUB_TAB_RECORDS = 0
@@ -169,7 +165,7 @@ fun MainScreen(
                             onClick = { currentTab = tab },
                             icon = {
                                 Icon(
-                                    imageVector = tab.icon,
+                                    painter = painterResource(tab.icon),
                                     contentDescription = null
                                 )
                             },

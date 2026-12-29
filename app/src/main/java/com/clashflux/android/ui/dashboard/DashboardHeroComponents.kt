@@ -20,9 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +53,7 @@ import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.rememberReducedMotionEnabled
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.painterResource
 
 internal const val HERO_PULSE_CONNECTED_DURATION_MS = 3200
 internal const val HERO_PULSE_CONNECTING_DURATION_MS = 4800
@@ -249,7 +247,7 @@ internal fun HeroConnectionCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Timer,
+                                painter = painterResource(R.drawable.ic_timer),
                                 contentDescription = null,
                                 tint = extendedColors.onBrandGradient.copy(alpha = 0.95f),
                                 modifier = Modifier.size(13.dp)
@@ -364,7 +362,7 @@ internal fun HeroConnectionCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PowerSettingsNew,
+                        painter = painterResource(R.drawable.ic_power_settings_new),
                         contentDescription = null,
                         tint = if (isConnected) extendedColors.brandGradientStart else extendedColors.onBrandGradient,
                         modifier = Modifier.size(32.dp)

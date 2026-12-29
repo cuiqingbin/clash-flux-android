@@ -17,17 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -65,6 +54,7 @@ import com.clashflux.android.ui.components.StatusBanner
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
+import androidx.compose.ui.res.painterResource
 
 @Composable
 fun SettingsScreen(
@@ -139,7 +129,7 @@ fun SettingsScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            painter = painterResource(R.drawable.ic_refresh),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -160,7 +150,7 @@ fun SettingsScreen(
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
             SettingNavigationItem(
-                icon = Icons.Default.Apps,
+                icon = R.drawable.ic_apps,
                 title = "分应用代理",
                 subtitle = perAppSummary,
                 onClick = onNavigateToPerAppProxy
@@ -169,7 +159,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingSwitchItem(
-                icon = Icons.Default.BatteryChargingFull,
+                icon = R.drawable.ic_battery_charging_full,
                 title = "开机自启连接",
                 subtitle = "设备重启完成后自动拉起 VPN 服务（需已授权 VPN）",
                 checked = settings.startOnBoot,
@@ -179,7 +169,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingSwitchItem(
-                icon = Icons.Default.Router,
+                icon = R.drawable.ic_router,
                 title = "绕过局域网与私有网络",
                 subtitle = if (isVpnRunning) "局域网流量直接直连（变更路由后重连生效）" else "局域网及私有 IP 流量直接直连",
                 checked = settings.bypassLan,
@@ -189,7 +179,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingSwitchItem(
-                icon = Icons.Default.Autorenew,
+                icon = R.drawable.ic_autorenew,
                 title = "启动时自动更新订阅",
                 subtitle = "应用启动且距离上次更新超过 6 小时时自动同步远程订阅",
                 checked = settings.autoUpdateProfiles,
@@ -239,7 +229,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CloudDownload,
+                        painter = painterResource(R.drawable.ic_cloud_download),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -268,7 +258,7 @@ fun SettingsScreen(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Default.ChevronRight,
+                        painter = painterResource(R.drawable.ic_chevron_right),
                         contentDescription = null,
                         tint = ClashFluxTheme.colors.mutedIcon,
                         modifier = Modifier.size(20.dp)
@@ -278,7 +268,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingSwitchItem(
-                icon = Icons.Default.Tune,
+                icon = R.drawable.ic_tune,
                 title = "允许局域网共享 (Allow LAN)",
                 subtitle = "允许局域网设备连接本机的 HTTP/SOCKS 代理",
                 checked = settings.allowLan,
@@ -288,7 +278,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingSwitchItem(
-                icon = Icons.Default.Tune,
+                icon = R.drawable.ic_tune,
                 title = "IPv6 开关",
                 subtitle = "启用 Mihomo 内核与 TUN 隧道的 IPv6 流量分流",
                 checked = settings.ipv6Enabled,
@@ -298,7 +288,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             SettingDropdownItem(
-                icon = Icons.Default.Terminal,
+                icon = R.drawable.ic_terminal,
                 title = "内核日志等级",
                 subtitle = "控制 Mihomo 内核输出日志的详细程度",
                 selectedValue = settings.logLevel,
@@ -350,7 +340,7 @@ fun SettingsScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Spacer(modifier = Modifier.height(8.dp))
                 SettingSwitchItem(
-                    icon = Icons.Default.Palette,
+                    icon = R.drawable.ic_palette,
                     title = "动态取色 (Material You)",
                     subtitle = "跟随系统壁纸自动生成界面配色",
                     checked = settings.dynamicColor,

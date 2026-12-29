@@ -9,11 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
 
 @Composable
 fun LatencyBadge(
@@ -94,25 +91,25 @@ fun LatencyBadge(
                 val (color, icon, text, spokenDescription) = when {
                     delay <= 0 -> LatencyTierVisual(
                         color = extendedColors.latencyTimeout,
-                        icon = Icons.Default.WifiOff,
+                        icon = R.drawable.ic_wifi_off,
                         text = timeoutLabel,
                         description = stringResource(R.string.cd_latency_timeout)
                     )
                     delay < 300 -> LatencyTierVisual(
                         color = extendedColors.latencyGood,
-                        icon = Icons.Default.CheckCircle,
+                        icon = R.drawable.ic_check_circle,
                         text = "${delay}ms",
                         description = stringResource(R.string.cd_latency_measured, delay)
                     )
                     delay < 800 -> LatencyTierVisual(
                         color = extendedColors.latencyMedium,
-                        icon = Icons.Default.WarningAmber,
+                        icon = R.drawable.ic_warning_amber,
                         text = "${delay}ms",
                         description = stringResource(R.string.cd_latency_measured, delay)
                     )
                     else -> LatencyTierVisual(
                         color = extendedColors.latencyBad,
-                        icon = Icons.Default.ErrorOutline,
+                        icon = R.drawable.ic_error_outline,
                         text = "${delay}ms",
                         description = stringResource(R.string.cd_latency_measured, delay)
                     )
@@ -131,7 +128,7 @@ fun LatencyBadge(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = icon,
+                            painter = painterResource(icon),
                             contentDescription = null,
                             tint = color,
                             modifier = Modifier.size(11.dp)
@@ -168,7 +165,7 @@ fun LatencyBadge(
 
 private data class LatencyTierVisual(
     val color: androidx.compose.ui.graphics.Color,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    @param:DrawableRes val icon: Int,
     val text: String,
     val description: String
 )

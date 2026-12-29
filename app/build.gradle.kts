@@ -1,4 +1,5 @@
 import java.io.File
+import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -110,22 +111,24 @@ android {
         }
     }
 
-    val requireReleaseSigning = System.getenv("RELEASE_REQUIRE_SIGNING")
+    val requireReleaseSigning = providers.environmentVariable("RELEASE_REQUIRE_SIGNING").orNull
         ?.equals("true", ignoreCase = true) == true
     val keystoreProps = Properties().apply {
-        val propsFile = rootProject.file("keystore.properties")
-        if (propsFile.exists()) {
-            propsFile.inputStream().use { load(it) }
+        val propsContent = providers.fileContents(
+            rootProject.layout.projectDirectory.file("keystore.properties")
+        ).asText.orNull
+        if (propsContent != null) {
+            StringReader(propsContent).use { load(it) }
         }
     }
     val releaseStorePath = keystoreProps.getProperty("storeFile")
-        ?: System.getenv("RELEASE_STORE_FILE")
+        ?: providers.environmentVariable("RELEASE_STORE_FILE").orNull
     val releaseStorePassword = keystoreProps.getProperty("storePassword")
-        ?: System.getenv("RELEASE_STORE_PASSWORD")
+        ?: providers.environmentVariable("RELEASE_STORE_PASSWORD").orNull
     val releaseKeyAlias = keystoreProps.getProperty("keyAlias")
-        ?: System.getenv("RELEASE_KEY_ALIAS")
+        ?: providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
     val releaseKeyPassword = keystoreProps.getProperty("keyPassword")
-        ?: System.getenv("RELEASE_KEY_PASSWORD")
+        ?: providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
     val resolvedReleaseStore = releaseStorePath
         ?.takeIf { it.isNotBlank() }
         ?.let { path ->
@@ -177,13 +180,36 @@ android {
       shaders = false
     }
 
+    androidResources {
+      localeFilters += listOf("zh", "en")
+    }
+
     packaging {
       resources {
-        excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        excludes += setOf(
+          "/META-INF/{AL2.0,LGPL2.1}",
+          "/META-INF/*.version",
+          "/META-INF/versions/**",
+          "/DebugProbesKt.bin",
+          "/kotlin-tooling-metadata.json"
+        )
       }
       jniLibs {
         useLegacyPackaging = true
       }
+    }
+
+    lint {
+      ignoreTestSources = true
+      checkTestSources = false
+      checkGeneratedSources = false
+      checkDependencies = false
+      abortOnError = true
+      checkReleaseBuilds = true
+      htmlReport = true
+      xmlReport = true
+      textReport = false
+      sarifReport = false
     }
 }
 
@@ -209,7 +235,6 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
-  implementation(libs.androidx.compose.material.icons.extended)
 
   // Networking, Data, Serialization & Utilities
   implementation(libs.okhttp)

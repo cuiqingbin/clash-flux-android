@@ -20,9 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Android
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +68,7 @@ import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.painterResource
 
 @Composable
 fun PerAppProxyScreen(
@@ -169,7 +167,7 @@ fun PerAppProxyScreen(
         ) {
             IconButton(onClick = handleBackNavigation) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    painter = painterResource(R.drawable.ic_arrow_back),
                     contentDescription = stringResource(R.string.cd_navigate_back)
                 )
             }
@@ -458,7 +456,7 @@ private fun AppIconThumbnail(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Android,
+                painter = painterResource(R.drawable.ic_android),
                 contentDescription = null,
                 tint = ClashFluxTheme.colors.mutedIcon,
                 modifier = Modifier.size(20.dp)

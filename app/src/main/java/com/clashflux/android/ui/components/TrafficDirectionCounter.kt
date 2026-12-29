@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
+import androidx.compose.ui.res.painterResource
 
 enum class TrafficDirection {
     DOWNLOAD,
@@ -57,8 +55,8 @@ fun TrafficDirectionCounter(
         TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
     }
     val icon = when (direction) {
-        TrafficDirection.DOWNLOAD -> Icons.Default.ArrowDownward
-        TrafficDirection.UPLOAD -> Icons.Default.ArrowUpward
+        TrafficDirection.DOWNLOAD -> R.drawable.ic_arrow_downward
+        TrafficDirection.UPLOAD -> R.drawable.ic_arrow_upward
     }
     val visibleText = if (labelPrefix.isNullOrBlank()) valueText else "$labelPrefix $valueText"
 
@@ -69,7 +67,7 @@ fun TrafficDirectionCounter(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = icon,
+            painter = painterResource(icon),
             contentDescription = null,
             tint = color,
             modifier = Modifier.size(iconSize)

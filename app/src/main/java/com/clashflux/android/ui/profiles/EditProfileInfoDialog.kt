@@ -2,10 +2,6 @@ package com.clashflux.android.ui.profiles
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +17,7 @@ import com.clashflux.android.R
 import com.clashflux.android.ui.components.ScrollableDialogShell
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.readClipboardText
+import androidx.compose.ui.res.painterResource
 
 @Composable
 fun EditProfileInfoDialog(
@@ -55,7 +52,7 @@ fun EditProfileInfoDialog(
 
                     IconButton(onClick = onDismiss) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            painter = painterResource(R.drawable.ic_close),
                             contentDescription = stringResource(R.string.cd_close_dialog)
                         )
                     }
@@ -99,7 +96,7 @@ fun EditProfileInfoDialog(
                     if (name.isNotEmpty()) {
                         IconButton(onClick = { name = "" }) {
                             Icon(
-                                Icons.Default.Clear,
+                                painterResource(R.drawable.ic_clear),
                                 contentDescription = stringResource(R.string.cd_clear_input)
                             )
                         }
@@ -125,7 +122,7 @@ fun EditProfileInfoDialog(
                     if (url.isNotEmpty()) {
                         IconButton(onClick = { url = "" }) {
                             Icon(
-                                Icons.Default.Clear,
+                                painterResource(R.drawable.ic_clear),
                                 contentDescription = stringResource(R.string.cd_clear_input)
                             )
                         }
@@ -151,7 +148,7 @@ fun EditProfileInfoDialog(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ContentPaste,
+                        painter = painterResource(R.drawable.ic_content_paste),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
