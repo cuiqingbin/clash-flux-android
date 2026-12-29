@@ -7,6 +7,93 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+val defaultVersionCode = 6
+val defaultVersionName = "1.0.5"
+val semverRegex = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$""")
+val tagSemverRegex = Regex("""^[vV](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$""")
+
+fun normalizeReleaseVersion(raw: String, source: String): String {
+    val normalized = raw.trim().removePrefix("v").removePrefix("V")
+    if (!semverRegex.matches(normalized)) {
+        throw GradleException(
+            "Invalid release version '$raw' from $source. Expected semantic version like '1.0.6', 'v1.0.6', or '1.0.6-rc1'."
+        )
+    }
+    return normalized
+}
+
+fun computeVersionCodeFromSemver(versionName: String): Int {
+    val match = semverRegex.matchEntire(versionName)
+        ?: throw GradleException(
+            "Cannot compute versionCode from non-semantic version '$versionName'. Provide -PreleaseVersionCode=<positive-int>."
+        )
+    val major = match.groupValues[1].toIntOrNull()
+        ?: throw GradleException("Major version component out of Int range in '$versionName'.")
+    val minor = match.groupValues[2].toIntOrNull()
+        ?: throw GradleException("Minor version component out of Int range in '$versionName'.")
+    val patch = match.groupValues[3].toIntOrNull()
+        ?: throw GradleException("Patch version component out of Int range in '$versionName'.")
+    if (minor !in 0..99 || patch !in 0..99) {
+        throw GradleException(
+            "Minor ($minor) and patch ($patch) in '$versionName' must be in 0..99 for automatic versionCode calculation. Provide -PreleaseVersionCode=<positive-int> explicitly."
+        )
+    }
+    val computed = major.toLong() * 10000L + minor.toLong() * 100L + patch.toLong()
+    if (computed <= defaultVersionCode || computed > Int.MAX_VALUE) {
+        throw GradleException(
+            "Computed versionCode ($computed) for '$versionName' must be greater than $defaultVersionCode and fit in Int. Provide -PreleaseVersionCode=<positive-int> explicitly."
+        )
+    }
+    return computed.toInt()
+}
+
+fun parseExplicitVersionCode(raw: String, source: String): Int {
+    val parsed = raw.trim().toIntOrNull()
+    if (parsed == null || parsed <= 0) {
+        throw GradleException("Invalid versionCode '$raw' from $source. Expected a positive integer.")
+    }
+    return parsed
+}
+
+val explicitReleaseVersion = providers.gradleProperty("releaseVersion").orNull
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { normalizeReleaseVersion(it, "Gradle property 'releaseVersion'") }
+    ?: providers.gradleProperty("versionName").orNull
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { normalizeReleaseVersion(it, "Gradle property 'versionName'") }
+    ?: providers.environmentVariable("RELEASE_VERSION").orNull
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { normalizeReleaseVersion(it, "environment variable 'RELEASE_VERSION'") }
+
+val gitRefType = providers.environmentVariable("GITHUB_REF_TYPE").orNull?.trim()
+val tagReleaseVersion = if (gitRefType.isNullOrEmpty() || gitRefType.equals("tag", ignoreCase = true)) {
+    providers.environmentVariable("GITHUB_REF_NAME").orNull
+        ?.trim()
+        ?.let { refName -> tagSemverRegex.matchEntire(refName)?.groupValues?.get(1) }
+} else {
+    null
+}
+
+val resolvedReleaseVersion = explicitReleaseVersion ?: tagReleaseVersion
+val resolvedVersionName = resolvedReleaseVersion ?: defaultVersionName
+
+val explicitVersionCode = providers.gradleProperty("releaseVersionCode").orNull
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { parseExplicitVersionCode(it, "Gradle property 'releaseVersionCode'") }
+    ?: providers.gradleProperty("versionCode").orNull
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { parseExplicitVersionCode(it, "Gradle property 'versionCode'") }
+    ?: providers.environmentVariable("RELEASE_VERSION_CODE").orNull
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { parseExplicitVersionCode(it, "environment variable 'RELEASE_VERSION_CODE'") }
+    ?: providers.environmentVariable("VERSION_CODE").orNull
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { parseExplicitVersionCode(it, "environment variable 'VERSION_CODE'") }
+
+val resolvedVersionCode = explicitVersionCode
+    ?: resolvedReleaseVersion?.let { computeVersionCodeFromSemver(it) }
+    ?: defaultVersionCode
+
 android {
     namespace = "com.clashflux.android"
     compileSdk = 36
@@ -14,9 +101,9 @@ android {
         applicationId = "com.clashflux.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.5"
-        base.archivesName.set("ClashFlux-Android-v1.0.5")
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+        base.archivesName.set("ClashFlux-Android-v$resolvedVersionName")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
