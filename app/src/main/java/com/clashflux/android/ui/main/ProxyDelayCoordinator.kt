@@ -117,54 +117,60 @@ internal class ProxyDelayCoordinator(
                     }
                 }
             }
-            env.showToast("正在测试「$groupName」延迟...")
+            try {
+                env.showToast("正在测试「$groupName」延迟...")
 
-            val delayMap = mutableMapOf<String, Int>()
-            val controllerGroupDelays = env.testControllerGroupDelay(groupName)
-            controllerGroupDelays?.let { delayMap.putAll(it) }
-            if (epoch != profileEpoch.get()) return@launch
-            if (delayMap.isEmpty()) {
-                delayMap.putAll(env.nativeHealthCheckGroup(groupName))
+                val delayMap = mutableMapOf<String, Int>()
+                val controllerGroupDelays = env.testControllerGroupDelay(groupName)
+                controllerGroupDelays?.let { delayMap.putAll(it) }
                 if (epoch != profileEpoch.get()) return@launch
-            }
-            val controllerReachable = controllerGroupDelays != null ||
-                delayMap.isNotEmpty() ||
-                env.queryLiveProxies() != null
-            val allowRawTcpFallback = !controllerReachable &&
-                env.serviceState.value != ConnectionStatus.Connected
+                if (delayMap.isEmpty()) {
+                    delayMap.putAll(env.nativeHealthCheckGroup(groupName))
+                    if (epoch != profileEpoch.get()) return@launch
+                }
+                val controllerReachable = controllerGroupDelays != null ||
+                    delayMap.isNotEmpty() ||
+                    env.queryLiveProxies() != null
+                val allowRawTcpFallback = !controllerReachable &&
+                    env.serviceState.value != ConnectionStatus.Connected
 
-            val groupsSnapshot = proxyGroups.value
-            val nodesToTest = groupsSnapshot.find { it.name == groupName }?.all.orEmpty()
-            val remaining = nodesToTest.filter { node ->
-                val existing = delayMap[node.name]
-                existing == null || existing <= 0
-            }
+                val groupsSnapshot = proxyGroups.value
+                val nodesToTest = groupsSnapshot.find { it.name == groupName }?.all.orEmpty()
+                val remaining = nodesToTest.filter { node ->
+                    val existing = delayMap[node.name]
+                    existing == null || existing <= 0
+                }
 
-            if (remaining.isNotEmpty()) {
-                val semaphore = Semaphore(6)
-                coroutineScope {
-                    remaining.map { node ->
-                        async {
-                            semaphore.withPermit {
-                                node.name to measureSingleNodeDelay(
-                                    nodeName = node.name,
-                                    groupsSnapshot = groupsSnapshot,
-                                    allowRawTcpFallback = allowRawTcpFallback
-                                )
+                if (remaining.isNotEmpty()) {
+                    val semaphore = Semaphore(6)
+                    coroutineScope {
+                        remaining.map { node ->
+                            async {
+                                semaphore.withPermit {
+                                    node.name to measureSingleNodeDelay(
+                                        nodeName = node.name,
+                                        groupsSnapshot = groupsSnapshot,
+                                        allowRawTcpFallback = allowRawTcpFallback
+                                    )
+                                }
                             }
+                        }.awaitAll().forEach { (name, d) ->
+                            delayMap[name] = d
                         }
-                    }.awaitAll().forEach { (name, d) ->
-                        delayMap[name] = d
                     }
                 }
-            }
 
-            if (epoch != profileEpoch.get()) return@launch
-            resolveSubGroupDelays(nodesToTest, groupsSnapshot, delayMap)
-            applyGroupDelayResults(groupName, delayMap)
-            if (epoch == profileEpoch.get()) {
-                syncLiveGroups()
-                env.showToast("测速完成")
+                if (epoch != profileEpoch.get()) return@launch
+                resolveSubGroupDelays(nodesToTest, groupsSnapshot, delayMap)
+                applyGroupDelayResults(groupName, delayMap)
+                if (epoch == profileEpoch.get()) {
+                    syncLiveGroups()
+                    env.showToast("测速完成")
+                }
+            } finally {
+                if (epoch == profileEpoch.get()) {
+                    clearGroupTestingFlag(groupName)
+                }
             }
         }
         groupDelayJobs[groupName] = job
@@ -191,34 +197,68 @@ internal class ProxyDelayCoordinator(
                 }
             }
 
-            val allowRawTcpFallback = env.serviceState.value != ConnectionStatus.Connected
-            val delay = measureSingleNodeDelay(
-                nodeName = nodeName,
-                groupsSnapshot = proxyGroups.value,
-                allowRawTcpFallback = allowRawTcpFallback
-            )
-            if (epoch != profileEpoch.get()) return@launch
+            try {
+                val allowRawTcpFallback = env.serviceState.value != ConnectionStatus.Connected
+                val delay = measureSingleNodeDelay(
+                    nodeName = nodeName,
+                    groupsSnapshot = proxyGroups.value,
+                    allowRawTcpFallback = allowRawTcpFallback
+                )
+                if (epoch != profileEpoch.get()) return@launch
 
-            proxyGroups.update { groups ->
-                groups.map { group ->
-                    if (group.name == groupName) {
-                        group.copy(
-                            all = group.all.map { node ->
-                                if (node.name == nodeName) {
-                                    node.copy(delay = if (delay > 0) delay else -1, isTesting = false)
-                                } else {
-                                    node
+                proxyGroups.update { groups ->
+                    groups.map { group ->
+                        if (group.name == groupName) {
+                            group.copy(
+                                all = group.all.map { node ->
+                                    if (node.name == nodeName) {
+                                        node.copy(delay = if (delay > 0) delay else -1, isTesting = false)
+                                    } else {
+                                        node
+                                    }
                                 }
-                            }
-                        )
-                    } else {
-                        group
+                            )
+                        } else {
+                            group
+                        }
                     }
+                }
+            } finally {
+                if (epoch == profileEpoch.get()) {
+                    clearNodeTestingFlag(groupName, nodeName)
                 }
             }
         }
         nodeDelayJobs[key] = job
         job.invokeOnCompletion { nodeDelayJobs.remove(key, job) }
+    }
+
+    private fun clearGroupTestingFlag(groupName: String) {
+        proxyGroups.update { groups ->
+            groups.map { group ->
+                if (group.name == groupName && group.all.any { it.isTesting }) {
+                    group.copy(all = group.all.map { if (it.isTesting) it.copy(isTesting = false) else it })
+                } else {
+                    group
+                }
+            }
+        }
+    }
+
+    private fun clearNodeTestingFlag(groupName: String, nodeName: String) {
+        proxyGroups.update { groups ->
+            groups.map { group ->
+                if (group.name == groupName) {
+                    group.copy(
+                        all = group.all.map { node ->
+                            if (node.name == nodeName && node.isTesting) node.copy(isTesting = false) else node
+                        }
+                    )
+                } else {
+                    group
+                }
+            }
+        }
     }
 
     private suspend fun measureSingleNodeDelay(

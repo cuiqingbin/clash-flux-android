@@ -193,4 +193,117 @@ class MihomoCoreManagerTest {
         assertFalse(timedOut)
         assertNull(MihomoCoreManager.getLastLoadedFingerprintForTesting())
     }
+
+    @Test
+    fun tunSessionToken_preventsStaleStopFromClosingNewerTunSession() {
+        var nativeStopCalls = 0
+        val token1 = MihomoCoreManager.startTunWithToken { /* ok */ }
+        assertTrue(token1 > MihomoCoreManager.INVALID_TUN_SESSION_TOKEN)
+        assertTrue(MihomoCoreManager.isTunActiveForTesting())
+
+        val token2 = MihomoCoreManager.startTunWithToken { /* newer session */ }
+        assertTrue(token2 > token1)
+        assertEquals(token2, MihomoCoreManager.currentTunSessionTokenForTesting())
+
+        // Stale token1 must be rejected without calling nativeStop
+        assertFalse(MihomoCoreManager.stopTunWithToken(expectedToken = token1) { nativeStopCalls++ })
+        assertEquals(0, nativeStopCalls)
+        assertTrue(MihomoCoreManager.isTunActiveForTesting())
+
+        // Current token2 stops TUN cleanly
+        assertTrue(MihomoCoreManager.stopTunWithToken(expectedToken = token2) { nativeStopCalls++ })
+        assertEquals(1, nativeStopCalls)
+        assertFalse(MihomoCoreManager.isTunActiveForTesting())
+
+        // Failed start returns INVALID_TUN_SESSION_TOKEN
+        val failedToken = MihomoCoreManager.startTunWithToken {
+            throw IllegalStateException("nativeStartTun failed")
+        }
+        assertEquals(MihomoCoreManager.INVALID_TUN_SESSION_TOKEN, failedToken)
+        assertFalse(MihomoCoreManager.isTunActiveForTesting())
+    }
+
+    @Test
+    fun suspendCoreInternal_respectsInitStateDeduplicatesAndCatchesErrors() {
+        val calls = mutableListOf<Boolean>()
+
+        // Uninitialized core ignores suspend requests
+        assertFalse(
+            MihomoCoreManager.suspendCoreInternal(
+                suspend = true,
+                initialized = false,
+                nativeSuspend = { calls.add(it) }
+            )
+        )
+        assertTrue(calls.isEmpty())
+        assertFalse(MihomoCoreManager.isCoreSuspendedForTesting())
+
+        // First suspend transitions false -> true
+        assertTrue(
+            MihomoCoreManager.suspendCoreInternal(
+                suspend = true,
+                initialized = true,
+                nativeSuspend = { calls.add(it) }
+            )
+        )
+        assertEquals(listOf(true), calls)
+        assertTrue(MihomoCoreManager.isCoreSuspendedForTesting())
+
+        // Duplicate suspend(true) is deduplicated
+        assertFalse(
+            MihomoCoreManager.suspendCoreInternal(
+                suspend = true,
+                initialized = true,
+                nativeSuspend = { calls.add(it) }
+            )
+        )
+        assertEquals(listOf(true), calls)
+
+        // Exception during resume leaves state unchanged and does not throw
+        assertFalse(
+            MihomoCoreManager.suspendCoreInternal(
+                suspend = false,
+                initialized = true,
+                nativeSuspend = { throw RuntimeException("JNI error") }
+            )
+        )
+        assertTrue(MihomoCoreManager.isCoreSuspendedForTesting())
+
+        // Valid resume transitions true -> false
+        assertTrue(
+            MihomoCoreManager.suspendCoreInternal(
+                suspend = false,
+                initialized = true,
+                nativeSuspend = { calls.add(it) }
+            )
+        )
+        assertEquals(listOf(true, false), calls)
+        assertFalse(MihomoCoreManager.isCoreSuspendedForTesting())
+    }
+
+    @Test
+    fun syncGeoAssets_preservesExistingFileAndSkipsVersionWriteWhenCopyFails() {
+        val homeDir = tempFolder.newFolder("geo_home")
+        val geoipFile = File(homeDir, MihomoCoreManager.GEOIP_ASSET_NAME).apply {
+            writeText("old-geoip-bytes")
+        }
+        val geositeFile = File(homeDir, MihomoCoreManager.GEOSITE_TARGET_NAME).apply {
+            writeText("old-geosite-bytes")
+        }
+        val versionFile = File(homeDir, MihomoCoreManager.GEO_ASSETS_VERSION_FILE).apply {
+            writeText("v1")
+        }
+
+        val ok = MihomoCoreManager.syncGeoAssets(homeDir, assetVersion = "v2") { assetName ->
+            if (assetName == MihomoCoreManager.GEOSITE_ASSET_NAME) {
+                throw java.io.IOException("Simulated disk full")
+            }
+            "new-geoip-bytes".byteInputStream()
+        }
+
+        assertFalse("syncGeoAssets must return false when any asset copy fails", ok)
+        assertEquals("new-geoip-bytes", geoipFile.readText())
+        assertEquals("old-geosite-bytes", geositeFile.readText())
+        assertEquals("v1", versionFile.readText())
+    }
 }

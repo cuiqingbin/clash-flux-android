@@ -3,6 +3,7 @@ package com.clashflux.android.ui.main
 import android.app.Application
 import android.content.Context
 import android.net.Network
+import android.util.Log
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -12,6 +13,8 @@ import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.core.MihomoCoreManager
 import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.core.YamlProxyGroupParser
+import com.clashflux.android.core.awaitResponse
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.ProfileRepository
@@ -25,9 +28,13 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
@@ -85,7 +92,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun stopVpn() = ClashVpnService.stop(appContext)
         override fun restartVpn() = ClashVpnService.restart(appContext)
 
-        override suspend fun initCore() = MihomoCoreManager.initCore(appContext)
+        override suspend fun initCore() {
+            MihomoCoreManager.initCore(appContext)
+        }
         override suspend fun loadCoreConfig(path: String) = MihomoCoreManager.loadConfig(appContext, path)
         override fun lastCoreLoadError(): String? = MihomoCoreManager.lastLoadError
         override suspend fun applySettingsUpdate(settings: AppSettings): Boolean =
@@ -106,7 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         override suspend fun queryNativeGroupNames(): List<String> =
             YamlProxyGroupParser.parseGroupNamesJson(
-                runCatching { Bridge.nativeQueryGroupNames(false) }.getOrDefault("")
+                runSuspendCatching { Bridge.nativeQueryGroupNames(false) }.getOrDefault("")
             )
 
         override suspend fun queryNativeGroupSnapshot(groupName: String) =
@@ -133,6 +142,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (snapshot != null) {
                     result.putAll(snapshot.delays)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {}
             return result
         }
@@ -145,13 +156,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .head()
                     .build()
                 val client = resolveProbeClient(ClashVpnService.currentUnderlyingNetwork)
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     if (resp.isSuccessful || resp.code == 204) {
                         (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
                     } else {
                         -1
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 -1
             }
@@ -189,8 +202,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val coordinatorExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is CancellationException) return@CoroutineExceptionHandler
+        Log.e(TAG, "Uncaught coroutine exception in MainCoordinator", throwable)
+        viewModelScope.launch(Dispatchers.Main) {
+            Toast.makeText(
+                appContext,
+                "操作失败: ${throwable.message ?: "未知错误"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private val coordinator = MainCoordinator(
-        scope = viewModelScope,
+        scope = viewModelScope + coordinatorExceptionHandler,
         ioDispatcher = Dispatchers.IO,
         settingsStore = settingsRepo,
         profileStore = profileRepo,
@@ -277,4 +302,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun closeConnection(connectionId: String) = coordinator.closeConnection(connectionId)
     fun closeAllConnections() = coordinator.closeAllConnections()
     fun clearLogs() = coordinator.clearLogs()
+
+    companion object {
+        private const val TAG = "MainViewModel"
+    }
 }

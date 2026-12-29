@@ -18,8 +18,10 @@ import com.github.kr328.clash.core.bridge.TunInterface
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
@@ -28,6 +30,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -73,6 +76,7 @@ object MihomoCoreManager {
     internal const val GEOSITE_TARGET_NAME = "GeoSite.dat"
     internal const val GEO_ASSETS_VERSION_FILE = "geo_assets.version"
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
+    internal const val INVALID_TUN_SESSION_TOKEN = 0L
 
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val PLAIN_LOG_REGEX = Regex(
@@ -81,6 +85,8 @@ object MihomoCoreManager {
     )
 
     private val coreMutex = Mutex()
+    private val tunLock = Any()
+    private val suspendLock = Any()
     private val appsSyncLock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private val logSubscribed = AtomicBoolean(false)
@@ -90,6 +96,12 @@ object MihomoCoreManager {
 
     @Volatile
     private var tunActive = false
+
+    @Volatile
+    private var tunSessionToken: Long = INVALID_TUN_SESSION_TOKEN
+
+    @Volatile
+    private var coreSuspended = false
 
     internal data class LoadedConfigFingerprint(
         val canonicalPath: String,
@@ -141,7 +153,20 @@ object MihomoCoreManager {
         lastLoadedConfigPath = null
         lastLoadedFingerprint = null
         lastLoadError = null
+        synchronized(tunLock) {
+            tunActive = false
+            tunSessionToken = INVALID_TUN_SESSION_TOKEN
+        }
+        synchronized(suspendLock) {
+            coreSuspended = false
+        }
     }
+
+    internal fun isTunActiveForTesting(): Boolean = synchronized(tunLock) { tunActive }
+
+    internal fun currentTunSessionTokenForTesting(): Long = synchronized(tunLock) { tunSessionToken }
+
+    internal fun isCoreSuspendedForTesting(): Boolean = synchronized(suspendLock) { coreSuspended }
 
     private val _logEvents = MutableSharedFlow<LogEntry>(
         replay = 0,
@@ -150,10 +175,10 @@ object MihomoCoreManager {
     )
     val logEvents = _logEvents.asSharedFlow()
 
-    suspend fun initCore(context: Context) = withContext(Dispatchers.IO) {
-        if (isInitialized) return@withContext
+    suspend fun initCore(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (isInitialized) return@withContext true
         coreMutex.withLock {
-            if (isInitialized) return@withLock
+            if (isInitialized) return@withLock true
 
             val appContext = context.applicationContext
             val homeDir = File(appContext.filesDir, "clash").apply { mkdirs() }
@@ -176,9 +201,14 @@ object MihomoCoreManager {
                 syncTimeZone()
                 subscribeLogcatOnce()
                 isInitialized = true
+                lastLoadError = null
+                true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
-                lastLoadError = e.message ?: "内核初始化失败"
-                Log.e(TAG, "Bridge.nativeInit failed", e)
+                lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核初始化失败"
+                runCatching { Log.e(TAG, "Bridge.nativeInit failed", e) }
+                false
             }
         }
     }
@@ -370,6 +400,8 @@ object MihomoCoreManager {
                     return false
                 }
                 ProfileRepository.writeTextAtomic(targetFile, runtimeYaml)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastLoadedFingerprint = null
                 lastLoadError = e.message ?: "生成运行时配置失败"
@@ -481,11 +513,12 @@ object MihomoCoreManager {
         }
     }
 
-    fun startTun(vpnService: VpnService, fd: Int, ipv6Enabled: Boolean): Boolean {
-        val connectivityManager = vpnService.getSystemService(ConnectivityManager::class.java)
+    fun startTun(vpnService: VpnService, fd: Int, ipv6Enabled: Boolean): Long {
+        val serviceRef = WeakReference(vpnService)
+        val connectivityManager = vpnService.applicationContext.getSystemService(ConnectivityManager::class.java)
         val tunInterface = object : TunInterface {
             override fun markSocket(fd: Int) {
-                vpnService.protect(fd)
+                serviceRef.get()?.protect(fd)
             }
 
             override fun querySocketUid(protocol: Int, source: String, target: String): Int {
@@ -497,8 +530,8 @@ object MihomoCoreManager {
         val portal = if (ipv6Enabled) "$IPV4_PORTAL,$IPV6_PORTAL" else IPV4_PORTAL
         val dns = TUN_DNS_HIJACK_ANY
 
-        return try {
-            Log.d(TAG, "Starting TUN: fd=$fd, ipv6=$ipv6Enabled, stack=$TUN_STACK, dns=$dns")
+        return startTunWithToken {
+            runCatching { Log.d(TAG, "Starting TUN: fd=$fd, ipv6=$ipv6Enabled, stack=$TUN_STACK, dns=$dns") }
             Bridge.nativeStartTun(
                 fd = fd,
                 stack = TUN_STACK,
@@ -507,22 +540,64 @@ object MihomoCoreManager {
                 dns = dns,
                 tunInterface = tunInterface
             )
-            tunActive = true
-            true
-        } catch (e: Throwable) {
-            tunActive = false
-            Log.e(TAG, "nativeStartTun failed", e)
-            false
         }
     }
 
-    fun stopTun() {
-        if (!tunActive) return
+    internal fun startTunWithToken(nativeStart: () -> Unit): Long = synchronized(tunLock) {
+        try {
+            nativeStart()
+            tunActive = true
+            val nextToken = tunSessionToken + 1L
+            tunSessionToken = nextToken
+            nextToken
+        } catch (e: Throwable) {
+            tunActive = false
+            runCatching { Log.e(TAG, "nativeStartTun failed", e) }
+            INVALID_TUN_SESSION_TOKEN
+        }
+    }
+
+    fun stopTun(expectedToken: Long? = null): Boolean {
+        return stopTunWithToken(expectedToken) {
+            Bridge.nativeStopTun()
+        }
+    }
+
+    internal fun stopTunWithToken(
+        expectedToken: Long? = null,
+        nativeStop: () -> Unit
+    ): Boolean = synchronized(tunLock) {
+        if (!tunActive) return false
+        if (expectedToken != null && expectedToken != tunSessionToken) {
+            return false
+        }
         tunActive = false
         try {
-            Bridge.nativeStopTun()
+            nativeStop()
         } catch (e: Throwable) {
-            Log.w(TAG, "nativeStopTun failed: ${e.message}")
+            runCatching { Log.w(TAG, "nativeStopTun failed: ${e.message}") }
+        }
+        true
+    }
+
+    fun suspendCore(suspend: Boolean): Boolean {
+        return suspendCoreInternal(suspend = suspend)
+    }
+
+    internal fun suspendCoreInternal(
+        suspend: Boolean,
+        initialized: Boolean = isInitialized,
+        nativeSuspend: (Boolean) -> Unit = { Bridge.nativeSuspend(it) }
+    ): Boolean = synchronized(suspendLock) {
+        if (!initialized) return false
+        if (coreSuspended == suspend) return false
+        try {
+            nativeSuspend(suspend)
+            coreSuspended = suspend
+            true
+        } catch (e: Throwable) {
+            runCatching { Log.w(TAG, "Bridge.nativeSuspend($suspend) failed: ${e.message}") }
+            false
         }
     }
 
@@ -737,16 +812,17 @@ object MihomoCoreManager {
         return geoipOk && geositeOk
     }
 
-    private fun copyAssetIfNeeded(
+    internal fun copyAssetIfNeeded(
         assetName: String,
         destFile: File,
         overwrite: Boolean = false,
         openAsset: (String) -> InputStream
     ): Boolean {
         if (!overwrite && destFile.exists() && destFile.length() > 0L) return true
-        val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
+        val parentDir = destFile.parentFile
+        val tmpFile = File(parentDir, "${destFile.name}.${UUID.randomUUID()}.tmp")
         return try {
-            destFile.parentFile?.mkdirs()
+            parentDir?.mkdirs()
             openAsset(assetName).use { input ->
                 FileOutputStream(tmpFile).use { output ->
                     input.copyTo(output)
@@ -754,7 +830,7 @@ object MihomoCoreManager {
             }
             if (!tmpFile.exists() || tmpFile.length() == 0L) {
                 runCatching { tmpFile.delete() }
-                return destFile.exists() && destFile.length() > 0L
+                return false
             }
             try {
                 Files.move(
@@ -763,7 +839,7 @@ object MihomoCoreManager {
                     StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE
                 )
-            } catch (_: Exception) {
+            } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(
                     tmpFile.toPath(),
                     destFile.toPath(),
@@ -774,7 +850,11 @@ object MihomoCoreManager {
         } catch (e: Throwable) {
             runCatching { tmpFile.delete() }
             runCatching { Log.w(TAG, "copyAssetIfNeeded($assetName) failed: ${e.message}") }
-            destFile.exists() && destFile.length() > 0L
+            false
+        } finally {
+            if (tmpFile.exists()) {
+                runCatching { tmpFile.delete() }
+            }
         }
     }
 

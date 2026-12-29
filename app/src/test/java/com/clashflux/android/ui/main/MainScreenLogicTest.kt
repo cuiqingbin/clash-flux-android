@@ -70,4 +70,24 @@ class MainScreenLogicTest {
             )
         )
     }
+
+    @Test
+    fun resolveVpnPermissionResult_routesStartAndRestartActionsCorrectly() {
+        org.junit.Assert.assertEquals(
+            VpnPermissionOutcome.START_VPN,
+            resolveVpnPermissionResult(isGranted = true, pendingAction = PendingVpnPermissionAction.START)
+        )
+        org.junit.Assert.assertEquals(
+            VpnPermissionOutcome.CANCEL_CONNECTING,
+            resolveVpnPermissionResult(isGranted = false, pendingAction = PendingVpnPermissionAction.START)
+        )
+        org.junit.Assert.assertEquals(
+            VpnPermissionOutcome.RESTART_VPN,
+            resolveVpnPermissionResult(isGranted = true, pendingAction = PendingVpnPermissionAction.RESTART)
+        )
+        org.junit.Assert.assertEquals(
+            VpnPermissionOutcome.NONE,
+            resolveVpnPermissionResult(isGranted = false, pendingAction = PendingVpnPermissionAction.RESTART)
+        )
+    }
 }

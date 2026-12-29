@@ -186,4 +186,20 @@ class NetworkClientsTest {
         )
         assertEquals(-1, timedOut)
     }
+
+    @Test
+    fun `measureTcpConnect propagates CancellationException instead of returning -1`() = runBlocking {
+        var caughtCancellation = false
+        try {
+            NetworkClients.measureTcpConnect(
+                host = "cancelled.dns.test",
+                port = 443,
+                timeoutMs = 1000,
+                resolver = { throw kotlinx.coroutines.CancellationException("cancelled") }
+            )
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancellation = true
+        }
+        assertTrue("Expected CancellationException to propagate", caughtCancellation)
+    }
 }
