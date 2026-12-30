@@ -68,6 +68,30 @@ enum class VergeTab(val label: String, val icon: ImageVector) {
 internal const val CONNECTIONS_SUB_TAB_RECORDS = 0
 internal const val CONNECTIONS_SUB_TAB_LOGS = 1
 
+internal enum class PendingVpnPermissionAction {
+    START,
+    RESTART
+}
+
+internal enum class VpnPermissionOutcome {
+    START_VPN,
+    RESTART_VPN,
+    CANCEL_CONNECTING,
+    NONE
+}
+
+internal fun resolveVpnPermissionResult(
+    isGranted: Boolean,
+    pendingAction: PendingVpnPermissionAction?
+): VpnPermissionOutcome = when (pendingAction) {
+    PendingVpnPermissionAction.START, null -> {
+        if (isGranted) VpnPermissionOutcome.START_VPN else VpnPermissionOutcome.CANCEL_CONNECTING
+    }
+    PendingVpnPermissionAction.RESTART -> {
+        if (isGranted) VpnPermissionOutcome.RESTART_VPN else VpnPermissionOutcome.NONE
+    }
+}
+
 internal fun shouldMonitorConnections(
     isLifecycleStarted: Boolean,
     inPerAppProxyScreen: Boolean,
@@ -111,22 +135,40 @@ fun MainScreen(
         )
         viewModel.setConnectionsMonitoringActive(active)
     }
+    var pendingVpnAction by remember { mutableStateOf<PendingVpnPermissionAction?>(null) }
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.startVpnService()
+        val action = pendingVpnAction
+        pendingVpnAction = null
+        when (resolveVpnPermissionResult(result.resultCode == Activity.RESULT_OK, action)) {
+            VpnPermissionOutcome.START_VPN -> viewModel.startVpnService()
+            VpnPermissionOutcome.RESTART_VPN -> viewModel.restartVpnIfRunning()
+            VpnPermissionOutcome.CANCEL_CONNECTING -> viewModel.cancelConnecting()
+            VpnPermissionOutcome.NONE -> Unit
+        }
+    }
+
+    val requestVpnActionWithPermissionCheck = { action: PendingVpnPermissionAction ->
+        val intent = VpnService.prepare(context)
+        if (intent != null) {
+            pendingVpnAction = action
+            vpnPermissionLauncher.launch(intent)
         } else {
-            viewModel.cancelConnecting()
+            when (action) {
+                PendingVpnPermissionAction.START -> viewModel.startVpnService()
+                PendingVpnPermissionAction.RESTART -> viewModel.restartVpnIfRunning()
+            }
         }
     }
 
     val startWithVpnPermissionCheck = {
-        val intent = VpnService.prepare(context)
-        if (intent != null) {
-            vpnPermissionLauncher.launch(intent)
-        } else {
-            viewModel.startVpnService()
+        requestVpnActionWithPermissionCheck(PendingVpnPermissionAction.START)
+    }
+
+    val restartWithVpnPermissionCheck = {
+        if (viewModel.status.value == ConnectionStatus.Connected) {
+            requestVpnActionWithPermissionCheck(PendingVpnPermissionAction.RESTART)
         }
     }
 
@@ -200,6 +242,7 @@ fun MainScreen(
             if (inPerAppProxyScreen) {
                 PerAppProxyRoute(
                     viewModel = viewModel,
+                    onRestartVpn = restartWithVpnPermissionCheck,
                     onNavigateBack = { inPerAppProxyScreen = false }
                 )
             } else {
@@ -228,6 +271,7 @@ fun MainScreen(
 
                         VergeTab.Settings -> SettingsRoute(
                             viewModel = viewModel,
+                            onRestartVpn = restartWithVpnPermissionCheck,
                             onNavigateToPerAppProxy = { inPerAppProxyScreen = true }
                         )
                     }
@@ -368,6 +412,7 @@ private fun ConnectionsRoute(
 @Composable
 private fun SettingsRoute(
     viewModel: MainViewModel,
+    onRestartVpn: () -> Unit,
     onNavigateToPerAppProxy: () -> Unit
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -393,13 +438,14 @@ private fun SettingsRoute(
         onUpdateGeoDatabase = { viewModel.updateGeoDatabase() },
         onThemeModeChange = { viewModel.setThemeMode(it) },
         onDynamicColorChange = { viewModel.setDynamicColor(it) },
-        onRestartVpn = { viewModel.restartVpnIfRunning() }
+        onRestartVpn = onRestartVpn
     )
 }
 
 @Composable
 private fun PerAppProxyRoute(
     viewModel: MainViewModel,
+    onRestartVpn: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -415,7 +461,7 @@ private fun PerAppProxyRoute(
         onTogglePackage = { viewModel.togglePerAppPackage(it) },
         onSetPackages = { viewModel.setPerAppPackages(it) },
         onHideSystemAppsChange = { viewModel.setHideSystemApps(it) },
-        onRestartVpn = { viewModel.restartVpnIfRunning() },
+        onRestartVpn = onRestartVpn,
         onNavigateBack = onNavigateBack
     )
 }

@@ -8,6 +8,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
@@ -189,6 +191,8 @@ object NetworkClients {
                                 val rtt = (nowMs() - start).toInt().coerceAtLeast(1)
                                 if (cont.isActive) cont.resume(rtt)
                             }
+                        } catch (e: CancellationException) {
+                            if (cont.isActive) cont.resumeWithException(e)
                         } catch (_: Exception) {
                             if (cont.isActive) cont.resume(-1)
                         }
@@ -199,6 +203,8 @@ object NetworkClients {
                     }
                 }
             } ?: -1
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             -1
         } finally {

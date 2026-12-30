@@ -18,6 +18,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -34,6 +35,7 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
 import java.io.File
 import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -58,6 +63,7 @@ class ClashVpnService : VpnService() {
         STOP
     }
 
+    private val serviceInstanceId: Long = nextServiceInstanceId.incrementAndGet()
     private var vpnInterface: ParcelFileDescriptor? = null
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val lifecycleMutex = Mutex()
@@ -70,15 +76,21 @@ class ClashVpnService : VpnService() {
     @Volatile
     private var latestStartId: Int = 0
     @Volatile
+    private var isForegroundPromoted: Boolean = false
+    @Volatile
+    private var activeTunSessionToken: Long = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
+    @Volatile
     private var trafficPersistDirty: Boolean = false
     @Volatile
     private var lastNotifiedDnsServers: List<String> = emptyList()
     @Volatile
     private var activeIpv6Enabled: Boolean = false
+    private val isScreenInteractiveFlow = MutableStateFlow(true)
     private val packageSyncLock = Any()
     private var tickerJob: Job? = null
     private var packageSyncJob: Job? = null
     private var packageChangeReceiver: BroadcastReceiver? = null
+    private var powerStateReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     companion object {
@@ -94,6 +106,80 @@ class ClashVpnService : VpnService() {
         internal const val PACKAGE_CHANGE_SYNC_DEBOUNCE_MS = 2_000L
         /** Must match `MTU: 9000` hardcoded in embedded `libclash.so` (`cfa/native/tun/tun.go`). */
         internal const val TUN_MTU = 9000
+        internal const val REVOKED_PERMISSION_ERROR = "VPN 权限已被系统或其他应用回收，连接已断开"
+        internal const val DUP_FD_ERROR = "复制 TUN 文件描述符失败，已中止启动"
+
+        private val nextServiceInstanceId = AtomicLong(0L)
+        @Volatile
+        private var activeServiceInstanceId: Long = 0L
+        private val networkCallbackLock = Any()
+        private val activeNetworkCallbackToken = AtomicLong(0L)
+
+        internal fun isServiceInstanceActive(
+            instanceId: Long,
+            currentActiveId: Long
+        ): Boolean = instanceId != 0L && instanceId == currentActiveId
+
+        internal fun shouldStopServiceAfterTeardown(
+            stopServiceAfter: Boolean,
+            ownerToken: Long?,
+            currentToken: Long,
+            activeTransitionKind: TransitionKind?
+        ): Boolean {
+            if (!stopServiceAfter) return false
+            return if (ownerToken != null) {
+                ownerToken == currentToken
+            } else {
+                activeTransitionKind != TransitionKind.START
+            }
+        }
+
+        internal fun shouldSelfStopOnUnhandledStartCommand(
+            state: ConnectionStatus,
+            hasActiveTransitionJob: Boolean
+        ): Boolean = state == ConnectionStatus.Disconnected && !hasActiveTransitionJob
+
+        internal fun shouldStopImmediatelyOnStopCommand(
+            state: ConnectionStatus,
+            hasActiveTransitionJob: Boolean,
+            hasVpnInterface: Boolean
+        ): Boolean = state == ConnectionStatus.Disconnected && !hasActiveTransitionJob && !hasVpnInterface
+
+        internal fun isCallbackGenerationActive(
+            callbackToken: Long,
+            currentToken: Long
+        ): Boolean = callbackToken == currentToken
+
+        internal fun shouldNotifyDnsClearedOnLost(previousDns: List<String>): Boolean =
+            previousDns.isNotEmpty()
+
+        internal fun shouldQueryLinkPropertiesOnCapabilitiesChanged(
+            currentHandle: Long?,
+            callbackHandle: Long
+        ): Boolean = currentHandle == null || currentHandle != callbackHandle
+
+        internal fun shouldBindNetworkOnLinkPropertiesChanged(
+            hasInternet: Boolean,
+            isNotVpn: Boolean
+        ): Boolean = hasInternet && isNotVpn
+
+        internal fun shouldPollTraffic(
+            state: ConnectionStatus,
+            isScreenInteractive: Boolean,
+            hasUiSubscribers: Boolean
+        ): Boolean = state == ConnectionStatus.Connected && isScreenInteractive && hasUiSubscribers
+
+        internal fun shouldSuspendCoreForPowerState(
+            isVpnConnected: Boolean,
+            isDeviceIdleMode: Boolean
+        ): Boolean = isVpnConnected && isDeviceIdleMode
+
+        internal fun duplicateTunFdOrNull(dupAndDetach: () -> Int): Int? =
+            try {
+                dupAndDetach()
+            } catch (_: Exception) {
+                null
+            }
 
         internal fun schedulePackageSync(
             scope: CoroutineScope,
@@ -210,10 +296,11 @@ class ClashVpnService : VpnService() {
             hasInternet: Boolean,
             isNotVpn: Boolean,
             isValidated: Boolean,
-            hasExistingDifferentNetwork: Boolean
+            hasExistingDifferentNetwork: Boolean,
+            isDefaultNetworkCallback: Boolean = true
         ): Boolean {
             if (!hasInternet || !isNotVpn) return false
-            if (hasExistingDifferentNetwork && !isValidated) return false
+            if (!isDefaultNetworkCallback && hasExistingDifferentNetwork && !isValidated) return false
             return true
         }
 
@@ -332,7 +419,9 @@ class ClashVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeServiceInstanceId = serviceInstanceId
         hasActiveServiceInstance = true
+        isScreenInteractiveFlow.value = getSystemService(PowerManager::class.java)?.isInteractive ?: true
         ensureTotalTrafficLoaded(applicationContext)
         createNotificationChannel()
     }
@@ -340,9 +429,18 @@ class ClashVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
-            ACTION_START, SERVICE_INTERFACE -> enqueueStartOrRestart(restartExisting = false)
-            ACTION_RESTART -> enqueueStartOrRestart(restartExisting = true)
-            ACTION_STOP -> enqueueStop()
+            ACTION_START, SERVICE_INTERFACE -> enqueueStartOrRestart(restartExisting = false, startId = startId)
+            ACTION_RESTART -> enqueueStartOrRestart(restartExisting = true, startId = startId)
+            ACTION_STOP -> enqueueStop(stopStartId = startId)
+            else -> {
+                if (shouldSelfStopOnUnhandledStartCommand(_serviceState.value, transitionJob?.isActive == true)) {
+                    if (isForegroundPromoted) {
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        isForegroundPromoted = false
+                    }
+                    stopSelfResult(startId)
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -358,9 +456,10 @@ class ClashVpnService : VpnService() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        isForegroundPromoted = true
     }
 
-    private fun enqueueStartOrRestart(restartExisting: Boolean) {
+    private fun enqueueStartOrRestart(restartExisting: Boolean, startId: Int = latestStartId) {
         val currentState = _serviceState.value
         if (shouldIgnoreDuplicateStart(restartExisting, currentState, activeTransitionKind, transitionJob?.isActive == true)) {
             if (currentState == ConnectionStatus.Connected) {
@@ -386,9 +485,13 @@ class ClashVpnService : VpnService() {
             updateServiceState(ConnectionStatus.Connecting)
             lifecycleMutex.withLock {
                 if (restartExisting || _isRunning.value || vpnInterface != null) {
-                    teardownVpnLocked(stopServiceAfter = false, targetState = ConnectionStatus.Connecting)
+                    teardownVpnLocked(
+                        stopServiceAfter = false,
+                        targetState = ConnectionStatus.Connecting,
+                        ownerToken = token
+                    )
                 }
-                startVpnLocked()
+                startVpnLocked(ownerToken = token, startStartId = startId)
             }
         }
         transitionJob = nextJob
@@ -399,8 +502,27 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private fun enqueueStop() {
-        val stopStartId = latestStartId
+    private fun enqueueStop(stopStartId: Int = latestStartId) {
+        if (shouldStopImmediatelyOnStopCommand(
+                state = _serviceState.value,
+                hasActiveTransitionJob = transitionJob?.isActive == true,
+                hasVpnInterface = vpnInterface != null
+            )
+        ) {
+            ++transitionToken
+            activeTransitionKind = null
+            if (isForegroundPromoted) {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                isForegroundPromoted = false
+            }
+            if (stopStartId > 0) {
+                stopSelfResult(stopStartId)
+            } else {
+                stopSelf()
+            }
+            return
+        }
+
         val token = ++transitionToken
         activeTransitionKind = TransitionKind.STOP
         if (_serviceState.value != ConnectionStatus.Disconnected || transitionJob?.isActive == true) {
@@ -410,12 +532,13 @@ class ClashVpnService : VpnService() {
         val previousJob = transitionJob
         previousJob?.cancel()
         val nextJob = serviceScope.launch {
-            runCatching { previousJob?.join() }
+            previousJob?.join()
             lifecycleMutex.withLock {
                 teardownVpnLocked(
                     stopServiceAfter = true,
                     targetState = ConnectionStatus.Disconnected,
-                    stopStartId = stopStartId
+                    stopStartId = stopStartId,
+                    ownerToken = token
                 )
             }
         }
@@ -427,10 +550,20 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private suspend fun startVpnLocked() {
+    private suspend fun startVpnLocked(ownerToken: Long, startStartId: Int) {
         try {
             val appContext = applicationContext
-            MihomoCoreManager.initCore(appContext)
+            val coreInitialized = MihomoCoreManager.initCore(appContext)
+            if (!coreInitialized) {
+                _lastError.value = MihomoCoreManager.lastLoadError ?: "内核初始化失败"
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
+                return
+            }
             MihomoCoreManager.syncTimeZone()
             registerPackageChangeReceiver()
             scheduleInstalledAppsSync(delayMs = 0L)
@@ -438,7 +571,12 @@ class ClashVpnService : VpnService() {
             val resolvedProfile = resolveActiveProfileConfig(appContext)
             if (resolvedProfile == null) {
                 _lastError.value = "未找到可用配置，请先导入订阅"
-                teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
                 return
             }
             val (profileId, configToLoad) = resolvedProfile
@@ -446,7 +584,12 @@ class ClashVpnService : VpnService() {
             val loaded = MihomoCoreManager.loadConfig(appContext, configToLoad.absolutePath)
             if (!loaded) {
                 _lastError.value = "配置加载失败，请检查节点或 YAML 格式"
-                teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
                 return
             }
 
@@ -461,26 +604,42 @@ class ClashVpnService : VpnService() {
             if (pfd == null) {
                 _lastError.value = "VPN 权限未授予或系统拒绝建立隧道"
                 Log.e(TAG, "VpnBuilder.establish() returned null")
-                teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
                 return
             }
             vpnInterface = pfd
 
-            val (tunFd, ownsDupFd) = try {
-                pfd.dup().detachFd() to true
-            } catch (_: Exception) {
-                pfd.fd to false
-            }
-
-            val tunStarted = MihomoCoreManager.startTun(this@ClashVpnService, tunFd, settings.ipv6Enabled)
-            if (!tunStarted) {
-                if (ownsDupFd) {
-                    runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
-                }
-                _lastError.value = "启动内核 TUN 隧道失败"
-                teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
+            val tunFd = duplicateTunFdOrNull { pfd.dup().detachFd() }
+            if (tunFd == null) {
+                Log.e(TAG, "Failed to duplicate TUN file descriptor; aborting VPN start")
+                _lastError.value = DUP_FD_ERROR
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
                 return
             }
+
+            val tunToken = MihomoCoreManager.startTun(this@ClashVpnService, tunFd, settings.ipv6Enabled)
+            if (tunToken == MihomoCoreManager.INVALID_TUN_SESSION_TOKEN) {
+                runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
+                _lastError.value = "启动内核 TUN 隧道失败"
+                teardownVpnLocked(
+                    stopServiceAfter = true,
+                    targetState = ConnectionStatus.Disconnected,
+                    stopStartId = startStartId,
+                    ownerToken = ownerToken
+                )
+                return
+            }
+            activeTunSessionToken = tunToken
 
             val (baseUp, baseDown) = MihomoCoreManager.queryTotalTraffic()
             sessionBaselineUp = baseUp
@@ -491,6 +650,7 @@ class ClashVpnService : VpnService() {
             _currentSpeed.value = TrafficStats(0, 0)
 
             registerUnderlyingNetworkCallback(initialPhysicalNetwork)
+            registerPowerStateReceiver()
             _appliedRouteSnapshot.value = VpnRouteSnapshot(
                 perAppMode = settings.perAppMode,
                 perAppPackages = settings.perAppPackages,
@@ -498,16 +658,26 @@ class ClashVpnService : VpnService() {
                 bypassLan = settings.bypassLan
             )
             updateServiceState(ConnectionStatus.Connected)
+            syncCoreSuspendWithPowerManager()
             updateForegroundNotification("正在运行", "已连接代理服务器")
             ClashTileService.requestTileUpdate(this@ClashVpnService)
             startTrafficAndDurationTicker()
         } catch (e: CancellationException) {
-            teardownVpnLocked(stopServiceAfter = false, targetState = _serviceState.value)
+            teardownVpnLocked(
+                stopServiceAfter = false,
+                targetState = _serviceState.value,
+                ownerToken = ownerToken
+            )
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "startVpn failed", e)
             _lastError.value = "启动失败: ${e.message ?: "未知错误"}"
-            teardownVpnLocked(stopServiceAfter = true, targetState = ConnectionStatus.Disconnected)
+            teardownVpnLocked(
+                stopServiceAfter = true,
+                targetState = ConnectionStatus.Disconnected,
+                stopStartId = startStartId,
+                ownerToken = ownerToken
+            )
         }
     }
 
@@ -618,80 +788,203 @@ class ClashVpnService : VpnService() {
     private fun registerUnderlyingNetworkCallback(initialPhysicalNetwork: Network?) {
         unregisterUnderlyingNetworkCallback()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        initialPhysicalNetwork?.let { syncUnderlyingNetworkAndDns(cm, it, closeStaleOnSwitch = false) }
+        val callbackToken = synchronized(networkCallbackLock) {
+            activeNetworkCallbackToken.incrementAndGet()
+        }
+        var isDefaultCallbackMode = true
+
+        initialPhysicalNetwork?.let { network ->
+            val initialLinkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
+            synchronized(networkCallbackLock) {
+                if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    syncUnderlyingNetworkAndDnsLocked(
+                        network = network,
+                        linkProperties = initialLinkProperties,
+                        closeStaleOnSwitch = false
+                    )
+                }
+            }
+        }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
                 val caps = cm.getNetworkCapabilities(network) ?: return
-                if (shouldAcceptNetwork(network, caps)) {
-                    syncUnderlyingNetworkAndDns(cm, network, closeStaleOnSwitch = true)
+                val accepted = synchronized(networkCallbackLock) {
+                    isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get()) &&
+                        shouldAcceptNetworkLocked(network, caps, isDefaultCallbackMode)
+                }
+                if (!accepted) return
+                val linkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                val shouldCloseStale = synchronized(networkCallbackLock) {
+                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                        false
+                    } else {
+                        syncUnderlyingNetworkAndDnsLocked(
+                            network = network,
+                            linkProperties = linkProperties,
+                            closeStaleOnSwitch = true
+                        )
+                    }
+                }
+                if (shouldCloseStale) {
+                    dispatchCloseAllConnections(callbackToken)
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                if (shouldAcceptNetwork(network, networkCapabilities)) {
-                    syncUnderlyingNetworkAndDns(cm, network, closeStaleOnSwitch = true)
+                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                val shouldSwitchAndQuery = synchronized(networkCallbackLock) {
+                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                        return@synchronized false
+                    }
+                    if (!shouldAcceptNetworkLocked(network, networkCapabilities, isDefaultCallbackMode)) {
+                        return@synchronized false
+                    }
+                    shouldQueryLinkPropertiesOnCapabilitiesChanged(
+                        currentHandle = currentUnderlyingNetwork?.networkHandle,
+                        callbackHandle = network.networkHandle
+                    )
+                }
+                if (!shouldSwitchAndQuery) return
+
+                val linkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                val shouldCloseStale = synchronized(networkCallbackLock) {
+                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                        false
+                    } else {
+                        syncUnderlyingNetworkAndDnsLocked(
+                            network = network,
+                            linkProperties = linkProperties,
+                            closeStaleOnSwitch = true
+                        )
+                    }
+                }
+                if (shouldCloseStale) {
+                    dispatchCloseAllConnections(callbackToken)
                 }
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (currentUnderlyingNetwork == null || currentUnderlyingNetwork == network) {
-                    updateUnderlyingDns(linkProperties)
+                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                val needsCapabilityValidation = synchronized(networkCallbackLock) {
+                    isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get()) &&
+                        currentUnderlyingNetwork == null
+                }
+                val caps = if (needsCapabilityValidation) {
+                    cm.getNetworkCapabilities(network)
+                } else {
+                    null
+                }
+                synchronized(networkCallbackLock) {
+                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                    val current = currentUnderlyingNetwork
+                    if (current == null) {
+                        val valid = caps != null && shouldBindNetworkOnLinkPropertiesChanged(
+                            hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                            isNotVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        )
+                        if (!valid) return
+                        currentUnderlyingNetwork = network
+                        if (shouldManageUnderlyingNetworksExplicitly()) {
+                            runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                        }
+                        updateUnderlyingDnsLocked(linkProperties)
+                    } else if (current == network) {
+                        updateUnderlyingDnsLocked(linkProperties)
+                    }
                 }
             }
 
             override fun onLost(network: Network) {
-                val current = currentUnderlyingNetwork
-                if (shouldClearUnderlyingNetwork(current?.networkHandle, network.networkHandle)) {
-                    currentUnderlyingNetwork = null
-                    lastNotifiedDnsServers = emptyList()
-                    if (shouldManageUnderlyingNetworksExplicitly()) {
-                        runCatching { setUnderlyingNetworks(null) }
+                val shouldCloseStale = synchronized(networkCallbackLock) {
+                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                        return@synchronized false
                     }
-                    serviceScope.launch {
-                        MihomoControllerClient.closeAllConnections()
+                    val current = currentUnderlyingNetwork
+                    if (shouldClearUnderlyingNetwork(current?.networkHandle, network.networkHandle)) {
+                        val hadDns = shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers)
+                        currentUnderlyingNetwork = null
+                        lastNotifiedDnsServers = emptyList()
+                        if (shouldManageUnderlyingNetworksExplicitly()) {
+                            runCatching { setUnderlyingNetworks(null) }
+                        }
+                        if (hadDns) {
+                            MihomoCoreManager.notifyDnsChanged(emptyList())
+                        }
+                        true
+                    } else {
+                        false
                     }
+                }
+                if (shouldCloseStale) {
+                    dispatchCloseAllConnections(callbackToken)
                 }
             }
         }
 
         runCatching {
             // Because this app is excluded from the VPN, the default network callback tracks
-            // Android's single active physical network (Wi-Fi / primary 5G SIM) rather than
-            // letting secondary or unvalidated interfaces hijack underlying VPN routing.
+            // Android's single active physical network (Wi-Fi / primary 5G SIM) even in restricted
+            // environments where NET_CAPABILITY_VALIDATED may be absent.
             cm.registerDefaultNetworkCallback(callback)
-            networkCallback = callback
+            synchronized(networkCallbackLock) {
+                if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    networkCallback = callback
+                } else {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                }
+            }
         }.onFailure { e ->
-            Log.w(TAG, "registerDefaultNetworkCallback failed, falling back to validated request: ${e.message}")
+            Log.w(TAG, "registerDefaultNetworkCallback failed, falling back to non-VPN internet request: ${e.message}")
+            isDefaultCallbackMode = false
             val fallbackRequest = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 .build()
             runCatching {
                 cm.registerNetworkCallback(fallbackRequest, callback)
-                networkCallback = callback
+                synchronized(networkCallbackLock) {
+                    if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                        networkCallback = callback
+                    } else {
+                        runCatching { cm.unregisterNetworkCallback(callback) }
+                    }
+                }
             }.onFailure { fallbackErr ->
                 Log.w(TAG, "Fallback registerNetworkCallback failed: ${fallbackErr.message}")
             }
         }
     }
 
-    private fun shouldAcceptNetwork(network: Network, caps: NetworkCapabilities): Boolean {
+    private fun dispatchCloseAllConnections(callbackToken: Long) {
+        if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+        serviceScope.launch {
+            if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return@launch
+            MihomoControllerClient.closeAllConnections()
+        }
+    }
+
+    private fun shouldAcceptNetworkLocked(
+        network: Network,
+        caps: NetworkCapabilities,
+        isDefaultNetworkCallback: Boolean
+    ): Boolean {
         val current = currentUnderlyingNetwork
         return shouldAcceptUnderlyingCandidate(
             hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
             isNotVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
             isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-            hasExistingDifferentNetwork = current != null && current != network
+            hasExistingDifferentNetwork = current != null && current != network,
+            isDefaultNetworkCallback = isDefaultNetworkCallback
         )
     }
 
-    private fun syncUnderlyingNetworkAndDns(
-        cm: ConnectivityManager,
+    private fun syncUnderlyingNetworkAndDnsLocked(
         network: Network,
+        linkProperties: LinkProperties?,
         closeStaleOnSwitch: Boolean
-    ) {
+    ): Boolean {
         val previous = currentUnderlyingNetwork
         val switched = previous != network
         if (switched) {
@@ -700,15 +993,11 @@ class ClashVpnService : VpnService() {
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
             }
         }
-        cm.getLinkProperties(network)?.let { updateUnderlyingDns(it) }
-        if (closeStaleOnSwitch && previous != null && switched) {
-            serviceScope.launch {
-                MihomoControllerClient.closeAllConnections()
-            }
-        }
+        linkProperties?.let { updateUnderlyingDnsLocked(it) }
+        return closeStaleOnSwitch && previous != null && switched
     }
 
-    private fun updateUnderlyingDns(linkProperties: LinkProperties) {
+    private fun updateUnderlyingDnsLocked(linkProperties: LinkProperties) {
         val dnsList = sanitizeUnderlyingDnsServers(
             rawAddresses = linkProperties.dnsServers.mapNotNull { it.hostAddress },
             ipv6Enabled = activeIpv6Enabled
@@ -719,13 +1008,72 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private fun unregisterUnderlyingNetworkCallback() {
-        currentUnderlyingNetwork = null
-        lastNotifiedDnsServers = emptyList()
-        val cb = networkCallback ?: return
-        networkCallback = null
+    private fun unregisterUnderlyingNetworkCallback(
+        clearGlobalState: Boolean = isServiceInstanceActive(serviceInstanceId, activeServiceInstanceId)
+    ) {
+        val cb = synchronized(networkCallbackLock) {
+            if (clearGlobalState) {
+                activeNetworkCallbackToken.incrementAndGet()
+                currentUnderlyingNetwork = null
+                lastNotifiedDnsServers = emptyList()
+            }
+            val existing = networkCallback
+            networkCallback = null
+            existing
+        } ?: return
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun registerPowerStateReceiver() {
+        if (powerStateReceiver != null) return
+        val pm = getSystemService(PowerManager::class.java)
+        isScreenInteractiveFlow.value = pm?.isInteractive ?: true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        isScreenInteractiveFlow.value = false
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        isScreenInteractiveFlow.value = true
+                        val isIdle = getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+                        if (!isIdle && _serviceState.value == ConnectionStatus.Connected) {
+                            MihomoCoreManager.suspendCore(false)
+                        }
+                    }
+                    PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                        syncCoreSuspendWithPowerManager()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            powerStateReceiver = receiver
+        }.onFailure { e ->
+            Log.w(TAG, "registerPowerStateReceiver failed: ${e.message}")
+        }
+    }
+
+    private fun unregisterPowerStateReceiver() {
+        val receiver = powerStateReceiver ?: return
+        powerStateReceiver = null
+        runCatching { unregisterReceiver(receiver) }
+    }
+
+    private fun syncCoreSuspendWithPowerManager() {
+        val isIdle = getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+        val shouldSuspend = shouldSuspendCoreForPowerState(
+            isVpnConnected = _serviceState.value == ConnectionStatus.Connected,
+            isDeviceIdleMode = isIdle
+        )
+        MihomoCoreManager.suspendCore(shouldSuspend)
     }
 
     private fun scheduleInstalledAppsSync(delayMs: Long = 0L) {
@@ -870,51 +1218,111 @@ class ClashVpnService : VpnService() {
         return now
     }
 
+    private fun syncTrafficSnapshot(
+        includeInstantSpeed: Boolean,
+        forceFlush: Boolean,
+        lastPersistElapsedMs: Long
+    ): Long {
+        if (connectedAtRealtime > 0L) {
+            val elapsedSec = ((SystemClock.elapsedRealtime() - connectedAtRealtime) / 1000L).coerceAtLeast(0L)
+            _connectedDurationSeconds.value = elapsedSec
+        }
+
+        val (realUp, realDown) = if (includeInstantSpeed) {
+            MihomoCoreManager.queryTraffic()
+        } else {
+            0L to 0L
+        }
+        val (coreTotalUp, coreTotalDown) = MihomoCoreManager.queryTotalTraffic()
+        val stats = TrafficStats(up = realUp, down = realDown)
+        if (includeInstantSpeed) {
+            _currentSpeed.value = stats
+        }
+
+        if (coreTotalUp < sessionBaselineUp) sessionBaselineUp = 0L
+        if (coreTotalDown < sessionBaselineDown) sessionBaselineDown = 0L
+
+        val prevSession = _sessionTraffic.value
+        val coreSessionUp = (coreTotalUp - sessionBaselineUp).coerceAtLeast(0L)
+        val coreSessionDown = (coreTotalDown - sessionBaselineDown).coerceAtLeast(0L)
+        val newSessionUp = maxOf(prevSession.up + realUp, coreSessionUp)
+        val newSessionDown = maxOf(prevSession.down + realDown, coreSessionDown)
+        val deltaUp = (newSessionUp - prevSession.up).coerceAtLeast(0L)
+        val deltaDown = (newSessionDown - prevSession.down).coerceAtLeast(0L)
+
+        _sessionTraffic.value = TrafficStats(up = newSessionUp, down = newSessionDown)
+
+        var updatedPersistElapsed = lastPersistElapsedMs
+        if (deltaUp > 0L || deltaDown > 0L) {
+            _totalTraffic.update { oldTotal ->
+                TrafficStats(
+                    up = maxOf(oldTotal.up + deltaUp, newSessionUp),
+                    down = maxOf(oldTotal.down + deltaDown, newSessionDown)
+                )
+            }
+            trafficPersistDirty = true
+        }
+
+        if (trafficPersistDirty) {
+            updatedPersistElapsed = persistTotalTraffic(
+                forceFlush = forceFlush,
+                lastPersistElapsedMs = updatedPersistElapsed
+            )
+        }
+
+        if (includeInstantSpeed) {
+            _speedHistory.update { old ->
+                (old.drop(1) + stats).takeLast(25)
+            }
+        }
+        return updatedPersistElapsed
+    }
+
     private fun startTrafficAndDurationTicker() {
         tickerJob?.cancel()
+        val hasTrafficUiSubscribers = combine(
+            _currentSpeed.subscriptionCount,
+            _sessionTraffic.subscriptionCount,
+            _totalTraffic.subscriptionCount,
+            _connectedDurationSeconds.subscriptionCount,
+            _speedHistory.subscriptionCount
+        ) { counts ->
+            counts.any { it > 0 }
+        }.distinctUntilChanged()
+
         tickerJob = serviceScope.launch {
             var lastPersistElapsed = SystemClock.elapsedRealtime()
-            while (isActive && _serviceState.value == ConnectionStatus.Connected) {
-                delay(1000)
-                if (_serviceState.value != ConnectionStatus.Connected) break
-
-                val elapsedSec = ((SystemClock.elapsedRealtime() - connectedAtRealtime) / 1000L).coerceAtLeast(0L)
-                _connectedDurationSeconds.value = elapsedSec
-
-                val (realUp, realDown) = MihomoCoreManager.queryTraffic()
-                val (coreTotalUp, coreTotalDown) = MihomoCoreManager.queryTotalTraffic()
-                val stats = TrafficStats(up = realUp, down = realDown)
-                _currentSpeed.value = stats
-
-                if (coreTotalUp < sessionBaselineUp) sessionBaselineUp = 0L
-                if (coreTotalDown < sessionBaselineDown) sessionBaselineDown = 0L
-
-                val prevSession = _sessionTraffic.value
-                val coreSessionUp = (coreTotalUp - sessionBaselineUp).coerceAtLeast(0L)
-                val coreSessionDown = (coreTotalDown - sessionBaselineDown).coerceAtLeast(0L)
-                val newSessionUp = maxOf(prevSession.up + realUp, coreSessionUp)
-                val newSessionDown = maxOf(prevSession.down + realDown, coreSessionDown)
-                val deltaUp = (newSessionUp - prevSession.up).coerceAtLeast(0L)
-                val deltaDown = (newSessionDown - prevSession.down).coerceAtLeast(0L)
-
-                _sessionTraffic.value = TrafficStats(up = newSessionUp, down = newSessionDown)
-
-                if (deltaUp > 0L || deltaDown > 0L) {
-                    _totalTraffic.update { oldTotal ->
-                        TrafficStats(
-                            up = maxOf(oldTotal.up + deltaUp, newSessionUp),
-                            down = maxOf(oldTotal.down + deltaDown, newSessionDown)
+            combine(
+                _serviceState,
+                isScreenInteractiveFlow,
+                hasTrafficUiSubscribers
+            ) { state, screenInteractive, hasSubscribers ->
+                shouldPollTraffic(state, screenInteractive, hasSubscribers)
+            }.distinctUntilChanged().collectLatest { shouldPoll ->
+                if (!shouldPoll) {
+                    if (_serviceState.value == ConnectionStatus.Connected) {
+                        lastPersistElapsed = syncTrafficSnapshot(
+                            includeInstantSpeed = false,
+                            forceFlush = true,
+                            lastPersistElapsedMs = lastPersistElapsed
                         )
                     }
-                    trafficPersistDirty = true
-                    lastPersistElapsed = persistTotalTraffic(
+                    return@collectLatest
+                }
+
+                lastPersistElapsed = syncTrafficSnapshot(
+                    includeInstantSpeed = false,
+                    forceFlush = false,
+                    lastPersistElapsedMs = lastPersistElapsed
+                )
+                while (isActive && _serviceState.value == ConnectionStatus.Connected) {
+                    delay(1000)
+                    if (_serviceState.value != ConnectionStatus.Connected) break
+                    lastPersistElapsed = syncTrafficSnapshot(
+                        includeInstantSpeed = true,
                         forceFlush = false,
                         lastPersistElapsedMs = lastPersistElapsed
                     )
-                }
-
-                _speedHistory.update { old ->
-                    (old.drop(1) + stats).takeLast(25)
                 }
             }
         }
@@ -923,32 +1331,58 @@ class ClashVpnService : VpnService() {
     private fun teardownVpnLocked(
         stopServiceAfter: Boolean,
         targetState: ConnectionStatus = ConnectionStatus.Disconnected,
-        stopStartId: Int? = null
+        stopStartId: Int? = null,
+        ownerToken: Long? = null
     ) {
+        val isCurrentActiveInstance = isServiceInstanceActive(serviceInstanceId, activeServiceInstanceId)
         tickerJob?.cancel()
         tickerJob = null
-        persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
-        unregisterUnderlyingNetworkCallback()
-        unregisterPackageChangeReceiver()
+        val tokenToStop = activeTunSessionToken
+        activeTunSessionToken = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
+        val hadActiveTun = tokenToStop != MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
 
-        val wasActive = _isRunning.value || vpnInterface != null
-        if (targetState == ConnectionStatus.Disconnected) {
-            _appliedRouteSnapshot.value = null
+        if (isCurrentActiveInstance && (_isRunning.value || hadActiveTun)) {
+            syncTrafficSnapshot(
+                includeInstantSpeed = false,
+                forceFlush = true,
+                lastPersistElapsedMs = 0L
+            )
+        } else {
+            persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
         }
-        updateServiceState(targetState)
-        val zero = TrafficStats(0, 0)
-        _currentSpeed.value = zero
-        _connectedDurationSeconds.value = 0L
-        ClashTileService.requestTileUpdate(this)
+        unregisterUnderlyingNetworkCallback(clearGlobalState = isCurrentActiveInstance)
+        unregisterPackageChangeReceiver()
+        unregisterPowerStateReceiver()
 
-        if (wasActive) {
-            MihomoCoreManager.stopTun()
+        if (isCurrentActiveInstance) {
+            MihomoCoreManager.suspendCore(false)
+            if (targetState == ConnectionStatus.Disconnected) {
+                _appliedRouteSnapshot.value = null
+            }
+            updateServiceState(targetState)
+            val zero = TrafficStats(0, 0)
+            _currentSpeed.value = zero
+            _connectedDurationSeconds.value = 0L
+            ClashTileService.requestTileUpdate(this)
+        }
+
+        if (hadActiveTun) {
+            MihomoCoreManager.stopTun(expectedToken = tokenToStop)
+        }
+        if (vpnInterface != null) {
             runCatching { vpnInterface?.close() }
             vpnInterface = null
         }
 
-        if (stopServiceAfter && activeTransitionKind != TransitionKind.START) {
+        if (shouldStopServiceAfterTeardown(
+                stopServiceAfter = stopServiceAfter,
+                ownerToken = ownerToken,
+                currentToken = transitionToken,
+                activeTransitionKind = activeTransitionKind
+            )
+        ) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            isForegroundPromoted = false
             val effectiveStartId = stopStartId ?: latestStartId
             if (effectiveStartId > 0) {
                 stopSelfResult(effectiveStartId)
@@ -1001,35 +1435,56 @@ class ClashVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        enqueueStop()
-        super.onRevoke()
+        _lastError.value = REVOKED_PERMISSION_ERROR
+        enqueueStop(stopStartId = latestStartId)
     }
 
     override fun onDestroy() {
-        hasActiveServiceInstance = false
+        isForegroundPromoted = false
+        val isCurrentActiveInstance = isServiceInstanceActive(serviceInstanceId, activeServiceInstanceId)
         val pendingJob = transitionJob
         pendingJob?.cancel()
         tickerJob?.cancel()
         tickerJob = null
-        persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
-        unregisterUnderlyingNetworkCallback()
-        unregisterPackageChangeReceiver()
 
+        val tokenToStop = activeTunSessionToken
+        activeTunSessionToken = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
+        val hadActiveTun = tokenToStop != MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
         val lingeringInterface = vpnInterface
         vpnInterface = null
-        val wasRunning = _isRunning.value
-        _appliedRouteSnapshot.value = null
-        updateServiceState(ConnectionStatus.Disconnected)
-        _currentSpeed.value = TrafficStats(0, 0)
-        _connectedDurationSeconds.value = 0L
-        ClashTileService.requestTileUpdate(this)
 
-        val needsNativeCleanup = wasRunning || lingeringInterface != null || pendingJob?.isActive == true
+        if (isCurrentActiveInstance && (_isRunning.value || hadActiveTun)) {
+            syncTrafficSnapshot(
+                includeInstantSpeed = false,
+                forceFlush = true,
+                lastPersistElapsedMs = 0L
+            )
+        } else {
+            persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+        }
+
+        unregisterUnderlyingNetworkCallback(clearGlobalState = isCurrentActiveInstance)
+        unregisterPackageChangeReceiver()
+        unregisterPowerStateReceiver()
+
+        if (isCurrentActiveInstance) {
+            hasActiveServiceInstance = false
+            MihomoCoreManager.suspendCore(false)
+            _appliedRouteSnapshot.value = null
+            updateServiceState(ConnectionStatus.Disconnected)
+            _currentSpeed.value = TrafficStats(0, 0)
+            _connectedDurationSeconds.value = 0L
+            ClashTileService.requestTileUpdate(this)
+        }
+
+        val needsNativeCleanup = hadActiveTun || lingeringInterface != null || pendingJob?.isActive == true
         if (needsNativeCleanup) {
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { pendingJob?.join() }
                 lifecycleMutex.withLock {
-                    MihomoCoreManager.stopTun()
+                    if (hadActiveTun) {
+                        MihomoCoreManager.stopTun(expectedToken = tokenToStop)
+                    }
                     runCatching { lingeringInterface?.close() }
                 }
                 serviceScope.cancel()

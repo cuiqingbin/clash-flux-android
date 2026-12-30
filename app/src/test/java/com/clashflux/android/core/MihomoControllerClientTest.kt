@@ -3,7 +3,13 @@ package com.clashflux.android.core
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -15,6 +21,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -145,7 +152,7 @@ class MihomoControllerClientTest {
     }
 
     @Test
-    fun `executeProxyDelayRequest distinguishes Success ProbeFailed ControllerUnreachable and Cancellation`() {
+    fun `executeProxyDelayRequest distinguishes Success ProbeFailed ControllerUnreachable and Cancellation`() = runBlocking {
         val request = Request.Builder()
             .url("${MihomoControllerClient.BASE_URL}/proxies/HK-01/delay?timeout=5000&url=https://www.gstatic.com/generate_204")
             .get()
@@ -222,15 +229,85 @@ class MihomoControllerClientTest {
             )
         )
 
-        // CancellationException must not be swallowed
-        try {
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { throw CancellationException("Cancelled probe") }
-            )
-            fail("Expected CancellationException to be rethrown")
-        } catch (_: CancellationException) {
-            // Expected
+        // Coroutine cancellation must propagate CancellationException and cancel OkHttp Call
+        val probeStarted = CountDownLatch(1)
+        val probeCallCanceled = AtomicBoolean(false)
+        val hangingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                probeStarted.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (chain.call().isCanceled()) {
+                    probeCallCanceled.set(true)
+                    throw IOException("Canceled")
+                }
+                jsonResponse(chain.request(), 200, """{"delay":50}""")
+            }
+            .build()
+        var caughtCancellation = false
+        val probeJob = launch(Dispatchers.IO) {
+            try {
+                MihomoControllerClient.executeProxyDelayRequest(request, hangingClient)
+            } catch (e: CancellationException) {
+                caughtCancellation = true
+                throw e
+            }
         }
+        assertTrue("Probe should start", probeStarted.await(2, TimeUnit.SECONDS))
+        probeJob.cancel()
+        probeJob.join()
+        assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+        val cancelWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!probeCallCanceled.get() && System.nanoTime() < cancelWaitDeadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Expected underlying OkHttp Call to be cancelled", probeCallCanceled.get())
+    }
+
+    @Test
+    fun `controller suspend requests cancel underlying OkHttp call when coroutine is cancelled`() = runBlocking {
+        val requestStarted = CountDownLatch(1)
+        val callCanceled = AtomicBoolean(false)
+        val blockingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestStarted.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (chain.call().isCanceled()) {
+                    callCanceled.set(true)
+                    throw IOException("Canceled")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val request = Request.Builder()
+            .url("${MihomoControllerClient.BASE_URL}/proxies")
+            .get()
+            .build()
+
+        val job = launch(Dispatchers.IO) {
+            MihomoControllerClient.executeGetProxiesRequest(request, blockingClient)
+        }
+        assertTrue("Request should start", requestStarted.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        job.join()
+
+        // Wait briefly for interceptor loop to observe isCanceled()
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!callCanceled.get() && System.nanoTime() < waitDeadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Cancelling coroutine must cancel underlying OkHttp call", callCanceled.get())
     }
 }

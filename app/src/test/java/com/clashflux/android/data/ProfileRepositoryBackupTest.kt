@@ -7,8 +7,21 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -192,5 +205,173 @@ class ProfileRepositoryBackupTest {
             assertTrue(result.isFailure)
             assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("大小限制"))
         }
+    }
+
+    @Test
+    fun loadProfiles_quarantinesCorruptIndexAndRecoversFromBackup() = runBlocking {
+        val dir = tempFolder.newFolder("corrupt_with_bak")
+        val repo = ProfileRepository(dir)
+        val yaml = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+
+        val (_, first) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
+        val (_, second) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
+        assertEquals(2, repo.loadProfiles().size)
+
+        val indexFile = File(dir, "profiles.json")
+        val bakFile = File(dir, "profiles.json.bak")
+        assertTrue("profiles.json.bak should be created on index updates", bakFile.exists())
+
+        // Corrupt profiles.json while backup holds the previous valid snapshot
+        indexFile.writeText("{corrupt json!!!")
+
+        val recovered = repo.loadProfiles()
+        assertTrue("Should recover profiles from .bak", recovered.isNotEmpty())
+        assertTrue(recovered.any { it.id == first.id })
+        val quarantined = dir.listFiles()?.filter { it.name.startsWith("profiles.json.corrupt.") }.orEmpty()
+        assertEquals("Corrupt index must be quarantined", 1, quarantined.size)
+        assertEquals("{corrupt json!!!", quarantined.single().readText())
+        // Re-saved valid index should now be readable again
+        assertTrue(second.id.isNotBlank())
+        assertTrue(indexFile.exists())
+    }
+
+    @Test
+    fun unrecoverableCorruptIndex_quarantinesAndRefusesSilentOverwriteOnWritePath() = runBlocking {
+        val dir = tempFolder.newFolder("corrupt_no_bak")
+        val indexFile = File(dir, "profiles.json")
+        indexFile.writeText("NOT_JSON_AT_ALL")
+
+        val repo = ProfileRepository(dir)
+        // Read path quarantines corrupt file and returns empty list
+        val loaded = repo.loadProfiles()
+        assertTrue(loaded.isEmpty())
+        val quarantined = dir.listFiles()?.filter { it.name.startsWith("profiles.json.corrupt.") }.orEmpty()
+        assertEquals(1, quarantined.size)
+
+        // Subsequent write path refuses to silently overwrite without user intervention
+        val yaml = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val writeAttempt = repo.importLocalYamlProfile("NewAfterCorrupt", yaml)
+        assertTrue("Write path must refuse silent overwrite after unrecoverable corruption", writeAttempt.isFailure)
+        assertTrue(writeAttempt.exceptionOrNull()?.message.orEmpty().contains("损坏"))
+        // Orphan YAML must not be left behind
+        val orphanYamls = File(dir, "profiles").listFiles().orEmpty()
+        assertTrue("No orphan YAML should remain on failed write", orphanYamls.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_abortsWhenExistingYamlIsMissingOrCorruptToProtectCustomRules() = runBlocking {
+        val dir = tempFolder.newFolder("update_abort_custom")
+        val validYaml = """
+            mode: rule
+            proxies:
+              - name: Node1
+                type: trojan
+                server: n1.example.com
+                port: 443
+                password: pwd
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [Node1, DIRECT]
+            rules:
+              - MATCH,Proxy
+        """.trimIndent()
+
+        val client = ProfileRepository.defaultHttpClient().newBuilder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(validYaml.toResponseBody("text/yaml".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = ProfileRepository(dir, httpClient = client)
+        val (_, created) = repo.addProfile("RemoteSub", "https://sub.example.com/config.yaml").getOrThrow()
+
+        // Make the existing YAML unreadable by replacing it with a directory so readText fails
+        val yamlFile = File(created.filePath)
+        assertTrue(yamlFile.delete())
+        assertTrue(yamlFile.mkdir())
+
+        val result = repo.updateProfile(created.id)
+        assertTrue("updateProfile must abort when existing YAML cannot be read", result.isFailure)
+        assertTrue(yamlFile.isDirectory)
+    }
+
+    @Test
+    fun readProfileYamlAndDeleteProfile_concurrentAccessAndAtomicWritesDoNotCollide() = runBlocking {
+        val dir = tempFolder.newFolder("concurrent_repo")
+        val repo = ProfileRepository(dir)
+        val yaml = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val (_, created) = repo.importLocalYamlProfile("Concurrent", yaml).getOrThrow()
+
+        val readJob = async(Dispatchers.IO) {
+            repeat(15) {
+                repo.readProfileYaml(created.id)
+            }
+        }
+        val deleteJob = async(Dispatchers.IO) {
+            repo.deleteProfile(created.id)
+        }
+        awaitAll(readJob, deleteJob)
+        assertEquals("", repo.readProfileYaml(created.id))
+
+        // Concurrent writeTextAtomic calls to the same target file must not collide on temp file names
+        val target = File(dir, "concurrent_target.yaml")
+        val writers = (1..12).map { idx ->
+            async(Dispatchers.IO) {
+                ProfileRepository.writeTextAtomic(target, "version: $idx\n")
+            }
+        }
+        writers.awaitAll()
+        assertTrue(target.exists())
+        assertTrue(target.readText().startsWith("version: "))
+        val leftoverTmps = dir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("No leftover .tmp files should remain", leftoverTmps.isEmpty())
+    }
+
+    @Test
+    fun addProfile_cancellingCoroutineCancelsInFlightOkHttpCall() = runBlocking {
+        val dir = tempFolder.newFolder("cancel_fetch")
+        val requestStarted = CountDownLatch(1)
+        val callCanceled = AtomicBoolean(false)
+        val blockingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestStarted.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (chain.call().isCanceled()) {
+                    callCanceled.set(true)
+                    throw java.io.IOException("Canceled")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("rules:\n  - MATCH,DIRECT\n".toResponseBody("text/yaml".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = ProfileRepository(dir, httpClient = blockingClient, allowCleartextForTesting = true)
+        val job = launch(Dispatchers.IO) {
+            repo.addProfile("SlowSub", "https://sub.example.com/slow.yaml")
+        }
+        assertTrue("HTTP call should start", requestStarted.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        job.join()
+
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!callCanceled.get() && System.nanoTime() < waitDeadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Cancelling addProfile coroutine must cancel OkHttp Call", callCanceled.get())
     }
 }

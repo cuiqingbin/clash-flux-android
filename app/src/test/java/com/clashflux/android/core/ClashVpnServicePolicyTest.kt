@@ -267,15 +267,28 @@ class ClashVpnServicePolicyTest {
                 hasInternet = true,
                 isNotVpn = false,
                 isValidated = true,
-                hasExistingDifferentNetwork = false
+                hasExistingDifferentNetwork = false,
+                isDefaultNetworkCallback = true
             )
         )
+        // Fallback NetworkRequest still prefers validated when switching away from an active network
         assertFalse(
             ClashVpnService.shouldAcceptUnderlyingCandidate(
                 hasInternet = true,
                 isNotVpn = true,
                 isValidated = false,
-                hasExistingDifferentNetwork = true
+                hasExistingDifferentNetwork = true,
+                isDefaultNetworkCallback = false
+            )
+        )
+        // Default network callback accepts non-validated default network (e.g. captive portal / China mobile)
+        assertTrue(
+            ClashVpnService.shouldAcceptUnderlyingCandidate(
+                hasInternet = true,
+                isNotVpn = true,
+                isValidated = false,
+                hasExistingDifferentNetwork = true,
+                isDefaultNetworkCallback = true
             )
         )
         assertTrue(
@@ -283,7 +296,195 @@ class ClashVpnServicePolicyTest {
                 hasInternet = true,
                 isNotVpn = true,
                 isValidated = true,
-                hasExistingDifferentNetwork = true
+                hasExistingDifferentNetwork = true,
+                isDefaultNetworkCallback = false
+            )
+        )
+    }
+
+    @Test
+    fun shouldStopServiceAfterTeardown_guardsAgainstStaleStopOverwritingNewStart() {
+        // Explicit owner token must match current token
+        assertTrue(
+            ClashVpnService.shouldStopServiceAfterTeardown(
+                stopServiceAfter = true,
+                ownerToken = 5L,
+                currentToken = 5L,
+                activeTransitionKind = ClashVpnService.TransitionKind.START
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldStopServiceAfterTeardown(
+                stopServiceAfter = true,
+                ownerToken = 4L,
+                currentToken = 5L,
+                activeTransitionKind = ClashVpnService.TransitionKind.START
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldStopServiceAfterTeardown(
+                stopServiceAfter = false,
+                ownerToken = 5L,
+                currentToken = 5L,
+                activeTransitionKind = ClashVpnService.TransitionKind.STOP
+            )
+        )
+        // When ownerToken is null, only stop if not superseded by a START transition
+        assertTrue(
+            ClashVpnService.shouldStopServiceAfterTeardown(
+                stopServiceAfter = true,
+                ownerToken = null,
+                currentToken = 5L,
+                activeTransitionKind = ClashVpnService.TransitionKind.STOP
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldStopServiceAfterTeardown(
+                stopServiceAfter = true,
+                ownerToken = null,
+                currentToken = 5L,
+                activeTransitionKind = ClashVpnService.TransitionKind.START
+            )
+        )
+    }
+
+    @Test
+    fun onStartCommandGuards_selfStopUnhandledAndIdleStopActions() {
+        assertTrue(
+            ClashVpnService.shouldSelfStopOnUnhandledStartCommand(
+                state = ConnectionStatus.Disconnected,
+                hasActiveTransitionJob = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSelfStopOnUnhandledStartCommand(
+                state = ConnectionStatus.Connected,
+                hasActiveTransitionJob = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSelfStopOnUnhandledStartCommand(
+                state = ConnectionStatus.Disconnected,
+                hasActiveTransitionJob = true
+            )
+        )
+
+        assertTrue(
+            ClashVpnService.shouldStopImmediatelyOnStopCommand(
+                state = ConnectionStatus.Disconnected,
+                hasActiveTransitionJob = false,
+                hasVpnInterface = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldStopImmediatelyOnStopCommand(
+                state = ConnectionStatus.Disconnected,
+                hasActiveTransitionJob = false,
+                hasVpnInterface = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldStopImmediatelyOnStopCommand(
+                state = ConnectionStatus.Connecting,
+                hasActiveTransitionJob = false,
+                hasVpnInterface = false
+            )
+        )
+    }
+
+    @Test
+    fun networkCallbackGenerationAndLinkPropertiesPolicies_preventStaleUpdatesAndIpcSpam() {
+        assertTrue(ClashVpnService.isCallbackGenerationActive(callbackToken = 3L, currentToken = 3L))
+        assertFalse(ClashVpnService.isCallbackGenerationActive(callbackToken = 2L, currentToken = 3L))
+
+        assertTrue(ClashVpnService.shouldNotifyDnsClearedOnLost(listOf("223.5.5.5:53")))
+        assertFalse(ClashVpnService.shouldNotifyDnsClearedOnLost(emptyList()))
+
+        assertTrue(
+            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+                currentHandle = null,
+                callbackHandle = 100L
+            )
+        )
+        assertTrue(
+            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+                currentHandle = 100L,
+                callbackHandle = 200L
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+                currentHandle = 100L,
+                callbackHandle = 100L
+            )
+        )
+
+        assertTrue(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = true))
+        assertFalse(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = false, isNotVpn = true))
+        assertFalse(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = false))
+    }
+
+    @Test
+    fun serviceInstanceIdentityAndTunFdDuplication_enforceSingleOwnership() {
+        assertTrue(ClashVpnService.isServiceInstanceActive(instanceId = 2L, currentActiveId = 2L))
+        assertFalse(ClashVpnService.isServiceInstanceActive(instanceId = 1L, currentActiveId = 2L))
+        assertFalse(ClashVpnService.isServiceInstanceActive(instanceId = 0L, currentActiveId = 0L))
+
+        assertEquals(42, ClashVpnService.duplicateTunFdOrNull { 42 })
+        assertEquals(
+            null,
+            ClashVpnService.duplicateTunFdOrNull { throw IllegalStateException("dup failed") }
+        )
+        assertTrue(ClashVpnService.REVOKED_PERMISSION_ERROR.isNotBlank())
+    }
+
+    @Test
+    fun trafficPollingAndCoreSuspendPolicies_gateOnConnectionScreenSubscribersAndDoze() {
+        assertTrue(
+            ClashVpnService.shouldPollTraffic(
+                state = ConnectionStatus.Connected,
+                isScreenInteractive = true,
+                hasUiSubscribers = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldPollTraffic(
+                state = ConnectionStatus.Connected,
+                isScreenInteractive = false,
+                hasUiSubscribers = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldPollTraffic(
+                state = ConnectionStatus.Connected,
+                isScreenInteractive = true,
+                hasUiSubscribers = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldPollTraffic(
+                state = ConnectionStatus.Connecting,
+                isScreenInteractive = true,
+                hasUiSubscribers = true
+            )
+        )
+
+        assertTrue(
+            ClashVpnService.shouldSuspendCoreForPowerState(
+                isVpnConnected = true,
+                isDeviceIdleMode = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSuspendCoreForPowerState(
+                isVpnConnected = true,
+                isDeviceIdleMode = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSuspendCoreForPowerState(
+                isVpnConnected = false,
+                isDeviceIdleMode = true
             )
         )
     }

@@ -5,16 +5,20 @@ import android.content.Context
 import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.core.VlessParser
+import com.clashflux.android.core.awaitResponse
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.URI
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,16 +69,21 @@ class ProfileRepository @JvmOverloads internal constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val storageMutex = Mutex()
+    @Volatile
+    private var unrecoveredCorruptIndexName: String? = null
 
     private val profilesIndexFile: File
         get() = File(baseDir, "profiles.json")
+
+    private val profilesIndexBackupFile: File
+        get() = backupFileFor(profilesIndexFile)
 
     private val profilesDir: File
         get() = File(baseDir, "profiles").apply { mkdirs() }
 
     override suspend fun loadProfiles(): List<Profile> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            readProfilesUnlocked()
+            readProfilesUnlocked(failOnUnrecoverableCorruption = false)
         }
     }
 
@@ -86,7 +95,7 @@ class ProfileRepository @JvmOverloads internal constructor(
 
     override suspend fun selectProfile(profileId: String): Pair<List<Profile>, Profile?> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val current = readProfilesUnlocked()
+            val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
             val updated = current.map { it.copy(isSelected = it.id == profileId) }
             writeProfilesUnlocked(updated)
             updated to updated.find { it.isSelected }
@@ -154,34 +163,54 @@ class ProfileRepository @JvmOverloads internal constructor(
     ): Result<Pair<List<Profile>, Profile>> {
         val id = UUID.randomUUID().toString()
         val yamlFile = File(profilesDir, "$id.yaml")
-        writeTextAtomic(yamlFile, yamlContent)
-        if (!yamlFile.exists() || yamlFile.length() == 0L) {
-            return Result.failure(IllegalStateException("写入配置文件失败"))
+        var yamlWritten = false
+        return try {
+            val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+            writeTextAtomic(yamlFile, yamlContent)
+            yamlWritten = true
+            if (!yamlFile.exists() || yamlFile.length() == 0L) {
+                runCatching { yamlFile.delete() }
+                return Result.failure(IllegalStateException("写入配置文件失败"))
+            }
+
+            val newProfile = Profile(
+                id = id,
+                name = finalName,
+                url = url,
+                filePath = yamlFile.absolutePath,
+                updatedAt = System.currentTimeMillis(),
+                uploadBytes = userInfo.uploadBytes,
+                downloadBytes = userInfo.downloadBytes,
+                totalBytes = userInfo.totalBytes,
+                expireTimestamp = userInfo.expireTimestamp,
+                isSelected = true
+            )
+
+            val updated = current.map { it.copy(isSelected = false) } + newProfile
+            writeProfilesUnlocked(updated)
+            Result.success(updated to newProfile)
+        } catch (e: CancellationException) {
+            if (yamlWritten) {
+                runCatching { yamlFile.delete() }
+            }
+            throw e
+        } catch (e: Throwable) {
+            if (yamlWritten) {
+                runCatching { yamlFile.delete() }
+            }
+            Result.failure(e)
         }
-
-        val newProfile = Profile(
-            id = id,
-            name = finalName,
-            url = url,
-            filePath = yamlFile.absolutePath,
-            updatedAt = System.currentTimeMillis(),
-            uploadBytes = userInfo.uploadBytes,
-            downloadBytes = userInfo.downloadBytes,
-            totalBytes = userInfo.totalBytes,
-            expireTimestamp = userInfo.expireTimestamp,
-            isSelected = true
-        )
-
-        val current = readProfilesUnlocked()
-        val updated = current.map { it.copy(isSelected = false) } + newProfile
-        writeProfilesUnlocked(updated)
-        return Result.success(updated to newProfile)
     }
 
     override suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>> =
         withContext(Dispatchers.IO) {
-            val target = storageMutex.withLock {
-                readProfilesUnlocked().find { it.id == profileId }
+            val targetResult = runSuspendCatching {
+                storageMutex.withLock {
+                    readProfilesUnlocked(failOnUnrecoverableCorruption = true).find { it.id == profileId }
+                }
+            }
+            val target = targetResult.getOrElse { err ->
+                return@withContext Result.failure(err)
             } ?: return@withContext Result.failure(IllegalStateException("未找到该配置"))
 
             val cleanUrl = ClashConfigEditor.sanitizeYaml(target.url).trim()
@@ -197,47 +226,79 @@ class ProfileRepository @JvmOverloads internal constructor(
 
             storageMutex.withLock {
                 val yamlFile = File(target.filePath).also { it.parentFile?.mkdirs() }
-                val existingCustomRules = if (yamlFile.exists()) {
-                    runCatching { ClashConfigEditor.parseRules(yamlFile.readText()).filter { it.isCustom } }
-                        .getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                val finalYaml = ClashConfigEditor.mergeCustomRules(resolved.yamlContent, existingCustomRules)
-                createBackupIfPresent(yamlFile, finalYaml)
-                writeTextAtomic(yamlFile, finalYaml)
-
-                val hasUserInfo = resolved.userInfo != SubscriptionUserInfo()
-                val current = readProfilesUnlocked()
-                val updated = current.map { profile ->
-                    if (profile.id == profileId) {
-                        profile.copy(
-                            updatedAt = System.currentTimeMillis(),
-                            uploadBytes = if (hasUserInfo) resolved.userInfo.uploadBytes else profile.uploadBytes,
-                            downloadBytes = if (hasUserInfo) resolved.userInfo.downloadBytes else profile.downloadBytes,
-                            totalBytes = if (hasUserInfo) resolved.userInfo.totalBytes else profile.totalBytes,
-                            expireTimestamp = if (resolved.userInfo.expireTimestamp > 0L) {
-                                resolved.userInfo.expireTimestamp
-                            } else {
-                                profile.expireTimestamp
-                            }
-                        )
+                var previousYaml: String? = null
+                var yamlWritten = false
+                try {
+                    val existingCustomRules = if (yamlFile.exists()) {
+                        val oldText = yamlFile.readText()
+                        previousYaml = oldText
+                        val parsedRules = ClashConfigEditor.parseRules(oldText)
+                        val customRules = parsedRules.filter { it.isCustom }
+                        if (oldText.contains("# custom", ignoreCase = true) && customRules.isEmpty()) {
+                            throw IllegalStateException("旧配置中的自定义规则解析失败，已中止更新")
+                        }
+                        customRules
                     } else {
-                        profile
+                        emptyList()
                     }
+                    val finalYaml = ClashConfigEditor.mergeCustomRules(resolved.yamlContent, existingCustomRules)
+                    createBackupIfPresent(yamlFile, finalYaml)
+                    writeTextAtomic(yamlFile, finalYaml)
+                    yamlWritten = true
+
+                    val hasUserInfo = resolved.userInfo != SubscriptionUserInfo()
+                    val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                    val updated = current.map { profile ->
+                        if (profile.id == profileId) {
+                            profile.copy(
+                                updatedAt = System.currentTimeMillis(),
+                                uploadBytes = if (hasUserInfo) resolved.userInfo.uploadBytes else profile.uploadBytes,
+                                downloadBytes = if (hasUserInfo) resolved.userInfo.downloadBytes else profile.downloadBytes,
+                                totalBytes = if (hasUserInfo) resolved.userInfo.totalBytes else profile.totalBytes,
+                                expireTimestamp = if (resolved.userInfo.expireTimestamp > 0L) {
+                                    resolved.userInfo.expireTimestamp
+                                } else {
+                                    profile.expireTimestamp
+                                }
+                            )
+                        } else {
+                            profile
+                        }
+                    }
+                    writeProfilesUnlocked(updated)
+                    val refreshedTarget = updated.find { it.id == profileId } ?: target
+                    Result.success(updated to refreshedTarget)
+                } catch (e: CancellationException) {
+                    if (yamlWritten) {
+                        rollbackUpdatedYaml(yamlFile, previousYaml)
+                    }
+                    throw e
+                } catch (e: Throwable) {
+                    if (yamlWritten) {
+                        rollbackUpdatedYaml(yamlFile, previousYaml)
+                    }
+                    Result.failure(e)
                 }
-                writeProfilesUnlocked(updated)
-                val refreshedTarget = updated.find { it.id == profileId } ?: target
-                Result.success(updated to refreshedTarget)
             }
         }
+
+    private fun rollbackUpdatedYaml(yamlFile: File, previousYaml: String?) {
+        val backup = backupFileFor(yamlFile)
+        val restored = when {
+            backup.exists() && backup.length() > 0L -> runCatching { backup.readText() }.getOrNull() ?: previousYaml
+            else -> previousYaml
+        }
+        if (restored != null) {
+            runCatching { writeTextAtomic(yamlFile, restored) }
+        }
+    }
 
     override suspend fun editProfileInfo(profileId: String, name: String, url: String): List<Profile> =
         withContext(Dispatchers.IO) {
             val cleanName = stripSingleLineControl(name).ifBlank { "订阅配置" }
             val cleanUrl = ClashConfigEditor.sanitizeYaml(url).trim()
             storageMutex.withLock {
-                val updated = readProfilesUnlocked().map {
+                val updated = readProfilesUnlocked(failOnUnrecoverableCorruption = true).map {
                     if (it.id == profileId) it.copy(name = cleanName, url = cleanUrl) else it
                 }
                 writeProfilesUnlocked(updated)
@@ -248,12 +309,12 @@ class ProfileRepository @JvmOverloads internal constructor(
     override suspend fun deleteProfile(profileId: String): Pair<List<Profile>, Profile?> =
         withContext(Dispatchers.IO) {
             storageMutex.withLock {
-                val current = readProfilesUnlocked()
+                val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
                 val target = current.find { it.id == profileId }
                 if (target != null) {
                     val file = File(target.filePath)
-                    runCatching { file.delete() }
-                    runCatching { backupFileFor(file).delete() }
+                    runSuspendCatching { file.delete() }
+                    runSuspendCatching { backupFileFor(file).delete() }
                 }
 
                 val remaining = current.filterNot { it.id == profileId }
@@ -268,15 +329,19 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
 
     override suspend fun readProfileYaml(profileId: String): String = withContext(Dispatchers.IO) {
-        val profile = loadProfiles().find { it.id == profileId } ?: return@withContext ""
-        val file = File(profile.filePath)
-        if (file.exists()) ClashConfigEditor.sanitizeYaml(file.readText()) else ""
+        storageMutex.withLock {
+            val profile = readProfilesUnlocked(failOnUnrecoverableCorruption = false)
+                .find { it.id == profileId }
+                ?: return@withLock ""
+            val file = File(profile.filePath)
+            if (file.exists()) ClashConfigEditor.sanitizeYaml(file.readText()) else ""
+        }
     }
 
     override suspend fun writeProfileYaml(profileId: String, content: String): Profile? = withContext(Dispatchers.IO) {
         val sanitized = ClashConfigEditor.sanitizeYaml(content)
         storageMutex.withLock {
-            val list = readProfilesUnlocked()
+            val list = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
             val profile = list.find { it.id == profileId } ?: return@withContext null
             val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
             createBackupIfPresent(file, sanitized)
@@ -287,7 +352,9 @@ class ProfileRepository @JvmOverloads internal constructor(
 
     override suspend fun hasProfileBackup(profileId: String): Boolean = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val profile = readProfilesUnlocked().find { it.id == profileId } ?: return@withLock false
+            val profile = readProfilesUnlocked(failOnUnrecoverableCorruption = false)
+                .find { it.id == profileId }
+                ?: return@withLock false
             val bak = backupFileFor(File(profile.filePath))
             bak.exists() && bak.length() > 0L
         }
@@ -295,21 +362,24 @@ class ProfileRepository @JvmOverloads internal constructor(
 
     override suspend fun restoreProfileBackup(profileId: String): Result<Profile> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val profile = readProfilesUnlocked().find { it.id == profileId }
-                ?: return@withLock Result.failure(IllegalStateException("未找到该配置"))
-            val target = File(profile.filePath)
-            val bak = backupFileFor(target)
-            if (!bak.exists() || bak.length() == 0L) {
-                return@withLock Result.failure(IllegalStateException("暂无可恢复的备份文件"))
+            runSuspendCatching {
+                val profile = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                    .find { it.id == profileId }
+                    ?: throw IllegalStateException("未找到该配置")
+                val target = File(profile.filePath)
+                val bak = backupFileFor(target)
+                if (!bak.exists() || bak.length() == 0L) {
+                    throw IllegalStateException("暂无可恢复的备份文件")
+                }
+                val backupYaml = ClashConfigEditor.sanitizeYaml(bak.readText())
+                val syntaxErr = ClashConfigEditor.validateYamlSyntax(backupYaml)
+                if (syntaxErr != null) {
+                    throw IllegalStateException("备份文件校验失败: $syntaxErr")
+                }
+                writeTextAtomic(target, backupYaml)
+                runSuspendCatching { bak.delete() }
+                profile
             }
-            val backupYaml = ClashConfigEditor.sanitizeYaml(bak.readText())
-            val syntaxErr = ClashConfigEditor.validateYamlSyntax(backupYaml)
-            if (syntaxErr != null) {
-                return@withLock Result.failure(IllegalStateException("备份文件校验失败: $syntaxErr"))
-            }
-            writeTextAtomic(target, backupYaml)
-            runCatching { bak.delete() }
-            Result.success(profile)
         }
     }
 
@@ -317,7 +387,7 @@ class ProfileRepository @JvmOverloads internal constructor(
      * Resolves an input URL / node URI / YAML text into validated Clash YAML + optional metadata.
      * Shared by both [addProfile] and [updateProfile].
      */
-    private fun fetchAndResolveConfig(input: String, defaultName: String): ResolvedConfigPayload {
+    private suspend fun fetchAndResolveConfig(input: String, defaultName: String): ResolvedConfigPayload {
         if (VlessParser.isNodeUri(input)) {
             return ResolvedConfigPayload(
                 yamlContent = VlessParser.parseToClashYaml(input, defaultName),
@@ -347,7 +417,7 @@ class ProfileRepository @JvmOverloads internal constructor(
         )
     }
 
-    private fun fetchRemoteSubscription(initialUrl: HttpUrl, defaultName: String): ResolvedConfigPayload {
+    private suspend fun fetchRemoteSubscription(initialUrl: HttpUrl, defaultName: String): ResolvedConfigPayload {
         try {
             var currentUrl = initialUrl
             var redirectCount = 0
@@ -359,7 +429,7 @@ class ProfileRepository @JvmOverloads internal constructor(
                     .build()
 
                 var nextRedirectUrl: HttpUrl? = null
-                val finalPayload: ResolvedConfigPayload? = httpClient.newCall(request).execute().use { response ->
+                val finalPayload: ResolvedConfigPayload? = httpClient.newCall(request).awaitResponse().use { response ->
                     if (response.code in REDIRECT_STATUS_CODES) {
                         if (redirectCount >= MAX_REDIRECT_HOPS) {
                             return@use ResolvedConfigPayload(
@@ -447,6 +517,8 @@ class ProfileRepository @JvmOverloads internal constructor(
                 )
                 redirectCount++
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return ResolvedConfigPayload(
                 yamlContent = "",
@@ -456,28 +528,104 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
     }
 
-    private fun readProfilesUnlocked(): List<Profile> {
+    private fun readProfilesUnlocked(failOnUnrecoverableCorruption: Boolean = false): List<Profile> {
         val file = profilesIndexFile
-        if (!file.exists()) return emptyList()
+        if (!file.exists()) {
+            val quarantined = unrecoveredCorruptIndexName
+            if (failOnUnrecoverableCorruption && quarantined != null) {
+                throw IllegalStateException("配置索引已损坏且无可用备份（已隔离至 $quarantined），已拒绝静默覆盖")
+            }
+            return emptyList()
+        }
         return try {
             val raw = file.readText()
-            if (raw.isBlank()) emptyList() else json.decodeFromString<List<Profile>>(raw)
-        } catch (_: Exception) {
-            emptyList()
+            if (raw.isBlank()) {
+                unrecoveredCorruptIndexName = null
+                emptyList()
+            } else {
+                val parsed = json.decodeFromString<List<Profile>>(raw)
+                unrecoveredCorruptIndexName = null
+                parsed
+            }
+        } catch (e: Exception) {
+            val corruptFile = quarantineCorruptIndexFile(file)
+            val recovered = tryRecoverProfilesFromBackup(file)
+            if (recovered != null) {
+                unrecoveredCorruptIndexName = null
+                recovered
+            } else {
+                val corruptName = corruptFile?.name ?: file.name
+                unrecoveredCorruptIndexName = corruptName
+                if (failOnUnrecoverableCorruption) {
+                    throw IllegalStateException(
+                        "配置索引 profiles.json 已损坏且无可用备份（已隔离至 $corruptName），已拒绝静默覆盖",
+                        e
+                    )
+                }
+                emptyList()
+            }
         }
     }
 
+    private fun quarantineCorruptIndexFile(file: File): File? {
+        if (!file.exists()) return null
+        val parent = file.parentFile ?: baseDir
+        parent.mkdirs()
+        val baseName = "${file.name}.corrupt.${System.currentTimeMillis()}"
+        var target = File(parent, baseName)
+        if (target.exists()) {
+            target = File(parent, "$baseName.${UUID.randomUUID()}")
+        }
+        return runCatching {
+            try {
+                Files.move(
+                    file.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            target
+        }.getOrNull()
+    }
+
+    private fun tryRecoverProfilesFromBackup(indexFile: File): List<Profile>? {
+        val backup = profilesIndexBackupFile
+        if (!backup.exists() || backup.length() == 0L) return null
+        return runCatching {
+            val raw = backup.readText()
+            if (raw.isBlank()) return@runCatching null
+            val parsed = json.decodeFromString<List<Profile>>(raw)
+            writeTextAtomic(indexFile, raw)
+            parsed
+        }.getOrNull()
+    }
+
     private fun writeProfilesUnlocked(list: List<Profile>) {
-        writeTextAtomic(profilesIndexFile, json.encodeToString(list))
+        val encoded = json.encodeToString(list)
+        val indexFile = profilesIndexFile
+        if (indexFile.exists() && indexFile.length() > 0L) {
+            val existing = runCatching { indexFile.readText() }.getOrNull()
+            if (!existing.isNullOrBlank() && existing != encoded) {
+                val existingValid = runCatching { json.decodeFromString<List<Profile>>(existing) }.isSuccess
+                if (existingValid) {
+                    writeTextAtomic(profilesIndexBackupFile, existing)
+                }
+            }
+        }
+        writeTextAtomic(indexFile, encoded)
+        unrecoveredCorruptIndexName = null
     }
 
     private fun backupFileFor(target: File): File = File(target.parentFile, "${target.name}.bak")
 
     private fun createBackupIfPresent(target: File, nextContent: String) {
         if (!target.exists() || target.length() == 0L) return
-        val existing = runCatching { target.readText() }.getOrNull() ?: return
+        val existing = target.readText()
         if (existing.isNotBlank() && existing != nextContent) {
-            runCatching { writeTextAtomic(backupFileFor(target), existing) }
+            writeTextAtomic(backupFileFor(target), existing)
         }
     }
 
@@ -529,23 +677,24 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
 
         fun writeTextAtomic(target: File, content: String) {
-            val parent = target.parentFile
+            val parent = target.parentFile ?: target.absoluteFile.parentFile
             parent?.mkdirs()
-            val tmp = File(parent, "${target.name}.tmp")
-            tmp.writeText(content)
+            val tmp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
             try {
-                Files.move(
-                    tmp.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: Exception) {
+                tmp.writeText(content)
                 try {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
                     Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                } catch (e: Exception) {
+                }
+            } finally {
+                if (tmp.exists()) {
                     runCatching { tmp.delete() }
-                    throw e
                 }
             }
         }

@@ -2,7 +2,9 @@ package com.clashflux.android.ui.main
 
 import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.MihomoControllerClient
+import com.clashflux.android.core.MihomoCoreManager
 import com.clashflux.android.core.YamlProxyGroupParser
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.ProfileStore
@@ -271,7 +273,7 @@ class MainCoordinator(
                 }
             }
 
-            if (runCatching { settingsStore.getSnapshot().autoUpdateProfiles }.getOrDefault(false)) {
+            if (runSuspendCatching { settingsStore.getSnapshot().autoUpdateProfiles }.getOrDefault(false)) {
                 autoUpdateStaleRemoteProfiles()
             }
         }
@@ -430,15 +432,22 @@ class MainCoordinator(
 
     fun setBypassLan(enabled: Boolean) {
         scope.launch(ioDispatcher) {
-            settingsStore.setBypassLan(enabled)
-            val selected = _profiles.value.find { it.isSelected }
-            if (selected != null && fileExists(selected.filePath)) {
-                val loaded = env.loadCoreConfig(selected.filePath)
-                if (!loaded) {
-                    env.showToast("规则重载失败，请检查当前配置", long = true)
-                    return@launch
+            var reloadFailed = false
+            settingsApplyMutex.withLock {
+                settingsStore.setBypassLan(enabled)
+                val selected = _profiles.value.find { it.isSelected }
+                if (selected != null && fileExists(selected.filePath)) {
+                    val loaded = env.loadCoreConfig(selected.filePath)
+                    if (!loaded) {
+                        reloadFailed = true
+                    } else {
+                        syncSelectorsToCore()
+                    }
                 }
-                syncSelectorsToCore()
+            }
+            if (reloadFailed) {
+                env.showToast("规则重载失败，请检查当前配置", long = true)
+                return@launch
             }
             if (env.isVpnRunning) {
                 env.showToast("绕过局域网规则已更新，重连 VPN 后更新系统路由")
@@ -483,9 +492,8 @@ class MainCoordinator(
     }
 
     fun updateGeoDatabase() {
-        if (_isUpdatingGeo.value) return
-        scope.launch(ioDispatcher) {
-            _isUpdatingGeo.value = true
+        if (!_isUpdatingGeo.compareAndSet(expect = false, update = true)) return
+        val job = scope.launch(ioDispatcher) {
             try {
                 env.showToast("正在请求内核更新 Geo 数据库...")
                 val ok = env.updateGeoDatabase()
@@ -497,6 +505,7 @@ class MainCoordinator(
                 _isUpdatingGeo.value = false
             }
         }
+        job.invokeOnCompletion { _isUpdatingGeo.value = false }
     }
 
     // --- Proxy Selection & Delay Testing ---
@@ -522,7 +531,7 @@ class MainCoordinator(
             groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
         scope.launch(ioDispatcher) {
-            runCatching { env.patchNativeSelector(groupName, nodeName) }
+            runSuspendCatching { env.patchNativeSelector(groupName, nodeName) }
             env.selectControllerProxy(groupName, nodeName)
             if (shouldSyncGlobal) {
                 syncGlobalSelectorToCore()
@@ -581,12 +590,11 @@ class MainCoordinator(
         successToast: (Profile) -> String,
         action: suspend () -> Result<Pair<List<Profile>, Profile>>
     ): Result<Unit> {
-        if (_isAddingProfile.value) {
+        if (!_isAddingProfile.compareAndSet(expect = false, update = true)) {
             return Result.failure(IllegalStateException("正在导入配置，请稍候"))
         }
-        return withContext(ioDispatcher) {
-            _isAddingProfile.value = true
-            try {
+        return try {
+            withContext(ioDispatcher) {
                 val previousSelectedId = _profiles.value.find { it.isSelected }?.id
                 val result = action()
                 val newProfile = result.getOrElse { err ->
@@ -625,9 +633,9 @@ class MainCoordinator(
                     env.showToast(msg, long = true)
                     Result.failure(IllegalStateException(msg))
                 }
-            } finally {
-                _isAddingProfile.value = false
             }
+        } finally {
+            _isAddingProfile.value = false
         }
     }
 
@@ -803,7 +811,7 @@ class MainCoordinator(
         if (fallbackNames.isEmpty()) return
 
         val snapshots = fallbackNames.associateWith { name ->
-            runCatching { env.queryNativeGroupSnapshot(name) }.getOrNull()
+            runSuspendCatching { env.queryNativeGroupSnapshot(name) }.getOrNull()
         }
         _proxyGroups.update { currentGroups ->
             YamlProxyGroupParser.mergeBridgeSnapshots(currentGroups, fallbackNames, snapshots)
@@ -921,7 +929,7 @@ class MainCoordinator(
     private suspend fun syncSelectorsToCore() {
         _proxyGroups.value.forEach { group ->
             if (YamlProxyGroupParser.isManualSelectorType(group.type) && group.now.isNotEmpty()) {
-                runCatching { env.patchNativeSelector(group.name, group.now) }
+                runSuspendCatching { env.patchNativeSelector(group.name, group.now) }
             }
         }
         syncGlobalSelectorToCore()
@@ -930,14 +938,14 @@ class MainCoordinator(
     private suspend fun syncGlobalSelectorToCore() {
         val groups = _proxyGroups.value
         val target = YamlProxyGroupParser.resolveGlobalTarget(groups) ?: return
-        val nativeOk = runCatching {
+        val nativeOk = runSuspendCatching {
             env.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
         }.getOrDefault(false)
         val controllerOk = env.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
         if (!nativeOk && !controllerOk) {
             val primaryName = YamlProxyGroupParser.selectPrimaryGroup(groups)?.name
             if (!primaryName.isNullOrBlank() && primaryName != target) {
-                runCatching { env.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName) }
+                runSuspendCatching { env.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName) }
                 env.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
             }
         }
@@ -982,7 +990,7 @@ class MainCoordinator(
     }
 
     companion object {
-        const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000L
+        const val DEFAULT_CONNECT_TIMEOUT_MS = MihomoCoreManager.NATIVE_LOAD_TIMEOUT_MS + 5_000L
         const val AUTO_UPDATE_INTERVAL_MS = 6L * 60 * 60 * 1000L
         const val MAX_CONCURRENT_PROFILE_UPDATES = 3
         const val MAX_LOG_ENTRIES = 300

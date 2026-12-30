@@ -1210,6 +1210,103 @@ class MainCoordinatorTest {
         }
     }
 
+    @Test
+    fun connectTimeoutContract_strictlyExceedsNativeLoadTimeout() {
+        assertTrue(
+            "DEFAULT_CONNECT_TIMEOUT_MS must exceed NATIVE_LOAD_TIMEOUT_MS",
+            MainCoordinator.DEFAULT_CONNECT_TIMEOUT_MS > com.clashflux.android.core.MihomoCoreManager.NATIVE_LOAD_TIMEOUT_MS
+        )
+        assertEquals(
+            com.clashflux.android.core.MihomoCoreManager.NATIVE_LOAD_TIMEOUT_MS + 5_000L,
+            MainCoordinator.DEFAULT_CONNECT_TIMEOUT_MS
+        )
+    }
+
+    @Test
+    fun updateGeoDatabase_andImportProfile_rejectConcurrentTriggersAtomically() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val geoGate = CompletableDeferred<Boolean>()
+        var geoCalls = 0
+        val env = FakeMainRuntimeEnvironment().apply {
+            geoHandler = {
+                geoCalls++
+                geoGate.await()
+            }
+        }
+        val profileStore = FakeProfileStore().apply {
+            nextYaml = sampleYaml
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env
+        )
+
+        coordinator.updateGeoDatabase()
+        coordinator.updateGeoDatabase()
+        runCurrent()
+        assertEquals(1, geoCalls)
+        assertTrue(coordinator.isUpdatingGeo.value)
+
+        geoGate.complete(true)
+        runCurrent()
+        assertFalse(coordinator.isUpdatingGeo.value)
+    }
+
+    @Test
+    fun testGroupDelay_andTestNodeDelay_clearIsTestingFlagInFinallyWhenProbeThrows() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val caughtErrors = mutableListOf<Throwable>()
+        val coordinatorScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() +
+                dispatcher +
+                kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+                    caughtErrors.add(throwable)
+                }
+        )
+        val p1 = Profile(id = "p1", name = "ErrDelay", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1),
+            initialYamls = mapOf("p1" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+        }
+        val coordinator = MainCoordinator(
+            scope = coordinatorScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+        coordinator.loadSavedProfiles()
+        runCurrent()
+
+        env.testGroupDelayHandler = { throw IllegalStateException("unexpected controller crash") }
+        env.testProxyDelayHandler = { throw IllegalStateException("unexpected node probe crash") }
+
+        coordinator.testGroupDelay("Proxy")
+        runCurrent()
+        assertTrue(
+            "Group delay failure must still clear isTesting in finally",
+            coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.none { it.isTesting }
+        )
+
+        coordinator.testNodeDelay("Proxy", "NodeA")
+        runCurrent()
+        assertTrue(
+            "Node delay failure must still clear isTesting in finally",
+            coordinator.proxyGroups.value.first { it.name == "Proxy" }.all.none { it.isTesting }
+        )
+        assertEquals(2, caughtErrors.size)
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow

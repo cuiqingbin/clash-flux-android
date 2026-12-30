@@ -141,11 +141,7 @@ object MihomoControllerClient {
             .post("{}".toRequestBody(jsonMediaType))
             .build()
 
-        try {
-            geoClient.newCall(request).execute().use { it.isSuccessful }
-        } catch (_: Exception) {
-            false
-        }
+        executeSuccess(request, httpClient = geoClient)
     }
 
     suspend fun getProxies(): Map<String, LiveProxyInfo>? = withContext(Dispatchers.IO) {
@@ -154,12 +150,21 @@ object MihomoControllerClient {
             .get()
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+        executeGetProxiesRequest(request)
+    }
+
+    internal suspend fun executeGetProxiesRequest(
+        request: Request,
+        httpClient: OkHttpClient = client
+    ): Map<String, LiveProxyInfo>? {
+        return try {
+            httpClient.newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
                 parseProxiesJson(body)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -190,12 +195,12 @@ object MihomoControllerClient {
         executeProxyDelayRequest(request)
     }
 
-    internal fun executeProxyDelayRequest(
+    internal suspend fun executeProxyDelayRequest(
         request: Request,
         httpClient: OkHttpClient = client
     ): ProxyDelayResult {
         return try {
-            httpClient.newCall(request).execute().use { response ->
+            httpClient.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) return ProxyDelayResult.ProbeFailed
                 val body = response.body?.string() ?: return ProxyDelayResult.ProbeFailed
                 parseProxyDelayResult(body)
@@ -243,10 +248,17 @@ object MihomoControllerClient {
             .get()
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+        executeGroupDelayRequest(request)
+    }
+
+    internal suspend fun executeGroupDelayRequest(
+        request: Request,
+        httpClient: OkHttpClient = client
+    ): Map<String, Int>? {
+        return try {
+            httpClient.newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
                 val obj = json.parseToJsonElement(body).jsonObject
                 buildMap {
                     obj.forEach { (nodeName, value) ->
@@ -257,6 +269,8 @@ object MihomoControllerClient {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -268,12 +282,21 @@ object MihomoControllerClient {
             .get()
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+        executeGetConnectionsRequest(request)
+    }
+
+    internal suspend fun executeGetConnectionsRequest(
+        request: Request,
+        httpClient: OkHttpClient = client
+    ): List<ConnectionItem>? {
+        return try {
+            httpClient.newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
                 parseConnectionsJson(body)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -297,9 +320,14 @@ object MihomoControllerClient {
         executeSuccess(request)
     }
 
-    private fun executeSuccess(request: Request): Boolean {
+    internal suspend fun executeSuccess(
+        request: Request,
+        httpClient: OkHttpClient = client
+    ): Boolean {
         return try {
-            client.newCall(request).execute().use { it.isSuccessful }
+            httpClient.newCall(request).awaitResponse().use { it.isSuccessful }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
