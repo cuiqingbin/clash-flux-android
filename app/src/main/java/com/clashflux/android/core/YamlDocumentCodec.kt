@@ -72,21 +72,31 @@ internal object YamlDocumentCodec {
         return Yaml(SafeConstructor(createLoaderOptions()), Representer(dumperOptions), dumperOptions)
     }
 
+    internal fun isUnicodeLineBreak(ch: Char): Boolean =
+        ch == '\u0085' || ch == '\u2028' || ch == '\u2029'
+
+    private fun isDisallowedControlChar(ch: Char): Boolean =
+        (ch < ' ' && ch != '\n' && ch != '\r' && ch != '\t') ||
+            ch == '\u007F' ||
+            (ch in '\u0080'..'\u009F' && ch != '\u0085')
+
     fun sanitizeYaml(yamlContent: String): String {
-        var hasDisallowedControl = false
+        var needsNormalization = false
         for (i in 0 until yamlContent.length) {
             val ch = yamlContent[i]
-            if (ch < ' ' && ch != '\n' && ch != '\r' && ch != '\t') {
-                hasDisallowedControl = true
+            if (isUnicodeLineBreak(ch) || isDisallowedControlChar(ch)) {
+                needsNormalization = true
                 break
             }
         }
-        if (!hasDisallowedControl) return yamlContent
+        if (!needsNormalization) return yamlContent
         val sb = StringBuilder(yamlContent.length)
         for (i in 0 until yamlContent.length) {
             val ch = yamlContent[i]
-            if (ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t') {
-                sb.append(ch)
+            when {
+                isUnicodeLineBreak(ch) -> sb.append('\n')
+                isDisallowedControlChar(ch) -> Unit
+                else -> sb.append(ch)
             }
         }
         return sb.toString()
@@ -99,7 +109,7 @@ internal object YamlDocumentCodec {
     }
 
     fun validateYamlSectionSyntax(sectionYaml: String): String? {
-        val trimmed = sectionYaml.trim()
+        val trimmed = sanitizeYaml(sectionYaml).trim()
         if (trimmed.isEmpty()) return "配置内容不能为空"
         return validateYamlEvents(trimmed)
     }
@@ -230,7 +240,8 @@ internal object YamlDocumentCodec {
     }
 
     fun isFlowStyleRoot(yamlContent: String): Boolean {
-        for (line in yamlContent.lineSequence()) {
+        val sanitized = sanitizeYaml(yamlContent)
+        for (line in sanitized.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) continue
             val rest = stripLeadingYamlNodeProperties(trimmed)
@@ -241,8 +252,9 @@ internal object YamlDocumentCodec {
     }
 
     fun isBlockStyleTopLevelMapping(sanitizedYaml: String): Boolean {
-        if (sanitizedYaml.isBlank() || isFlowStyleRoot(sanitizedYaml)) return false
-        return sanitizedYaml.lineSequence().any { extractTopLevelKey(it) != null }
+        val sanitized = sanitizeYaml(sanitizedYaml)
+        if (sanitized.isBlank() || isFlowStyleRoot(sanitized)) return false
+        return sanitized.lineSequence().any { extractTopLevelKey(it) != null }
     }
 
     fun extractTopLevelKey(line: String): String? = extractTopLevelKeyAndRest(line)?.first
@@ -387,12 +399,13 @@ internal object YamlDocumentCodec {
         renderedSection: String
     ): String {
         val sanitized = sanitizeYaml(yamlContent)
+        val sanitizedRendered = sanitizeYaml(renderedSection)
         if (isFlowStyleRoot(sanitized)) {
             val root = loadYamlMapFullDocument(sanitized)?.toMutableMap() ?: return sanitized
-            if (renderedSection.isBlank()) {
+            if (sanitizedRendered.isBlank()) {
                 root.remove(sectionKey)
             } else {
-                val parsedSection = runCatching { createSafeYaml().load<Any>(renderedSection) as? Map<*, *> }.getOrNull()
+                val parsedSection = runCatching { createSafeYaml().load<Any>(sanitizedRendered) as? Map<*, *> }.getOrNull()
                 val sectionValue = parsedSection?.get(sectionKey)?.let { normalizeYamlValue(it) }
                 if (sectionValue != null) {
                     root[sectionKey] = sectionValue
@@ -409,8 +422,8 @@ internal object YamlDocumentCodec {
             val key = extractTopLevelKey(line)
             if (key != null && key == sectionKey) {
                 inTargetSection = true
-                if (!sectionWritten && renderedSection.isNotBlank()) {
-                    renderedSection.lineSequence().forEach { result.add(it) }
+                if (!sectionWritten && sanitizedRendered.isNotBlank()) {
+                    sanitizedRendered.lineSequence().forEach { result.add(it) }
                     sectionWritten = true
                 }
                 continue
@@ -427,20 +440,21 @@ internal object YamlDocumentCodec {
             result.add(line)
         }
 
-        if (!sectionWritten && renderedSection.isNotBlank()) {
+        if (!sectionWritten && sanitizedRendered.isNotBlank()) {
             if (result.isNotEmpty() && result.last().isNotBlank()) {
                 result.add("")
             }
-            renderedSection.lineSequence().forEach { result.add(it) }
+            sanitizedRendered.lineSequence().forEach { result.add(it) }
         }
 
         return result.joinToString("\n")
     }
 
     fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? {
-        if (sanitizedYaml.isBlank()) return null
-        if (!isFlowStyleRoot(sanitizedYaml)) {
-            val sectionText = extractTopLevelSection(sanitizedYaml, sectionKey)
+        val sanitized = sanitizeYaml(sanitizedYaml)
+        if (sanitized.isBlank()) return null
+        if (!isFlowStyleRoot(sanitized)) {
+            val sectionText = extractTopLevelSection(sanitized, sectionKey)
                 ?: return null
             val parsed = try {
                 sectionParseCount.incrementAndGet()
@@ -451,7 +465,7 @@ internal object YamlDocumentCodec {
             }
             if (parsed != null) return parsed
         }
-        val root = loadYamlMapFullDocument(sanitizedYaml) ?: return null
+        val root = loadYamlMapFullDocument(sanitized) ?: return null
         return root[sectionKey] as? List<*>
     }
 

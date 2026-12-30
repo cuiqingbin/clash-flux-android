@@ -29,13 +29,41 @@ internal object ProviderSecuritySanitizer {
         for ((nameObj, entryObj) in map) {
             val providerName = nameObj?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
             val entryMap = YamlDocumentCodec.normalizeYamlMap(entryObj)?.toMutableMap() ?: continue
-            val type = entryMap["type"]?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
-            if (type != "http") continue
-            val url = entryMap["url"]?.toString()?.trim() ?: continue
-            if (!isSafeProviderHttpsUrl(url)) continue
+
+            val typeKeys = entryMap.keys.filter { it.equals("type", ignoreCase = true) }
+            if (typeKeys.isEmpty()) continue
+            var allTypesHttp = true
+            for (typeKey in typeKeys) {
+                val rawType = entryMap.remove(typeKey)?.toString()?.trim()?.lowercase(Locale.ROOT)
+                if (rawType != "http") {
+                    allTypesHttp = false
+                }
+            }
+            if (!allTypesHttp) continue
+
+            val urlKeys = entryMap.keys.filter { it.equals("url", ignoreCase = true) }
+            if (urlKeys.isEmpty()) continue
+            var allUrlsSafe = true
+            var canonicalUrl: String? = null
+            for (urlKey in urlKeys) {
+                val rawUrl = entryMap.remove(urlKey)?.toString()?.trim()
+                if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
+                    allUrlsSafe = false
+                } else if (canonicalUrl == null) {
+                    canonicalUrl = rawUrl
+                } else if (canonicalUrl != rawUrl) {
+                    allUrlsSafe = false
+                }
+            }
+            if (!allUrlsSafe || canonicalUrl == null) continue
+
+            val pathKeys = entryMap.keys.filter { it.equals("path", ignoreCase = true) }
+            for (pathKey in pathKeys) {
+                entryMap.remove(pathKey)
+            }
 
             entryMap["type"] = "http"
-            entryMap["url"] = url
+            entryMap["url"] = canonicalUrl
             entryMap["path"] = buildSafeProviderPath(sectionKey, providerName)
             sanitizeProviderHealthCheck(entryMap)
             sanitized[providerName] = entryMap
