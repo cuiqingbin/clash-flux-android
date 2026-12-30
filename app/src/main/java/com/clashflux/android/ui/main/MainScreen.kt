@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -68,6 +69,11 @@ internal enum class PendingVpnPermissionAction {
     START,
     RESTART
 }
+
+internal val PendingVpnPermissionActionSaver: Saver<PendingVpnPermissionAction?, String> = Saver(
+    save = { action -> action?.name },
+    restore = { saved -> PendingVpnPermissionAction.entries.firstOrNull { it.name == saved } }
+)
 
 internal enum class VpnPermissionOutcome {
     START_VPN,
@@ -149,7 +155,9 @@ fun MainScreen(
         viewModel.setConnectionsMonitoringActive(connectionsActive)
         viewModel.setLogsMonitoringActive(logsActive)
     }
-    var pendingVpnAction by remember { mutableStateOf<PendingVpnPermissionAction?>(null) }
+    var pendingVpnAction by rememberSaveable(stateSaver = PendingVpnPermissionActionSaver) {
+        mutableStateOf<PendingVpnPermissionAction?>(null)
+    }
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
