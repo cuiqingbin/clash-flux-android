@@ -33,7 +33,7 @@ fun LiveStreamPauseButton(
     iconSize: Dp = 20.dp
 ) {
     val actionLabel = if (isPaused) resumeContentDescription else pauseContentDescription
-    val stateText = if (isPaused) "已暂停" else "实时更新中"
+    val stateText = if (isPaused) "已暂停" else "实时刷新中"
     val tint = if (isPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
 
     AccessibleTouchTargetBox(
