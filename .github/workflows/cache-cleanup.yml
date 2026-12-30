@@ -1,0 +1,75 @@
+name: Actions Cache Cleanup
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Prune legacy and redundant Gradle caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          caches_json="$(gh cache list --limit 1000 --json id,key,lastAccessedAt,createdAt,sizeInBytes)"
+          total_count="$(printf '%s' "$caches_json" | jq 'length')"
+          total_mib="$(printf '%s' "$caches_json" | jq '([.[].sizeInBytes] | add // 0) / 1048576 | round')"
+          echo "Cleanup start: ${total_count} caches (~${total_mib} MiB)"
+
+          # 1. 删除所有遗留 *-v1-* 与已废弃的 gradle-transforms-v2-* 条目
+          # 2. 对其余 gradle-*-v2-* 条目按前缀分组，仅保留最近访问的 2 个条目
+          mapfile -t ids_to_delete < <(
+            printf '%s' "$caches_json" | jq -r '
+              (
+                [ .[] | select((.key | contains("-v1-")) or (.key | startswith("gradle-transforms-v2-"))) | .id ]
+              ) + (
+                [ .[]
+                  | select((.key | contains("-v1-") | not) and (.key | startswith("gradle-transforms-v2-") | not))
+                  | select(.key | test("^gradle-[a-z-]+-v2-"))
+                  | . + { prefix: (.key | capture("^(?<p>gradle-[a-z-]+-v2)-").p) }
+                ]
+                | group_by(.prefix)
+                | map(sort_by(.lastAccessedAt // .createdAt) | reverse | .[2:] | .[].id)
+                | flatten
+              )
+              | unique
+              | .[]
+            '
+          )
+
+          if [ "${#ids_to_delete[@]}" -eq 0 ]; then
+            echo "No obsolete caches to delete."
+            exit 0
+          fi
+
+          deleted=0
+          skipped=0
+          for id in "${ids_to_delete[@]}"; do
+            if err="$(gh cache delete "$id" 2>&1)"; then
+              deleted=$((deleted + 1))
+            elif printf '%s' "$err" | grep -qiE '404|not found'; then
+              echo "Cache ID ${id} already removed (404), skipping."
+              skipped=$((skipped + 1))
+            else
+              echo "::warning::Failed to delete cache ID ${id}: ${err}"
+              skipped=$((skipped + 1))
+            fi
+          done
+
+          remaining_json="$(gh cache list --limit 1000 --json id,sizeInBytes)"
+          remaining_count="$(printf '%s' "$remaining_json" | jq 'length')"
+          remaining_mib="$(printf '%s' "$remaining_json" | jq '([.[].sizeInBytes] | add // 0) / 1048576 | round')"
+          echo "Cleanup complete: deleted=${deleted}, skipped=${skipped}, remaining=${remaining_count} caches (~${remaining_mib} MiB)"

@@ -207,7 +207,7 @@ android {
       abortOnError = true
       checkReleaseBuilds = true
       htmlReport = true
-      xmlReport = true
+      xmlReport = false
       textReport = false
       sarifReport = false
     }
