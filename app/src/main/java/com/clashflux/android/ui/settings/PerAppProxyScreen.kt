@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.clashflux.android.R
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
@@ -151,8 +152,8 @@ fun PerAppProxyScreen(
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            try {
+        val loaded = loadInstalledAppsSafely {
+            withContext(Dispatchers.IO) {
                 val pm = context.packageManager
                 val selfPkg = context.packageName
                 val unsorted = pm.getInstalledPackages(0).mapNotNull { pkg ->
@@ -167,8 +168,6 @@ fun PerAppProxyScreen(
                     )
                 }
                 sortInstalledApps(unsorted)
-            } catch (_: Exception) {
-                emptyList()
             }
         }
         apps = loaded
@@ -449,10 +448,10 @@ private fun AppIconThumbnail(
     val bitmap by produceState<ImageBitmap?>(initialValue = iconCache.get(packageName), key1 = packageName) {
         if (value == null) {
             value = withContext(Dispatchers.IO) {
-                runCatching {
+                loadAppIconSafely {
                     val drawable = context.packageManager.getApplicationIcon(packageName)
                     drawable.toBitmap(width = 72, height = 72).asImageBitmap()
-                }.getOrNull()?.also { loaded ->
+                }?.also { loaded ->
                     iconCache.put(packageName, loaded)
                 }
             }
@@ -485,3 +484,11 @@ private fun AppIconThumbnail(
         }
     }
 }
+
+internal suspend fun loadInstalledAppsSafely(
+    loader: suspend () -> List<AppInfo>
+): List<AppInfo> = runSuspendCatching { loader() }.getOrDefault(emptyList())
+
+internal suspend fun <T> loadAppIconSafely(
+    loader: suspend () -> T
+): T? = runSuspendCatching { loader() }.getOrNull()

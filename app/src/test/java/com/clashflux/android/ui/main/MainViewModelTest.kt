@@ -66,14 +66,18 @@ class MainViewModelTest {
             loadCalls++
             return profiles
         }
-        override suspend fun selectProfile(profileId: String): Pair<List<Profile>, Profile?> = profiles to profiles.firstOrNull()
+        override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> =
+            Result.success(profiles to profiles.firstOrNull())
         override suspend fun addProfile(nameInput: String, rawInput: String) = Result.failure<Pair<List<Profile>, Profile>>(UnsupportedOperationException())
         override suspend fun importLocalYamlProfile(nameInput: String, yamlText: String) = Result.failure<Pair<List<Profile>, Profile>>(UnsupportedOperationException())
         override suspend fun updateProfile(profileId: String) = Result.failure<Pair<List<Profile>, Profile>>(UnsupportedOperationException())
-        override suspend fun editProfileInfo(profileId: String, name: String, url: String) = profiles
-        override suspend fun deleteProfile(profileId: String) = profiles to null
+        override suspend fun editProfileInfo(profileId: String, name: String, url: String): Result<List<Profile>> =
+            Result.success(profiles)
+        override suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> =
+            Result.success(profiles to null)
         override suspend fun readProfileYaml(profileId: String) = ""
-        override suspend fun writeProfileYaml(profileId: String, content: String): Profile? = null
+        override suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?> =
+            Result.success(null)
         override suspend fun hasProfileBackup(profileId: String) = false
         override suspend fun restoreProfileBackup(profileId: String) = Result.failure<Profile>(UnsupportedOperationException())
     }

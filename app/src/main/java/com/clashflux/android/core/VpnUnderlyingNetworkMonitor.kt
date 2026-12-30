@@ -28,7 +28,41 @@ internal class VpnUnderlyingNetworkMonitor(
     @Volatile
     private var activeIpv6Enabled: Boolean = false
 
+    @Volatile
+    private var closed: Boolean = false
+
+    private val instanceGeneration = AtomicLong(0L)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    internal fun beginRegistrationTokens(): Pair<Long, Long>? = synchronized(networkCallbackLock) {
+        if (closed) return@synchronized null
+        activeNetworkCallbackToken.incrementAndGet() to instanceGeneration.incrementAndGet()
+    }
+
+    internal fun isDualGenerationActive(globalToken: Long, localToken: Long): Boolean =
+        !closed &&
+            isCallbackGenerationActive(globalToken, activeNetworkCallbackToken.get()) &&
+            isCallbackGenerationActive(localToken, instanceGeneration.get())
+
+    internal fun tryCommitCallbackGeneration(
+        globalToken: Long,
+        localToken: Long,
+        onCommit: () -> Unit,
+        onReject: () -> Unit
+    ): Boolean {
+        val committed = synchronized(networkCallbackLock) {
+            if (isDualGenerationActive(globalToken, localToken)) {
+                onCommit()
+                true
+            } else {
+                false
+            }
+        }
+        if (!committed) {
+            onReject()
+        }
+        return committed
+    }
 
     fun findInitialPhysicalNetwork(cm: ConnectivityManager): Network? {
         val active = cm.activeNetwork ?: return null
@@ -48,18 +82,17 @@ internal class VpnUnderlyingNetworkMonitor(
         ipv6Enabled: Boolean,
         clearGlobalStateOnReset: Boolean
     ) {
+        if (closed) return
         activeIpv6Enabled = ipv6Enabled
         unregister(clearGlobalState = clearGlobalStateOnReset)
         val cm = contextProvider().getSystemService(ConnectivityManager::class.java) ?: return
-        val callbackToken = synchronized(networkCallbackLock) {
-            activeNetworkCallbackToken.incrementAndGet()
-        }
+        val (callbackToken, localToken) = beginRegistrationTokens() ?: return
         var isDefaultCallbackMode = true
 
         initialPhysicalNetwork?.let { network ->
             val initialLinkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
             synchronized(networkCallbackLock) {
-                if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                if (isDualGenerationActive(callbackToken, localToken)) {
                     syncUnderlyingNetworkAndDnsLocked(
                         network = network,
                         linkProperties = initialLinkProperties,
@@ -71,16 +104,16 @@ internal class VpnUnderlyingNetworkMonitor(
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                if (!isDualGenerationActive(callbackToken, localToken)) return
                 val caps = cm.getNetworkCapabilities(network) ?: return
                 val accepted = synchronized(networkCallbackLock) {
-                    isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get()) &&
+                    isDualGenerationActive(callbackToken, localToken) &&
                         shouldAcceptNetworkLocked(network, caps, isDefaultCallbackMode)
                 }
                 if (!accepted) return
                 val linkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
                 val shouldCloseStale = synchronized(networkCallbackLock) {
-                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    if (!isDualGenerationActive(callbackToken, localToken)) {
                         false
                     } else {
                         syncUnderlyingNetworkAndDnsLocked(
@@ -91,14 +124,14 @@ internal class VpnUnderlyingNetworkMonitor(
                     }
                 }
                 if (shouldCloseStale) {
-                    dispatchCloseAllConnections(callbackToken)
+                    dispatchCloseAllConnections(callbackToken, localToken)
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                if (!isDualGenerationActive(callbackToken, localToken)) return
                 val shouldSwitchAndQuery = synchronized(networkCallbackLock) {
-                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    if (!isDualGenerationActive(callbackToken, localToken)) {
                         return@synchronized false
                     }
                     if (!shouldAcceptNetworkLocked(network, networkCapabilities, isDefaultCallbackMode)) {
@@ -113,7 +146,7 @@ internal class VpnUnderlyingNetworkMonitor(
 
                 val linkProperties = runCatching { cm.getLinkProperties(network) }.getOrNull()
                 val shouldCloseStale = synchronized(networkCallbackLock) {
-                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    if (!isDualGenerationActive(callbackToken, localToken)) {
                         false
                     } else {
                         syncUnderlyingNetworkAndDnsLocked(
@@ -124,14 +157,14 @@ internal class VpnUnderlyingNetworkMonitor(
                     }
                 }
                 if (shouldCloseStale) {
-                    dispatchCloseAllConnections(callbackToken)
+                    dispatchCloseAllConnections(callbackToken, localToken)
                 }
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                if (!isDualGenerationActive(callbackToken, localToken)) return
                 val needsCapabilityValidation = synchronized(networkCallbackLock) {
-                    isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get()) &&
+                    isDualGenerationActive(callbackToken, localToken) &&
                         VpnServiceStateBus.currentUnderlyingNetwork == null
                 }
                 val caps = if (needsCapabilityValidation) {
@@ -140,7 +173,7 @@ internal class VpnUnderlyingNetworkMonitor(
                     null
                 }
                 synchronized(networkCallbackLock) {
-                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+                    if (!isDualGenerationActive(callbackToken, localToken)) return
                     val current = VpnServiceStateBus.currentUnderlyingNetwork
                     if (current == null) {
                         val valid = caps != null && shouldBindNetworkOnLinkPropertiesChanged(
@@ -161,7 +194,7 @@ internal class VpnUnderlyingNetworkMonitor(
 
             override fun onLost(network: Network) {
                 val shouldCloseStale = synchronized(networkCallbackLock) {
-                    if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
+                    if (!isDualGenerationActive(callbackToken, localToken)) {
                         return@synchronized false
                     }
                     val current = VpnServiceStateBus.currentUnderlyingNetwork
@@ -181,7 +214,7 @@ internal class VpnUnderlyingNetworkMonitor(
                     }
                 }
                 if (shouldCloseStale) {
-                    dispatchCloseAllConnections(callbackToken)
+                    dispatchCloseAllConnections(callbackToken, localToken)
                 }
             }
         }
@@ -191,13 +224,12 @@ internal class VpnUnderlyingNetworkMonitor(
             // Android's single active physical network (Wi-Fi / primary 5G SIM) even in restricted
             // environments where NET_CAPABILITY_VALIDATED may be absent.
             cm.registerDefaultNetworkCallback(callback)
-            synchronized(networkCallbackLock) {
-                if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
-                    networkCallback = callback
-                } else {
-                    runCatching { cm.unregisterNetworkCallback(callback) }
-                }
-            }
+            tryCommitCallbackGeneration(
+                globalToken = callbackToken,
+                localToken = localToken,
+                onCommit = { networkCallback = callback },
+                onReject = { runCatching { cm.unregisterNetworkCallback(callback) } }
+            )
         }.onFailure { e ->
             Log.w(TAG, "registerDefaultNetworkCallback failed, falling back to non-VPN internet request: ${e.message}")
             isDefaultCallbackMode = false
@@ -207,13 +239,12 @@ internal class VpnUnderlyingNetworkMonitor(
                 .build()
             runCatching {
                 cm.registerNetworkCallback(fallbackRequest, callback)
-                synchronized(networkCallbackLock) {
-                    if (isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) {
-                        networkCallback = callback
-                    } else {
-                        runCatching { cm.unregisterNetworkCallback(callback) }
-                    }
-                }
+                tryCommitCallbackGeneration(
+                    globalToken = callbackToken,
+                    localToken = localToken,
+                    onCommit = { networkCallback = callback },
+                    onReject = { runCatching { cm.unregisterNetworkCallback(callback) } }
+                )
             }.onFailure { fallbackErr ->
                 Log.w(TAG, "Fallback registerNetworkCallback failed: ${fallbackErr.message}")
             }
@@ -222,6 +253,7 @@ internal class VpnUnderlyingNetworkMonitor(
 
     fun unregister(clearGlobalState: Boolean) {
         val cb = synchronized(networkCallbackLock) {
+            instanceGeneration.incrementAndGet()
             if (clearGlobalState) {
                 activeNetworkCallbackToken.incrementAndGet()
                 VpnServiceStateBus.setCurrentUnderlyingNetwork(null)
@@ -235,10 +267,27 @@ internal class VpnUnderlyingNetworkMonitor(
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
-    private fun dispatchCloseAllConnections(callbackToken: Long) {
-        if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return
+    fun close(clearGlobalState: Boolean = false) {
+        val cb = synchronized(networkCallbackLock) {
+            closed = true
+            instanceGeneration.incrementAndGet()
+            if (clearGlobalState) {
+                activeNetworkCallbackToken.incrementAndGet()
+                VpnServiceStateBus.setCurrentUnderlyingNetwork(null)
+                lastNotifiedDnsServers = emptyList()
+            }
+            val existing = networkCallback
+            networkCallback = null
+            existing
+        } ?: return
+        val cm = contextProvider().getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun dispatchCloseAllConnections(callbackToken: Long, localToken: Long) {
+        if (!isDualGenerationActive(callbackToken, localToken)) return
         serviceScope.launch {
-            if (!isCallbackGenerationActive(callbackToken, activeNetworkCallbackToken.get())) return@launch
+            if (!isDualGenerationActive(callbackToken, localToken)) return@launch
             MihomoControllerClient.closeAllConnections()
         }
     }

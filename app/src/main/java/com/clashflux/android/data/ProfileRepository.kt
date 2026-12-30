@@ -46,14 +46,14 @@ data class ResolvedConfigPayload(
 
 interface ProfileStore {
     suspend fun loadProfiles(): List<Profile>
-    suspend fun selectProfile(profileId: String): Pair<List<Profile>, Profile?>
+    suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>>
     suspend fun addProfile(nameInput: String, rawInput: String): Result<Pair<List<Profile>, Profile>>
     suspend fun importLocalYamlProfile(nameInput: String, yamlText: String): Result<Pair<List<Profile>, Profile>>
     suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>>
-    suspend fun editProfileInfo(profileId: String, name: String, url: String): List<Profile>
-    suspend fun deleteProfile(profileId: String): Pair<List<Profile>, Profile?>
+    suspend fun editProfileInfo(profileId: String, name: String, url: String): Result<List<Profile>>
+    suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>>
     suspend fun readProfileYaml(profileId: String): String
-    suspend fun writeProfileYaml(profileId: String, content: String): Profile?
+    suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?>
     suspend fun hasProfileBackup(profileId: String): Boolean
     suspend fun restoreProfileBackup(profileId: String): Result<Profile>
 }
@@ -86,14 +86,17 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
     }
 
-    override suspend fun selectProfile(profileId: String): Pair<List<Profile>, Profile?> = withContext(Dispatchers.IO) {
-        storageMutex.withLock {
-            val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-            val updated = current.map { it.copy(isSelected = it.id == profileId) }
-            writeProfilesUnlocked(updated)
-            updated to updated.find { it.isSelected }
+    override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> =
+        withContext(Dispatchers.IO) {
+            runSuspendCatching {
+                storageMutex.withLock {
+                    val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                    val updated = current.map { it.copy(isSelected = it.id == profileId) }
+                    writeProfilesUnlocked(updated)
+                    updated to updated.find { it.isSelected }
+                }
+            }
         }
-    }
 
     override suspend fun addProfile(nameInput: String, rawInput: String): Result<Pair<List<Profile>, Profile>> =
         withContext(Dispatchers.IO) {
@@ -284,38 +287,42 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
     }
 
-    override suspend fun editProfileInfo(profileId: String, name: String, url: String): List<Profile> =
+    override suspend fun editProfileInfo(profileId: String, name: String, url: String): Result<List<Profile>> =
         withContext(Dispatchers.IO) {
             val cleanName = stripSingleLineControl(name).ifBlank { "订阅配置" }
             val cleanUrl = ClashConfigEditor.sanitizeYaml(url).trim()
-            storageMutex.withLock {
-                val updated = readProfilesUnlocked(failOnUnrecoverableCorruption = true).map {
-                    if (it.id == profileId) it.copy(name = cleanName, url = cleanUrl) else it
+            runSuspendCatching {
+                storageMutex.withLock {
+                    val updated = readProfilesUnlocked(failOnUnrecoverableCorruption = true).map {
+                        if (it.id == profileId) it.copy(name = cleanName, url = cleanUrl) else it
+                    }
+                    writeProfilesUnlocked(updated)
+                    updated
                 }
-                writeProfilesUnlocked(updated)
-                updated
             }
         }
 
-    override suspend fun deleteProfile(profileId: String): Pair<List<Profile>, Profile?> =
+    override suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> =
         withContext(Dispatchers.IO) {
-            storageMutex.withLock {
-                val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                val target = current.find { it.id == profileId }
-                if (target != null) {
-                    val file = File(target.filePath)
-                    runSuspendCatching { file.delete() }
-                    runSuspendCatching { backupFileFor(file).delete() }
-                }
+            runSuspendCatching {
+                storageMutex.withLock {
+                    val current = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                    val target = current.find { it.id == profileId }
+                    if (target != null) {
+                        val file = File(target.filePath)
+                        runSuspendCatching { file.delete() }
+                        runSuspendCatching { backupFileFor(file).delete() }
+                    }
 
-                val remaining = current.filterNot { it.id == profileId }
-                val finalUpdated = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {
-                    remaining.mapIndexed { idx, p -> p.copy(isSelected = idx == 0) }
-                } else {
-                    remaining
+                    val remaining = current.filterNot { it.id == profileId }
+                    val finalUpdated = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {
+                        remaining.mapIndexed { idx, p -> p.copy(isSelected = idx == 0) }
+                    } else {
+                        remaining
+                    }
+                    writeProfilesUnlocked(finalUpdated)
+                    finalUpdated to finalUpdated.find { it.isSelected }
                 }
-                writeProfilesUnlocked(finalUpdated)
-                finalUpdated to finalUpdated.find { it.isSelected }
             }
         }
 
@@ -329,17 +336,20 @@ class ProfileRepository @JvmOverloads internal constructor(
         }
     }
 
-    override suspend fun writeProfileYaml(profileId: String, content: String): Profile? = withContext(Dispatchers.IO) {
-        val sanitized = ClashConfigEditor.sanitizeYaml(content)
-        storageMutex.withLock {
-            val list = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-            val profile = list.find { it.id == profileId } ?: return@withContext null
-            val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
-            createBackupIfPresent(file, sanitized)
-            writeTextAtomic(file, sanitized)
-            profile
+    override suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?> =
+        withContext(Dispatchers.IO) {
+            val sanitized = ClashConfigEditor.sanitizeYaml(content)
+            runSuspendCatching {
+                storageMutex.withLock {
+                    val list = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                    val profile = list.find { it.id == profileId } ?: return@withLock null
+                    val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
+                    createBackupIfPresent(file, sanitized)
+                    writeTextAtomic(file, sanitized)
+                    profile
+                }
+            }
         }
-    }
 
     override suspend fun hasProfileBackup(profileId: String): Boolean = withContext(Dispatchers.IO) {
         storageMutex.withLock {

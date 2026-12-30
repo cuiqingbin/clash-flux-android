@@ -17,7 +17,7 @@ import org.junit.Test
 class ClashVpnServicePolicyTest {
 
     @Test
-    fun shouldIgnoreDuplicateStart_allowsReconnectDuringStoppingTransition() {
+    fun shouldIgnoreDuplicateStart_allowsReconnectDuringStoppingOrFailureCleanup() {
         assertFalse(
             ClashVpnService.shouldIgnoreDuplicateStart(
                 restartExisting = false,
@@ -31,6 +31,14 @@ class ClashVpnServicePolicyTest {
                 restartExisting = false,
                 state = ConnectionStatus.Connecting,
                 activeTransitionKind = ClashVpnService.TransitionKind.STOP,
+                hasActiveTransitionJob = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldIgnoreDuplicateStart(
+                restartExisting = false,
+                state = ConnectionStatus.Disconnected,
+                activeTransitionKind = ClashVpnService.TransitionKind.START,
                 hasActiveTransitionJob = true
             )
         )
@@ -67,28 +75,28 @@ class ClashVpnServicePolicyTest {
     @Test
     fun shouldPersistTraffic_throttlesPeriodicWritesUntilIntervalOrForceFlush() {
         assertFalse(
-            ClashVpnService.shouldPersistTraffic(
+            VpnTrafficTracker.shouldPersistTraffic(
                 dirty = false,
                 elapsedSinceLastPersistMs = 60_000L,
                 forceFlush = true
             )
         )
         assertFalse(
-            ClashVpnService.shouldPersistTraffic(
+            VpnTrafficTracker.shouldPersistTraffic(
                 dirty = true,
                 elapsedSinceLastPersistMs = 5_000L,
                 forceFlush = false
             )
         )
         assertTrue(
-            ClashVpnService.shouldPersistTraffic(
+            VpnTrafficTracker.shouldPersistTraffic(
                 dirty = true,
-                elapsedSinceLastPersistMs = ClashVpnService.TRAFFIC_PERSIST_INTERVAL_MS,
+                elapsedSinceLastPersistMs = VpnTrafficTracker.TRAFFIC_PERSIST_INTERVAL_MS,
                 forceFlush = false
             )
         )
         assertTrue(
-            ClashVpnService.shouldPersistTraffic(
+            VpnTrafficTracker.shouldPersistTraffic(
                 dirty = true,
                 elapsedSinceLastPersistMs = 500L,
                 forceFlush = true
@@ -125,7 +133,7 @@ class ClashVpnServicePolicyTest {
     }
 
     @Test
-    fun hasPendingRouteRestart_detectsSnapshotDriftOnlyWhenConnected() {
+    fun vpnRouteSnapshot_differsFrom_detectsRouteSettingDrift() {
         val settings = AppSettings(
             perAppMode = PerAppMode.ALL,
             perAppPackages = emptySet(),
@@ -139,48 +147,10 @@ class ClashVpnServicePolicyTest {
             bypassLan = true
         )
 
-        assertFalse(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Disconnected,
-                snapshot = matchingSnapshot,
-                settings = settings.copy(ipv6Enabled = true)
-            )
-        )
-        assertFalse(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Connected,
-                snapshot = null,
-                settings = settings.copy(ipv6Enabled = true)
-            )
-        )
-        assertFalse(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Connected,
-                snapshot = matchingSnapshot,
-                settings = settings
-            )
-        )
-        assertTrue(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Connected,
-                snapshot = matchingSnapshot,
-                settings = settings.copy(ipv6Enabled = true)
-            )
-        )
-        assertTrue(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Connected,
-                snapshot = matchingSnapshot,
-                settings = settings.copy(bypassLan = false)
-            )
-        )
-        assertTrue(
-            ClashVpnService.hasPendingRouteRestart(
-                state = ConnectionStatus.Connected,
-                snapshot = matchingSnapshot,
-                settings = settings.copy(perAppMode = PerAppMode.BYPASS_SELECTED)
-            )
-        )
+        assertFalse(matchingSnapshot.differsFrom(settings))
+        assertTrue(matchingSnapshot.differsFrom(settings.copy(ipv6Enabled = true)))
+        assertTrue(matchingSnapshot.differsFrom(settings.copy(bypassLan = false)))
+        assertTrue(matchingSnapshot.differsFrom(settings.copy(perAppMode = PerAppMode.BYPASS_SELECTED)))
     }
 
     @Test
@@ -228,42 +198,45 @@ class ClashVpnServicePolicyTest {
             "223.5.5.5:53",
             "119.29.29.29"
         )
-        org.junit.Assert.assertEquals(
+        assertEquals(
             listOf("223.5.5.5:53", "119.29.29.29:53"),
-            ClashVpnService.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = false)
+            VpnUnderlyingNetworkMonitor.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = false)
         )
-        org.junit.Assert.assertEquals(
+        assertEquals(
             listOf("[2409:8000::1]:53", "223.5.5.5:53", "119.29.29.29:53"),
-            ClashVpnService.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = true)
+            VpnUnderlyingNetworkMonitor.sanitizeUnderlyingDnsServers(mixed, ipv6Enabled = true)
         )
         // IPv6-only cellular DNS still preserved as fallback when no IPv4 DNS exists
-        org.junit.Assert.assertEquals(
+        assertEquals(
             listOf("[2409:8000::1]:53"),
-            ClashVpnService.sanitizeUnderlyingDnsServers(listOf("[2409:8000::1%rmnet0]:53"), ipv6Enabled = false)
+            VpnUnderlyingNetworkMonitor.sanitizeUnderlyingDnsServers(
+                listOf("[2409:8000::1%rmnet0]:53"),
+                ipv6Enabled = false
+            )
         )
     }
 
     @Test
     fun tunMtuAndUnderlyingNetworkManagement_matchClashMetaForAndroid() {
-        org.junit.Assert.assertEquals(9000, ClashVpnService.TUN_MTU)
-        assertTrue(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 26))
-        assertTrue(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 28))
-        assertFalse(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 29))
-        assertFalse(ClashVpnService.shouldManageUnderlyingNetworksExplicitly(sdkInt = 35))
+        assertEquals(9000, ClashVpnService.TUN_MTU)
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldManageUnderlyingNetworksExplicitly(sdkInt = 26))
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldManageUnderlyingNetworksExplicitly(sdkInt = 28))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldManageUnderlyingNetworksExplicitly(sdkInt = 29))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldManageUnderlyingNetworksExplicitly(sdkInt = 35))
     }
 
     @Test
     fun underlyingNetworkPolicies_dedupDnsProtectActiveNetworkAndRequireValidatedSwitch() {
-        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("223.5.5.5:53")))
-        assertFalse(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), emptyList()))
-        assertTrue(ClashVpnService.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("119.29.29.29:53")))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("223.5.5.5:53")))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), emptyList()))
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldNotifyDnsUpdate(listOf("223.5.5.5:53"), listOf("119.29.29.29:53")))
 
-        assertFalse(ClashVpnService.shouldClearUnderlyingNetwork(currentHandle = 100L, lostHandle = 200L))
-        assertFalse(ClashVpnService.shouldClearUnderlyingNetwork(currentHandle = null, lostHandle = 200L))
-        assertTrue(ClashVpnService.shouldClearUnderlyingNetwork(currentHandle = 100L, lostHandle = 100L))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldClearUnderlyingNetwork(currentHandle = 100L, lostHandle = 200L))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldClearUnderlyingNetwork(currentHandle = null, lostHandle = 200L))
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldClearUnderlyingNetwork(currentHandle = 100L, lostHandle = 100L))
 
         assertFalse(
-            ClashVpnService.shouldAcceptUnderlyingCandidate(
+            VpnUnderlyingNetworkMonitor.shouldAcceptUnderlyingCandidate(
                 hasInternet = true,
                 isNotVpn = false,
                 isValidated = true,
@@ -273,7 +246,7 @@ class ClashVpnServicePolicyTest {
         )
         // Fallback NetworkRequest still prefers validated when switching away from an active network
         assertFalse(
-            ClashVpnService.shouldAcceptUnderlyingCandidate(
+            VpnUnderlyingNetworkMonitor.shouldAcceptUnderlyingCandidate(
                 hasInternet = true,
                 isNotVpn = true,
                 isValidated = false,
@@ -283,7 +256,7 @@ class ClashVpnServicePolicyTest {
         )
         // Default network callback accepts non-validated default network (e.g. captive portal / China mobile)
         assertTrue(
-            ClashVpnService.shouldAcceptUnderlyingCandidate(
+            VpnUnderlyingNetworkMonitor.shouldAcceptUnderlyingCandidate(
                 hasInternet = true,
                 isNotVpn = true,
                 isValidated = false,
@@ -292,7 +265,7 @@ class ClashVpnServicePolicyTest {
             )
         )
         assertTrue(
-            ClashVpnService.shouldAcceptUnderlyingCandidate(
+            VpnUnderlyingNetworkMonitor.shouldAcceptUnderlyingCandidate(
                 hasInternet = true,
                 isNotVpn = true,
                 isValidated = true,
@@ -394,41 +367,41 @@ class ClashVpnServicePolicyTest {
 
     @Test
     fun networkCallbackGenerationAndLinkPropertiesPolicies_preventStaleUpdatesAndIpcSpam() {
-        assertTrue(ClashVpnService.isCallbackGenerationActive(callbackToken = 3L, currentToken = 3L))
-        assertFalse(ClashVpnService.isCallbackGenerationActive(callbackToken = 2L, currentToken = 3L))
+        assertTrue(VpnUnderlyingNetworkMonitor.isCallbackGenerationActive(callbackToken = 3L, currentToken = 3L))
+        assertFalse(VpnUnderlyingNetworkMonitor.isCallbackGenerationActive(callbackToken = 2L, currentToken = 3L))
 
-        assertTrue(ClashVpnService.shouldNotifyDnsClearedOnLost(listOf("223.5.5.5:53")))
-        assertFalse(ClashVpnService.shouldNotifyDnsClearedOnLost(emptyList()))
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldNotifyDnsClearedOnLost(listOf("223.5.5.5:53")))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldNotifyDnsClearedOnLost(emptyList()))
 
         assertTrue(
-            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+            VpnUnderlyingNetworkMonitor.shouldQueryLinkPropertiesOnCapabilitiesChanged(
                 currentHandle = null,
                 callbackHandle = 100L
             )
         )
         assertTrue(
-            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+            VpnUnderlyingNetworkMonitor.shouldQueryLinkPropertiesOnCapabilitiesChanged(
                 currentHandle = 100L,
                 callbackHandle = 200L
             )
         )
         assertFalse(
-            ClashVpnService.shouldQueryLinkPropertiesOnCapabilitiesChanged(
+            VpnUnderlyingNetworkMonitor.shouldQueryLinkPropertiesOnCapabilitiesChanged(
                 currentHandle = 100L,
                 callbackHandle = 100L
             )
         )
 
-        assertTrue(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = true))
-        assertFalse(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = false, isNotVpn = true))
-        assertFalse(ClashVpnService.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = false))
+        assertTrue(VpnUnderlyingNetworkMonitor.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = true))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = false, isNotVpn = true))
+        assertFalse(VpnUnderlyingNetworkMonitor.shouldBindNetworkOnLinkPropertiesChanged(hasInternet = true, isNotVpn = false))
     }
 
     @Test
     fun serviceInstanceIdentityAndTunFdDuplication_enforceSingleOwnership() {
-        assertTrue(ClashVpnService.isServiceInstanceActive(instanceId = 2L, currentActiveId = 2L))
-        assertFalse(ClashVpnService.isServiceInstanceActive(instanceId = 1L, currentActiveId = 2L))
-        assertFalse(ClashVpnService.isServiceInstanceActive(instanceId = 0L, currentActiveId = 0L))
+        assertTrue(VpnServiceStateBus.isServiceInstanceActive(instanceId = 2L, currentActiveId = 2L))
+        assertFalse(VpnServiceStateBus.isServiceInstanceActive(instanceId = 1L, currentActiveId = 2L))
+        assertFalse(VpnServiceStateBus.isServiceInstanceActive(instanceId = 0L, currentActiveId = 0L))
 
         assertEquals(42, ClashVpnService.duplicateTunFdOrNull { 42 })
         assertEquals(
@@ -441,28 +414,28 @@ class ClashVpnServicePolicyTest {
     @Test
     fun trafficPollingAndCoreSuspendPolicies_gateOnConnectionScreenSubscribersAndDoze() {
         assertTrue(
-            ClashVpnService.shouldPollTraffic(
+            VpnTrafficTracker.shouldPollTraffic(
                 state = ConnectionStatus.Connected,
                 isScreenInteractive = true,
                 hasUiSubscribers = true
             )
         )
         assertFalse(
-            ClashVpnService.shouldPollTraffic(
+            VpnTrafficTracker.shouldPollTraffic(
                 state = ConnectionStatus.Connected,
                 isScreenInteractive = false,
                 hasUiSubscribers = true
             )
         )
         assertFalse(
-            ClashVpnService.shouldPollTraffic(
+            VpnTrafficTracker.shouldPollTraffic(
                 state = ConnectionStatus.Connected,
                 isScreenInteractive = true,
                 hasUiSubscribers = false
             )
         )
         assertFalse(
-            ClashVpnService.shouldPollTraffic(
+            VpnTrafficTracker.shouldPollTraffic(
                 state = ConnectionStatus.Connecting,
                 isScreenInteractive = true,
                 hasUiSubscribers = true
@@ -470,19 +443,19 @@ class ClashVpnServicePolicyTest {
         )
 
         assertTrue(
-            ClashVpnService.shouldSuspendCoreForPowerState(
+            VpnSystemEventMonitor.shouldSuspendCoreForPowerState(
                 isVpnConnected = true,
                 isDeviceIdleMode = true
             )
         )
         assertFalse(
-            ClashVpnService.shouldSuspendCoreForPowerState(
+            VpnSystemEventMonitor.shouldSuspendCoreForPowerState(
                 isVpnConnected = true,
                 isDeviceIdleMode = false
             )
         )
         assertFalse(
-            ClashVpnService.shouldSuspendCoreForPowerState(
+            VpnSystemEventMonitor.shouldSuspendCoreForPowerState(
                 isVpnConnected = false,
                 isDeviceIdleMode = true
             )
@@ -494,7 +467,7 @@ class ClashVpnServicePolicyTest {
         var syncRuns = 0
 
         // Startup dispatch with delayMs = 0L must not block caller synchronously
-        val startupJob = ClashVpnService.schedulePackageSync(
+        val startupJob = VpnSystemEventMonitor.schedulePackageSync(
             scope = this,
             previousJob = null,
             delayMs = 0L
@@ -507,10 +480,10 @@ class ClashVpnServicePolicyTest {
         assertTrue(startupJob.isCompleted)
 
         // Rapid package broadcasts coalesce into a single sync after debounce window
-        var activeJob = ClashVpnService.schedulePackageSync(
+        var activeJob = VpnSystemEventMonitor.schedulePackageSync(
             scope = this,
             previousJob = startupJob,
-            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+            delayMs = VpnSystemEventMonitor.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
         ) {
             syncRuns++
         }
@@ -518,10 +491,10 @@ class ClashVpnServicePolicyTest {
         runCurrent()
         assertEquals(1, syncRuns)
 
-        activeJob = ClashVpnService.schedulePackageSync(
+        activeJob = VpnSystemEventMonitor.schedulePackageSync(
             scope = this,
             previousJob = activeJob,
-            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+            delayMs = VpnSystemEventMonitor.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
         ) {
             syncRuns++
         }
@@ -534,15 +507,15 @@ class ClashVpnServicePolicyTest {
         assertEquals(2, syncRuns)
 
         // Cancellation during teardown prevents pending sync from running
-        val teardownJob = ClashVpnService.schedulePackageSync(
+        val teardownJob = VpnSystemEventMonitor.schedulePackageSync(
             scope = this,
             previousJob = activeJob,
-            delayMs = ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
+            delayMs = VpnSystemEventMonitor.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS
         ) {
             syncRuns++
         }
         teardownJob.cancel()
-        advanceTimeBy(ClashVpnService.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS + 500L)
+        advanceTimeBy(VpnSystemEventMonitor.PACKAGE_CHANGE_SYNC_DEBOUNCE_MS + 500L)
         runCurrent()
         assertEquals(2, syncRuns)
     }

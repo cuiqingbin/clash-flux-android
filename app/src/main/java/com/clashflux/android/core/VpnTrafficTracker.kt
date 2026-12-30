@@ -42,6 +42,8 @@ internal class VpnTrafficTracker(
     @Volatile
     private var trafficPersistDirty: Boolean = false
 
+    private val tickerLock = Any()
+    private var closed: Boolean = false
     private var tickerJob: Job? = null
 
     fun persistTotalTraffic(forceFlush: Boolean, lastPersistElapsedMs: Long): Long {
@@ -115,48 +117,61 @@ internal class VpnTrafficTracker(
         hasUiSubscribersFlow: Flow<Boolean> = VpnServiceStateBus.hasTrafficUiSubscribersFlow(),
         pollIntervalMs: Long = 1000L
     ) {
-        tickerJob?.cancel()
-        tickerJob = scope.launch {
-            var lastPersistElapsed = elapsedRealtimeMs()
-            combine(
-                VpnServiceStateBus.serviceState,
-                isScreenInteractiveFlow,
-                hasUiSubscribersFlow
-            ) { state, screenInteractive, hasSubscribers ->
-                shouldPollTraffic(state, screenInteractive, hasSubscribers)
-            }.distinctUntilChanged().collectLatest { shouldPoll ->
-                if (!shouldPoll) {
-                    if (VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
-                        lastPersistElapsed = syncTrafficSnapshot(
-                            includeInstantSpeed = false,
-                            forceFlush = true,
-                            lastPersistElapsedMs = lastPersistElapsed
-                        )
+        synchronized(tickerLock) {
+            if (closed) return
+            tickerJob?.cancel()
+            tickerJob = scope.launch {
+                var lastPersistElapsed = elapsedRealtimeMs()
+                combine(
+                    VpnServiceStateBus.serviceState,
+                    isScreenInteractiveFlow,
+                    hasUiSubscribersFlow
+                ) { state, screenInteractive, hasSubscribers ->
+                    shouldPollTraffic(state, screenInteractive, hasSubscribers)
+                }.distinctUntilChanged().collectLatest { shouldPoll ->
+                    if (!shouldPoll) {
+                        if (VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
+                            lastPersistElapsed = syncTrafficSnapshot(
+                                includeInstantSpeed = false,
+                                forceFlush = true,
+                                lastPersistElapsedMs = lastPersistElapsed
+                            )
+                        }
+                        return@collectLatest
                     }
-                    return@collectLatest
-                }
 
-                lastPersistElapsed = syncTrafficSnapshot(
-                    includeInstantSpeed = false,
-                    forceFlush = false,
-                    lastPersistElapsedMs = lastPersistElapsed
-                )
-                while (isActive && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
-                    delay(pollIntervalMs)
-                    if (VpnServiceStateBus.serviceState.value != ConnectionStatus.Connected) break
                     lastPersistElapsed = syncTrafficSnapshot(
-                        includeInstantSpeed = true,
+                        includeInstantSpeed = false,
                         forceFlush = false,
                         lastPersistElapsedMs = lastPersistElapsed
                     )
+                    while (isActive && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
+                        delay(pollIntervalMs)
+                        if (VpnServiceStateBus.serviceState.value != ConnectionStatus.Connected) break
+                        lastPersistElapsed = syncTrafficSnapshot(
+                            includeInstantSpeed = true,
+                            forceFlush = false,
+                            lastPersistElapsedMs = lastPersistElapsed
+                        )
+                    }
                 }
             }
         }
     }
 
     fun stopTicker() {
-        tickerJob?.cancel()
-        tickerJob = null
+        synchronized(tickerLock) {
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+
+    fun close() {
+        synchronized(tickerLock) {
+            closed = true
+            tickerJob?.cancel()
+            tickerJob = null
+        }
     }
 
     companion object {

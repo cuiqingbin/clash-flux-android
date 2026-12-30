@@ -88,7 +88,7 @@ class ProfileRepositoryBackupTest {
         val (_, created) = repo.importLocalYamlProfile("Local", v1).getOrThrow()
         assertFalse(repo.hasProfileBackup(created.id))
 
-        repo.writeProfileYaml(created.id, v2)
+        repo.writeProfileYaml(created.id, v2).getOrThrow()
         assertTrue(repo.hasProfileBackup(created.id))
         assertTrue(repo.readProfileYaml(created.id).contains("NodeV2"))
 
@@ -105,13 +105,13 @@ class ProfileRepositoryBackupTest {
         val v2 = "mixed-port: 7893\nrules:\n  - MATCH,DIRECT\n"
 
         val (_, created) = repo.importLocalYamlProfile("ToDelete", v1).getOrThrow()
-        repo.writeProfileYaml(created.id, v2)
+        repo.writeProfileYaml(created.id, v2).getOrThrow()
         val yamlFile = File(created.filePath)
         val bakFile = File("${created.filePath}.bak")
         assertTrue(yamlFile.exists())
         assertTrue(bakFile.exists())
 
-        val (remaining, _) = repo.deleteProfile(created.id)
+        val (remaining, _) = repo.deleteProfile(created.id).getOrThrow()
         assertTrue(remaining.isEmpty())
         assertFalse(yamlFile.exists())
         assertFalse(bakFile.exists())
@@ -315,7 +315,7 @@ class ProfileRepositoryBackupTest {
             }
         }
         val deleteJob = async(Dispatchers.IO) {
-            repo.deleteProfile(created.id)
+            repo.deleteProfile(created.id).getOrThrow()
         }
         awaitAll(readJob, deleteJob)
         assertEquals("", repo.readProfileYaml(created.id))
@@ -394,7 +394,7 @@ class ProfileRepositoryBackupTest {
         }
         val v2 = "mixed-port: 7892\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
         val (_, created) = repo.importLocalYamlProfile("LargeLocal", largeV1).getOrThrow()
-        repo.writeProfileYaml(created.id, v2)
+        repo.writeProfileYaml(created.id, v2).getOrThrow()
         assertTrue(repo.hasProfileBackup(created.id))
 
         val restoreDeferred = async(Dispatchers.IO) { repo.restoreProfileBackup(created.id) }

@@ -1577,6 +1577,125 @@ class MainCoordinatorTest {
         assertFalse(coordinator.isConnectionsPaused.value)
     }
 
+    @Test
+    fun profileWriteOperations_onCorruptIndexFailure_degradeSafelyWithToastAndNoCrash() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val corruptMsg = "profiles.json 索引已损坏并已隔离，请手动检查备份"
+        val p1 = Profile(id = "p1", name = "Alpha", url = "https://a.example/sub", filePath = "/fake/p1.yaml", isSelected = true)
+        val p2 = Profile(id = "p2", name = "Beta", url = "https://b.example/sub", filePath = "/fake/p2.yaml", isSelected = false)
+        val validYaml = """
+            mode: rule
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA, DIRECT]
+            rules:
+              - MATCH,Proxy
+        """.trimIndent()
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1, p2),
+            initialYamls = mapOf("p1" to validYaml, "p2" to validYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { path -> profileStore.currentYaml(path) }
+        )
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        env.toasts.clear()
+
+        // 1. selectProfile failure keeps current profiles and emits error toast
+        profileStore.nextSelectFailure = IllegalStateException(corruptMsg)
+        coordinator.selectProfile("p2")
+        runCurrent()
+        assertEquals(listOf(p1, p2), coordinator.profiles.value)
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        profileStore.nextSelectFailure = null
+        env.toasts.clear()
+
+        // 2. editProfileInfo failure keeps current profiles and emits error toast (no success toast)
+        profileStore.nextEditFailure = IllegalStateException(corruptMsg)
+        coordinator.editProfileInfo("p1", "Renamed", "https://new.example/sub")
+        runCurrent()
+        assertEquals("Alpha", coordinator.profiles.value.first { it.id == "p1" }.name)
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        assertFalse(env.toasts.any { it.contains("配置信息已更新") })
+        profileStore.nextEditFailure = null
+        env.toasts.clear()
+
+        // 3. editProfileInfo success emits success toast
+        coordinator.editProfileInfo("p1", "AlphaRenamed", "https://a.example/sub")
+        runCurrent()
+        assertEquals("AlphaRenamed", coordinator.profiles.value.first { it.id == "p1" }.name)
+        assertTrue(env.toasts.any { it.contains("配置信息已更新") })
+        env.toasts.clear()
+
+        // 4. deleteProfile failure keeps profiles and VPN state unchanged
+        profileStore.nextDeleteFailure = IllegalStateException(corruptMsg)
+        coordinator.deleteProfile("p1")
+        runCurrent()
+        assertEquals(2, coordinator.profiles.value.size)
+        assertEquals(0, env.stopVpnCalls)
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        profileStore.nextDeleteFailure = null
+        env.toasts.clear()
+
+        // 5. executeProfileImport rollback failure does not throw and merges rollback error into Result & toast
+        env.loadCoreConfigHandler = { false }
+        env.lastLoadErrorValue = "bad proxy"
+        profileStore.nextDeleteFailure = IllegalStateException(corruptMsg)
+        val importResult = coordinator.importLocalProfile("Broken", validYaml)
+        assertTrue(importResult.isFailure)
+        assertTrue(importResult.exceptionOrNull()?.message.orEmpty().contains(corruptMsg))
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        profileStore.nextDeleteFailure = null
+        env.loadCoreConfigHandler = null
+        env.lastLoadErrorValue = null
+        env.toasts.clear()
+
+        // 6. saveProfileYaml / saveProfileRules / saveProfileProxies failure degrades cleanly with error toast
+        profileStore.nextWriteYamlFailure = IllegalStateException(corruptMsg)
+        assertFalse(coordinator.saveProfileYaml("p1", validYaml))
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        env.toasts.clear()
+
+        assertFalse(coordinator.saveProfileRules("p1", listOf(ClashRule(type = "MATCH", payload = "", policy = "DIRECT"))))
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+        env.toasts.clear()
+
+        assertFalse(
+            coordinator.saveProfileProxies(
+                "p1",
+                listOf(
+                    mapOf(
+                        "name" to "NodeB",
+                        "type" to "ss",
+                        "server" to "2.2.2.2",
+                        "port" to 443,
+                        "cipher" to "aes-128-gcm",
+                        "password" to "pwd"
+                    )
+                )
+            )
+        )
+        assertTrue(env.toasts.any { it.contains(corruptMsg) })
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -1619,6 +1738,10 @@ class MainCoordinatorTest {
         private val yamls = initialYamls.toMutableMap()
         private val backups = initialBackups.toMutableMap()
         var nextAddFailure: Throwable? = null
+        var nextSelectFailure: Throwable? = null
+        var nextEditFailure: Throwable? = null
+        var nextDeleteFailure: Throwable? = null
+        var nextWriteYamlFailure: Throwable? = null
         var nextYaml: String = ""
         var yamlByIdWriter: ((String, String) -> Unit)? = null
         var updateGate: CompletableDeferred<Unit>? = null
@@ -1634,12 +1757,13 @@ class MainCoordinatorTest {
 
         override suspend fun loadProfiles(): List<Profile> = list.toList()
 
-        override suspend fun selectProfile(profileId: String): Pair<List<Profile>, Profile?> {
+        override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> {
             selectGates[profileId]?.await()
+            nextSelectFailure?.let { return Result.failure(it) }
             for (i in list.indices) {
                 list[i] = list[i].copy(isSelected = list[i].id == profileId)
             }
-            return list.toList() to list.find { it.isSelected }
+            return Result.success(list.toList() to list.find { it.isSelected })
         }
 
         override suspend fun addProfile(nameInput: String, rawInput: String): Result<Pair<List<Profile>, Profile>> {
@@ -1672,20 +1796,22 @@ class MainCoordinatorTest {
             return Result.success(list.toList() to updated)
         }
 
-        override suspend fun editProfileInfo(profileId: String, name: String, url: String): List<Profile> {
+        override suspend fun editProfileInfo(profileId: String, name: String, url: String): Result<List<Profile>> {
+            nextEditFailure?.let { return Result.failure(it) }
             val idx = list.indexOfFirst { it.id == profileId }
             if (idx != -1) list[idx] = list[idx].copy(name = name, url = url)
-            return list.toList()
+            return Result.success(list.toList())
         }
 
-        override suspend fun deleteProfile(profileId: String): Pair<List<Profile>, Profile?> {
+        override suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> {
+            nextDeleteFailure?.let { return Result.failure(it) }
             list.removeAll { it.id == profileId }
             yamls.remove(profileId)
             backups.remove(profileId)
             if (list.isNotEmpty() && list.none { it.isSelected }) {
                 list[0] = list[0].copy(isSelected = true)
             }
-            return list.toList() to list.find { it.isSelected }
+            return Result.success(list.toList() to list.find { it.isSelected })
         }
 
         override suspend fun readProfileYaml(profileId: String): String {
@@ -1693,12 +1819,13 @@ class MainCoordinatorTest {
             return yamls[profileId].orEmpty()
         }
 
-        override suspend fun writeProfileYaml(profileId: String, content: String): Profile? {
+        override suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?> {
             onWriteYaml?.invoke()
-            val profile = list.find { it.id == profileId } ?: return null
+            nextWriteYamlFailure?.let { return Result.failure(it) }
+            val profile = list.find { it.id == profileId } ?: return Result.success(null)
             yamls[profileId]?.let { backups[profileId] = it }
             yamls[profileId] = content
-            return profile
+            return Result.success(profile)
         }
 
         override suspend fun hasProfileBackup(profileId: String): Boolean = profileId in backups

@@ -2,8 +2,11 @@ package com.clashflux.android.ui.settings
 
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,5 +81,41 @@ class PerAppProxyLogicTest {
 
         val hiddenSystemQuery = filterInstalledApps(sampleApps, searchQuery = "Settings", hideSystemApps = true)
         assertTrue(hiddenSystemQuery.isEmpty())
+    }
+
+    @Test
+    fun `loadInstalledAppsSafely propagates CancellationException and falls back to emptyList on failure`() = runTest {
+        var caughtCancel = false
+        try {
+            loadInstalledAppsSafely {
+                throw CancellationException("scan cancelled")
+            }
+        } catch (_: CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("CancellationException must propagate", caughtCancel)
+
+        val fallback = loadInstalledAppsSafely {
+            throw SecurityException("pm unavailable")
+        }
+        assertTrue(fallback.isEmpty())
+    }
+
+    @Test
+    fun `loadAppIconSafely propagates CancellationException and falls back to null on failure`() = runTest {
+        var caughtCancel = false
+        try {
+            loadAppIconSafely<String> {
+                throw CancellationException("icon cancelled")
+            }
+        } catch (_: CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("CancellationException must propagate", caughtCancel)
+
+        val fallback = loadAppIconSafely<String> {
+            throw IllegalStateException("icon missing")
+        }
+        assertNull(fallback)
     }
 }

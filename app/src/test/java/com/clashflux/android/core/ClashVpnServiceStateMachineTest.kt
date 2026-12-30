@@ -3,10 +3,17 @@ package com.clashflux.android.core
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
-import kotlinx.coroutines.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -26,18 +33,31 @@ class ClashVpnServiceStateMachineTest {
         var establishTunResult: Boolean = true
         var dupFdResult: Int? = 99
         var tunTokenToReturn: Long = 100L
+        var isActiveInstance: Boolean = true
         var onInitCore: (suspend () -> Unit)? = null
+        var onEstablishTun: (suspend () -> Unit)? = null
+        var onStartTunHook: ((Int) -> Unit)? = null
+        var onTeardownUnregisterHook: (() -> Unit)? = null
 
         var initCoreCalls = 0
         var loadConfigCalls = 0
         var stopTunCalls = 0
+        val stoppedTunTokens = mutableListOf<Long>()
+        val closedDetachedFds = mutableListOf<Int>()
         var closeInterfaceCalls = 0
+        var registerNetworkCalls = 0
+        var registerPowerCalls = 0
+        var startTickerCalls = 0
+        var closeCollaboratorsClearGlobal = mutableListOf<Boolean>()
+        var markDestroyedCalls = 0
         val stopSelfStartIds = mutableListOf<Int>()
         val suspendCalls = mutableListOf<Boolean>()
         var tileUpdates = 0
 
         val stateMachine = VpnTransitionStateMachine(
             scope = scope,
+            isServiceInstanceActive = { isActiveInstance },
+            markInstanceDestroyedIfActive = { markDestroyedCalls++ },
             initCore = {
                 initCoreCalls++
                 onInitCore?.invoke()
@@ -49,15 +69,28 @@ class ClashVpnServiceStateMachineTest {
                 loadConfigCalls++
                 loadConfigResult
             },
-            establishTun = { establishTunResult },
+            establishTun = {
+                onEstablishTun?.invoke()
+                establishTunResult
+            },
             duplicateTunFd = { dupFdResult },
-            startTun = { tunTokenToReturn },
-            stopTun = {
+            startTun = { fd ->
+                onStartTunHook?.invoke(fd)
+                tunTokenToReturn
+            },
+            closeDetachedTunFd = { fd -> closedDetachedFds.add(fd) },
+            stopTun = { token ->
                 stopTunCalls++
+                stoppedTunTokens.add(token)
                 true
             },
             closeVpnInterface = { closeInterfaceCalls++ },
             queryBaselineTraffic = { 10L to 20L },
+            onRegisterNetworkMonitor = { registerNetworkCalls++ },
+            onRegisterPowerStateReceiver = { registerPowerCalls++ },
+            onStartTrafficTicker = { startTickerCalls++ },
+            onUnregisterMonitors = { onTeardownUnregisterHook?.invoke() },
+            onCloseCollaborators = { clearGlobal -> closeCollaboratorsClearGlobal.add(clearGlobal) },
             onSuspendCore = { suspendCalls.add(it) },
             onStopSelf = { stopSelfStartIds.add(it) },
             onTileUpdate = { tileUpdates++ }
@@ -189,13 +222,14 @@ class ClashVpnServiceStateMachineTest {
             assertEquals(listOf(5), h.stopSelfStartIds)
         }
 
-        // 6. startTun returns INVALID_TUN_SESSION_TOKEN
+        // 6. startTun returns INVALID_TUN_SESSION_TOKEN -> closes duplicated FD before rollback
         run {
             val h = Harness(this).apply { tunTokenToReturn = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN }
             h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 6)
             advanceUntilIdle()
             assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
             assertEquals("启动内核 TUN 隧道失败", h.stateMachine.lastError.value)
+            assertEquals(listOf(99), h.closedDetachedFds)
             assertEquals(1, h.closeInterfaceCalls)
             assertEquals(listOf(6), h.stopSelfStartIds)
         }
@@ -215,6 +249,156 @@ class ClashVpnServiceStateMachineTest {
         assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
         assertNull(h.stateMachine.lastError.value)
         assertEquals(listOf(2), h.stopSelfStartIds)
+    }
+
+    @Test
+    fun `reconnect during failure cleanup window succeeds and old failed task skips stopSelf`() = runTest {
+        val h = Harness(this)
+        h.tunTokenToReturn = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
+        var reconnected = false
+        h.onTeardownUnregisterHook = {
+            if (!reconnected) {
+                reconnected = true
+                h.tunTokenToReturn = 300L
+                assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 2))
+            }
+        }
+
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+        advanceUntilIdle()
+
+        assertTrue(reconnected)
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        assertEquals(300L, h.stateMachine.activeTunSessionToken)
+        assertTrue("Old failed task must not call stopSelf after reconnect", h.stopSelfStartIds.isEmpty())
+    }
+
+    @Test
+    fun `destroy during start tail reclaims live TUN and interface after join without writing Connected`() = runTest {
+        val h = Harness(this)
+        var cleanupCompleted = false
+        h.onStartTunHook = {
+            // Simulate Android calling onDestroy() right as startTun() finishes on IO thread
+            h.stateMachine.destroy(onCleanupComplete = { cleanupCompleted = true })
+        }
+
+        h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1)
+        advanceUntilIdle()
+
+        assertTrue(cleanupCompleted)
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertEquals(listOf(100L), h.stoppedTunTokens)
+        assertEquals(1, h.closeInterfaceCalls)
+        assertEquals(0, h.registerNetworkCalls)
+        assertEquals(0, h.registerPowerCalls)
+        assertEquals(0, h.startTickerCalls)
+        assertEquals(listOf(true), h.closeCollaboratorsClearGlobal)
+    }
+
+    @Test
+    fun `inactive superseded instance destroy closes own TUN and collaborators without touching global state`() = runTest {
+        val h = Harness(this)
+        h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1)
+        advanceUntilIdle()
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+
+        // Simulate a newer ClashVpnService instance taking over global ownership
+        h.isActiveInstance = false
+        h.suspendCalls.clear()
+        var cleanupCompleted = false
+        h.stateMachine.destroy(onCleanupComplete = { cleanupCompleted = true })
+        advanceUntilIdle()
+
+        assertTrue(cleanupCompleted)
+        // Own TUN and interface are still released
+        assertEquals(listOf(100L), h.stoppedTunTokens)
+        assertEquals(1, h.closeInterfaceCalls)
+        // Collaborators closed with clearGlobalState = false
+        assertEquals(listOf(false), h.closeCollaboratorsClearGlobal)
+        // Global state & suspendCore must NOT be mutated by inactive instance
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        assertTrue(h.suspendCalls.isEmpty())
+        assertEquals(0, h.markDestroyedCalls)
+    }
+
+    @Test
+    fun `onRevoke sets revoked error and stops service while post-destroy onRevoke is ignored`() = runTest {
+        val h = Harness(this)
+        h.stateMachine.recordStartId(5)
+        h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 5)
+        advanceUntilIdle()
+
+        h.stateMachine.onRevoke()
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertEquals(ClashVpnService.REVOKED_PERMISSION_ERROR, h.stateMachine.lastError.value)
+        assertEquals(listOf(5), h.stopSelfStartIds)
+
+        // After destroy, late Binder onRevoke must be ignored
+        val tokenBeforeDestroy = h.stateMachine.transitionToken
+        h.stateMachine.destroy()
+        advanceUntilIdle()
+        val tokenAfterDestroy = h.stateMachine.transitionToken
+        assertTrue(tokenAfterDestroy > tokenBeforeDestroy)
+
+        h.stateMachine.onRevoke()
+        advanceUntilIdle()
+        assertEquals(tokenAfterDestroy, h.stateMachine.transitionToken)
+        assertEquals(listOf(5), h.stopSelfStartIds)
+    }
+
+    @Test
+    fun `concurrent enqueueStartOrRestart and enqueueStop maintain monotonic tokens and consistent final state`() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val h = Harness(scope)
+            val executor = Executors.newFixedThreadPool(4)
+            val startLatch = CountDownLatch(1)
+            val doneLatch = CountDownLatch(4)
+            val failed = AtomicBoolean(false)
+
+            try {
+                repeat(4) { workerId ->
+                    executor.submit {
+                        try {
+                            startLatch.await(2, TimeUnit.SECONDS)
+                            var prevToken = 0L
+                            repeat(25) { i ->
+                                if ((workerId + i) % 2 == 0) {
+                                    h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = i + 1)
+                                } else {
+                                    h.stateMachine.enqueueStop(stopStartId = i + 1)
+                                }
+                                val current = h.stateMachine.transitionToken
+                                if (current < prevToken) {
+                                    failed.set(true)
+                                }
+                                prevToken = current
+                            }
+                        } catch (_: Throwable) {
+                            failed.set(true)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+                }
+                startLatch.countDown()
+                assertTrue(doneLatch.await(5, TimeUnit.SECONDS))
+                assertFalse("transitionToken must remain monotonic under concurrent access", failed.get())
+
+                // Final stop converges cleanly to Disconnected
+                h.stateMachine.enqueueStop(stopStartId = 999)
+                h.stateMachine.transitionJob?.join()
+                assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+                assertFalse(h.stateMachine.hasVpnInterface)
+                assertEquals(MihomoCoreManager.INVALID_TUN_SESSION_TOKEN, h.stateMachine.activeTunSessionToken)
+            } finally {
+                executor.shutdownNow()
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
