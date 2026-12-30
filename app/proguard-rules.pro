@@ -17,6 +17,7 @@
 # Kotlin Serialization & Data Models
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep @kotlinx.serialization.Serializable class com.clashflux.android.model.** { *; }
+-keep @kotlinx.serialization.Serializable class com.clashflux.android.core.** { *; }
 -keepclassmembers class * extends kotlinx.serialization.internal.GeneratedSerializer { *; }
 
 # Strip verbose/debug/info logs in release builds while keeping warnings and errors

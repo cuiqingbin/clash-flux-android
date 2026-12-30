@@ -20,7 +20,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 class ClashVpnService : VpnService() {
 
@@ -39,6 +41,9 @@ class ClashVpnService : VpnService() {
 
     @Volatile
     private var pendingInitialPhysicalNetwork: Network? = null
+
+    @Volatile
+    private var wasActiveOnDestroy: Boolean = false
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -169,14 +174,32 @@ class ClashVpnService : VpnService() {
             trafficTracker.stopTicker()
         },
         onSyncTrafficOnTeardown = {
-            trafficTracker.syncTrafficSnapshot(
-                includeInstantSpeed = false,
-                forceFlush = true,
-                lastPersistElapsedMs = 0L
-            )
+            runCatching {
+                trafficTracker.syncTrafficSnapshot(
+                    includeInstantSpeed = false,
+                    forceFlush = true,
+                    lastPersistElapsedMs = 0L
+                )
+            }
         },
         onPersistTrafficOnTeardown = {
-            trafficTracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+            if (shouldSyncTrafficOnDestroy(
+                    wasActiveOnDestroy = wasActiveOnDestroy,
+                    hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
+                )
+            ) {
+                runCatching {
+                    trafficTracker.syncTrafficSnapshot(
+                        includeInstantSpeed = false,
+                        forceFlush = true,
+                        lastPersistElapsedMs = 0L
+                    )
+                }
+            } else {
+                runCatching {
+                    trafficTracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+                }
+            }
         },
         onUnregisterMonitors = { clearGlobalState ->
             pendingStartSettings = null
@@ -188,9 +211,16 @@ class ClashVpnService : VpnService() {
         onCloseCollaborators = { clearGlobalState ->
             pendingStartSettings = null
             pendingInitialPhysicalNetwork = null
-            trafficTracker.close()
-            networkMonitor.close(clearGlobalState = clearGlobalState)
-            systemEventMonitor.close()
+            val effectiveClearGlobal = clearGlobalState || shouldSyncTrafficOnDestroy(
+                wasActiveOnDestroy = wasActiveOnDestroy,
+                hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
+            )
+            runCatching { trafficTracker.close() }
+            runCatching { networkMonitor.close(clearGlobalState = effectiveClearGlobal) }
+            runCatching { systemEventMonitor.close() }
+            if (effectiveClearGlobal && !clearGlobalState) {
+                runCatching { MihomoCoreManager.suspendCore(false) }
+            }
         },
         onClearAppliedRouteSnapshot = {
             VpnServiceStateBus.setAppliedRouteSnapshot(null)
@@ -222,6 +252,12 @@ class ClashVpnService : VpnService() {
         internal const val TUN_MTU = 9000
         internal const val REVOKED_PERMISSION_ERROR = "VPN 权限已被系统或其他应用回收，连接已断开"
         internal const val DUP_FD_ERROR = "复制 TUN 文件描述符失败，已中止启动"
+        internal const val DESTROY_CLEANUP_TIMEOUT_MS = 5_000L
+
+        internal fun shouldSyncTrafficOnDestroy(
+            wasActiveOnDestroy: Boolean,
+            hasNewActiveServiceInstance: Boolean
+        ): Boolean = wasActiveOnDestroy && !hasNewActiveServiceInstance
 
         internal fun shouldStopServiceAfterTeardown(
             stopServiceAfter: Boolean,
@@ -397,7 +433,20 @@ class ClashVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        stateMachine.destroy(onCleanupComplete = { serviceScope.cancel() })
+        // 主线程仅同步注销系统 BroadcastReceiver（防止 IntentReceiverLeaked）并记录活跃标记；
+        // 流量快照、持久化、suspendCore(false)、unregisterNetworkCallback 与 stopTun 全部在有界后台协程执行。
+        wasActiveOnDestroy = VpnServiceStateBus.isServiceInstanceActive(serviceInstanceId)
+        systemEventMonitor.close()
+        val watchdog = serviceScope.launch {
+            delay(DESTROY_CLEANUP_TIMEOUT_MS)
+            serviceScope.cancel()
+        }
+        stateMachine.destroy(
+            onCleanupComplete = {
+                watchdog.cancel()
+                serviceScope.cancel()
+            }
+        )
         super.onDestroy()
     }
 }

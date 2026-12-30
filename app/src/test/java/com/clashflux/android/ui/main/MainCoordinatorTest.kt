@@ -707,7 +707,10 @@ class MainCoordinatorTest {
         assertEquals(ProxyMode.Global, settingsStore.getSnapshot().proxyMode)
         assertEquals(listOf("/fake/p1.yaml"), env.loadedConfigPaths)
         assertTrue(env.nativeSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeA") })
-        assertTrue(env.controllerSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeA") })
+        assertTrue(
+            "JNI 成功时应跳过冗余回环 HTTP PUT",
+            env.controllerSelectorPatches.isEmpty()
+        )
         assertEquals(1, env.closeAllConnectionsCalls)
     }
 
@@ -918,7 +921,10 @@ class MainCoordinatorTest {
 
         assertEquals("NodeB", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
         assertTrue(env.nativeSelectorPatches.any { it == ("Proxy" to "NodeB") })
-        assertTrue(env.controllerSelectorPatches.any { it == ("Proxy" to "NodeB") })
+        assertTrue(
+            "JNI 成功时不应发起冗余回环 HTTP PUT",
+            env.controllerSelectorPatches.isEmpty()
+        )
         assertTrue(env.nativeSelectorPatches.any { it == (YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeB") })
         assertTrue("Selector group must not show auto-group warning toast", env.toasts.isEmpty())
 

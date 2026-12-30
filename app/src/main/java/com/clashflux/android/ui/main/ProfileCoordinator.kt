@@ -1,6 +1,7 @@
 package com.clashflux.android.ui.main
 
 import com.clashflux.android.core.ClashConfigEditor
+import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.ProfileStore
 import com.clashflux.android.model.ClashRule
@@ -68,9 +69,20 @@ internal class ProfileCoordinator(
                     if (vpnEnv.serviceState.value == ConnectionStatus.Disconnected) {
                         coreEnv.loadCoreConfig(selected.filePath)
                         proxyGroupCoordinator.syncSelectorsToCore()
+                        val targetBeforeLiveSync = YamlProxyGroupParser.resolveGlobalTarget(
+                            proxyGroupCoordinator.proxyGroups.value
+                        )
+                        proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
+                        val targetAfterLiveSync = YamlProxyGroupParser.resolveGlobalTarget(
+                            proxyGroupCoordinator.proxyGroups.value
+                        )
+                        if (targetAfterLiveSync != null && targetAfterLiveSync != targetBeforeLiveSync) {
+                            proxyGroupCoordinator.syncGlobalSelectorToCore()
+                        }
+                    } else {
+                        proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
+                        proxyGroupCoordinator.syncGlobalSelectorToCore()
                     }
-                    proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                    proxyGroupCoordinator.syncGlobalSelectorToCore()
                     proxyGroupCoordinator.warmUpPrimaryGroupDelays()
                 } else if (selected.url.isNotBlank()) {
                     updateProfile(selected.id)

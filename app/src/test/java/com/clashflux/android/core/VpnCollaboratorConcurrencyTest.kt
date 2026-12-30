@@ -142,4 +142,111 @@ class VpnCollaboratorConcurrencyTest {
 
         assertEquals(0, queryCount.get())
     }
+
+    @Test
+    fun `VpnUnderlyingNetworkMonitor applySideEffectsUnlocked skips stale version or invalidated generation`() = runTest {
+        val appliedNetworksCount = AtomicInteger(0)
+        val notifiedDns = mutableListOf<List<String>>()
+        val monitor = VpnUnderlyingNetworkMonitor(
+            contextProvider = { throw UnsupportedOperationException("not needed") },
+            serviceScope = this,
+            setUnderlyingNetworks = { appliedNetworksCount.incrementAndGet() },
+            notifyDnsChanged = { dns -> notifiedDns.add(dns) }
+        )
+
+        val (globalToken, localToken) = monitor.beginRegistrationTokens()!!
+        val netVer = monitor.currentUnderlyingNetworkVersion()
+        val dnsVer = monitor.currentDnsUpdateVersion()
+
+        // Active generation + matching version executes side effects outside lock
+        monitor.applySideEffectsUnlocked(
+            globalToken = globalToken,
+            localToken = localToken,
+            effects = VpnUnderlyingNetworkMonitor.PendingNetworkSideEffects(
+                shouldApplyUnderlyingNetworks = true,
+                underlyingNetworksToApply = null,
+                underlyingNetworkVersion = netVer,
+                dnsServersToNotify = listOf("223.5.5.5:53"),
+                dnsUpdateVersion = dnsVer
+            )
+        )
+        assertEquals(1, appliedNetworksCount.get())
+        assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+        // Newer state bumps version -> stale snapshot must NOT overwrite network or DNS
+        monitor.bumpSideEffectVersionsForTesting()
+        monitor.applySideEffectsUnlocked(
+            globalToken = globalToken,
+            localToken = localToken,
+            effects = VpnUnderlyingNetworkMonitor.PendingNetworkSideEffects(
+                shouldApplyUnderlyingNetworks = true,
+                underlyingNetworksToApply = null,
+                underlyingNetworkVersion = netVer,
+                dnsServersToNotify = listOf("8.8.8.8:53"),
+                dnsUpdateVersion = dnsVer
+            )
+        )
+        assertEquals(1, appliedNetworksCount.get())
+        assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+        // Unregister invalidates generation -> even current version must be rejected
+        val latestNetVer = monitor.currentUnderlyingNetworkVersion()
+        val latestDnsVer = monitor.currentDnsUpdateVersion()
+        monitor.unregister(clearGlobalState = false)
+        monitor.applySideEffectsUnlocked(
+            globalToken = globalToken,
+            localToken = localToken,
+            effects = VpnUnderlyingNetworkMonitor.PendingNetworkSideEffects(
+                shouldApplyUnderlyingNetworks = true,
+                underlyingNetworksToApply = null,
+                underlyingNetworkVersion = latestNetVer,
+                dnsServersToNotify = listOf("1.1.1.1:53"),
+                dnsUpdateVersion = latestDnsVer
+            )
+        )
+        assertEquals(1, appliedNetworksCount.get())
+        assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+    }
+
+    @Test
+    fun `VpnSystemEventMonitor powerStateReceiver offloads suspendCore asynchronously and coalesces rapid toggles`() = runTest {
+        VpnServiceStateBus.updateServiceState(ConnectionStatus.Connected)
+        var capturedReceiver: BroadcastReceiver? = null
+        var deviceIdle = true
+        val suspendCalls = mutableListOf<Boolean>()
+
+        val monitor = VpnSystemEventMonitor(
+            contextProvider = { throw UnsupportedOperationException("not needed") },
+            serviceScope = this,
+            readScreenInteractive = { true },
+            readDeviceIdleMode = { deviceIdle },
+            suspendCore = { suspend -> suspendCalls.add(suspend) },
+            registerPowerReceiver = { receiver -> capturedReceiver = receiver },
+            unregisterReceiver = {}
+        )
+
+        monitor.registerPowerStateReceiver()
+        val receiver = capturedReceiver
+        assertNotNull(receiver)
+
+        // Rapid burst of broadcasts on receiver thread must NOT synchronously invoke suspendCore
+        monitor.onPowerStateAction(android.content.Intent.ACTION_SCREEN_OFF)
+        assertFalse(monitor.isScreenInteractiveFlow.value)
+        monitor.onPowerStateAction(android.os.PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        deviceIdle = false
+        monitor.onPowerStateAction(android.content.Intent.ACTION_SCREEN_ON)
+        assertTrue(monitor.isScreenInteractiveFlow.value)
+        assertTrue("onReceive must not call suspendCore synchronously", suspendCalls.isEmpty())
+
+        // Async coroutine runs once with coalesced latest state (idle = false -> resume)
+        runCurrent()
+        assertEquals(listOf(false), suspendCalls)
+
+        // Pending power sync cancelled when monitor closes before coroutine runs
+        deviceIdle = true
+        monitor.onPowerStateAction(android.os.PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        monitor.close()
+        runCurrent()
+        assertEquals(listOf(false), suspendCalls)
+    }
 }

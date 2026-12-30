@@ -164,7 +164,10 @@ class ClashConfigCollaboratorsTest {
     fun mobileRuntimeConfigPreparer_detectsAstFallbackTriggersAndStripsDisallowedDirectives() {
         assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("{mode: rule, external-controller: 0.0.0.0:9090}"))
         assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("dns:\n  enable: true\ndns:\n  enable: false"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("- root-item"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\n- stray-item"))
         assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\nrules:\n  - MATCH,DIRECT"))
+        assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\nrules:\n- MATCH,DIRECT"))
 
         val prepared = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
             rawProfileYaml = "external-controller: 0.0.0.0:9090\nmode: rule\nrules:\n  - MATCH,DIRECT",

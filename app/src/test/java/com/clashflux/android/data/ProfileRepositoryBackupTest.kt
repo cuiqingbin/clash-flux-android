@@ -407,4 +407,125 @@ class ProfileRepositoryBackupTest {
         assertTrue(repo.readProfileYaml(created.id).contains("NodeV1"))
         assertFalse(repo.hasProfileBackup(created.id))
     }
+
+    @Test
+    fun updateProfile_shortCircuitsParseRulesWithoutCustomMarkerAndReusesBackupContent() = runBlocking {
+        val dir = tempFolder.newFolder("update_no_custom_short_circuit")
+        var responseYaml = """
+            mode: rule
+            proxies:
+              - name: NodeV1
+                type: trojan
+                server: n1.example.com
+                port: 443
+                password: pwd
+            rules:
+              - DOMAIN-SUFFIX,v1.example.com,DIRECT
+              - MATCH,DIRECT
+        """.trimIndent()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(responseYaml.toResponseBody("text/yaml".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = ProfileRepository(dir, httpClient = client, allowCleartextForTesting = true)
+        val (_, created) = repo.addProfile("NoCustomSub", "https://sub.example.com/no-custom.yaml").getOrThrow()
+
+        responseYaml = responseYaml.replace("NodeV1", "NodeV2").replace("v1.example.com", "v2.example.com")
+        com.clashflux.android.core.ClashConfigEditor.resetParseCountersForTesting()
+        repo.updateProfile(created.id).getOrThrow()
+
+        assertEquals(
+            "updateProfile without '# custom' must skip parseRules completely",
+            0,
+            com.clashflux.android.core.ClashConfigEditor.rulesParseCount.get()
+        )
+        assertTrue(repo.readProfileYaml(created.id).contains("NodeV2"))
+        assertTrue("Backup must be created from previous in-memory content", repo.hasProfileBackup(created.id))
+        val bakFile = File(File(created.filePath).parentFile, "${File(created.filePath).name}.bak")
+        assertTrue(bakFile.readText().contains("NodeV1"))
+    }
+
+    @Test
+    fun updateProfile_mergesCustomRulesOutOfLockAndRetriesOnConcurrentModification() = runBlocking {
+        val dir = tempFolder.newFolder("update_custom_retry")
+        val v1Yaml = """
+            mode: rule
+            proxies:
+              - name: NodeV1
+                type: trojan
+                server: n1.example.com
+                port: 443
+                password: pwd
+            rules:
+              - DOMAIN-SUFFIX,custom1.example.com,DIRECT # custom
+              - MATCH,DIRECT
+        """.trimIndent()
+        val v2Yaml = """
+            mode: rule
+            proxies:
+              - name: NodeV2
+                type: trojan
+                server: n2.example.com
+                port: 443
+                password: pwd
+            rules:
+              - DOMAIN-SUFFIX,remote.example.com,DIRECT
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        var responseYaml = v1Yaml
+        val fetchStarted = CountDownLatch(1)
+        val releaseFetch = CountDownLatch(1)
+        var interceptSecondFetch = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (interceptSecondFetch) {
+                    fetchStarted.countDown()
+                    releaseFetch.await(2, TimeUnit.SECONDS)
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(responseYaml.toResponseBody("text/yaml".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = ProfileRepository(dir, httpClient = client, allowCleartextForTesting = true)
+        val (_, created) = repo.addProfile("CustomSub", "https://sub.example.com/custom.yaml").getOrThrow()
+
+        responseYaml = v2Yaml
+        interceptSecondFetch = true
+        val updateDeferred = async(Dispatchers.IO) { repo.updateProfile(created.id) }
+        assertTrue(fetchStarted.await(2, TimeUnit.SECONDS))
+
+        // Concurrent local edit adding a second custom rule while subscription fetch is in flight
+        val locallyEdited = v1Yaml.replace(
+            "  - MATCH,DIRECT",
+            "  - DOMAIN-SUFFIX,custom2.example.com,DIRECT # custom\n  - MATCH,DIRECT"
+        )
+        repo.writeProfileYaml(created.id, locallyEdited).getOrThrow()
+        releaseFetch.countDown()
+
+        val readDeferred = async(Dispatchers.IO) { repo.loadProfiles() }
+        val result = updateDeferred.await()
+        assertTrue(result.isSuccess)
+        assertEquals(1, readDeferred.await().size)
+
+        val mergedYaml = repo.readProfileYaml(created.id)
+        assertTrue(mergedYaml.contains("NodeV2"))
+        assertTrue(mergedYaml.contains("custom1.example.com"))
+        assertTrue(mergedYaml.contains("custom2.example.com"))
+        assertTrue(mergedYaml.contains("remote.example.com"))
+    }
 }

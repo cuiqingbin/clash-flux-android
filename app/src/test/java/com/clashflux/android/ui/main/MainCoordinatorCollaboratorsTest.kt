@@ -418,4 +418,241 @@ class MainCoordinatorCollaboratorsTest {
         assertTrue(nativePatches.contains(YamlProxyGroupParser.GLOBAL_GROUP_NAME to "Proxy"))
         assertTrue(controllerPatches.contains(YamlProxyGroupParser.GLOBAL_GROUP_NAME to "Proxy"))
     }
+
+    @Test
+    fun `ProxyGroupCoordinator selectNode uses JNI-first and targeted snapshot with null-snapshot fallback`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+        val yaml = """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+              - name: NodeB
+                type: trojan
+                server: 2.2.2.2
+                port: 443
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA, NodeB]
+              - name: GLOBAL
+                type: select
+                proxies: [Proxy, NodeA, NodeB]
+        """.trimIndent()
+
+        val savedSelectors = mutableMapOf<String, String>()
+        val nativePatches = mutableListOf<Pair<String, String>>()
+        val controllerPatches = mutableListOf<Pair<String, String>>()
+        var liveQueryCount = 0
+        var snapshotResponses: Map<String, YamlProxyGroupParser.BridgeGroupSnapshot?> = mapOf(
+            "Proxy" to YamlProxyGroupParser.BridgeGroupSnapshot(
+                type = "Selector",
+                now = "NodeB",
+                nodes = listOf(
+                    com.clashflux.android.model.ProxyNode("NodeA", "ss"),
+                    com.clashflux.android.model.ProxyNode("NodeB", "trojan")
+                ),
+                delays = emptyMap()
+            ),
+            "GLOBAL" to YamlProxyGroupParser.BridgeGroupSnapshot(
+                type = "Selector",
+                now = "NodeB",
+                nodes = listOf(
+                    com.clashflux.android.model.ProxyNode("Proxy", "Selector"),
+                    com.clashflux.android.model.ProxyNode("NodeA", "ss"),
+                    com.clashflux.android.model.ProxyNode("NodeB", "trojan")
+                ),
+                delays = emptyMap()
+            )
+        )
+
+        val proxyEnv = object : ProxyControlEnvironment {
+            override fun getSelectorChoice(groupName: String): String? = savedSelectors[groupName]
+            override fun putSelectorChoice(groupName: String, nodeName: String) {
+                savedSelectors[groupName] = nodeName
+            }
+            override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+                nativePatches.add(groupName to nodeName)
+                return true
+            }
+            override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? {
+                liveQueryCount++
+                return mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "NodeB"), -1)
+                )
+            }
+            override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+            override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? =
+                snapshotResponses[groupName]
+            override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean {
+                controllerPatches.add(groupName to nodeName)
+                return true
+            }
+        }
+        val delayEnv = object : ProxyDelayEnvironment {
+            override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+            override suspend fun testControllerProxyDelay(proxyName: String) =
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+            override suspend fun measureDirectHttpDelay(): Int = -1
+            override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) = Unit
+        }
+
+        val coordinator = ProxyGroupCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            serviceState = serviceState,
+            proxyEnv = proxyEnv,
+            delayEnv = delayEnv,
+            feedbackEnv = feedbackEnv,
+            fileExists = { true },
+            readFileText = { yaml }
+        )
+
+        coordinator.parseProxyGroupsFromYamlPath("/fake/config.yaml", profileId = "p1")
+
+        // 1. JNI succeeds and single-group snapshots are available -> 0 controller PUTs, 0 full GET /proxies
+        coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+        runCurrent()
+        assertEquals(0, controllerPatches.size)
+        assertEquals(0, liveQueryCount)
+        assertEquals("NodeB", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
+        assertEquals("NodeB", coordinator.proxyGroups.value.first { it.name == "GLOBAL" }.now)
+        assertTrue(nativePatches.contains("Proxy" to "NodeB"))
+        assertTrue(nativePatches.contains("GLOBAL" to "NodeA"))
+
+        // 2. When single-group JNI snapshot returns null -> falls back to syncLiveProxyGroupsFromCore()
+        snapshotResponses = emptyMap()
+        coordinator.selectNode("Proxy", "NodeA", activeProfileId = "p1")
+        runCurrent()
+        assertEquals(1, liveQueryCount)
+        assertEquals("NodeA", coordinator.proxyGroups.value.first { it.name == "Proxy" }.now)
+    }
+
+    @Test
+    fun `ProfileCoordinator loadSavedProfiles syncs GLOBAL selector only once when disconnected or connected`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val yaml = """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA, DIRECT]
+        """.trimIndent()
+        val p1 = com.clashflux.android.model.Profile(
+            id = "p1",
+            name = "Default",
+            url = "",
+            filePath = "/fake/p1.yaml",
+            isSelected = true
+        )
+
+        suspend fun runStartupAndCountGlobalSyncs(initialStatus: ConnectionStatus): Int {
+            val serviceState = MutableStateFlow(initialStatus)
+            val globalSyncs = mutableListOf<Pair<String, String>>()
+            val proxyEnv = object : ProxyControlEnvironment {
+                override fun getSelectorChoice(groupName: String): String? = null
+                override fun putSelectorChoice(groupName: String, nodeName: String) = Unit
+                override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+                    if (groupName == YamlProxyGroupParser.GLOBAL_GROUP_NAME) {
+                        globalSyncs.add(groupName to nodeName)
+                    }
+                    return true
+                }
+                override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+                override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+                override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
+                override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
+            }
+            val delayEnv = object : ProxyDelayEnvironment {
+                override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+                override suspend fun testControllerProxyDelay(proxyName: String) =
+                    MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+                override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+                override suspend fun measureDirectHttpDelay(): Int = -1
+                override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
+            }
+            val feedbackEnv = object : UiFeedbackEnvironment {
+                override suspend fun showToast(message: String, long: Boolean) = Unit
+            }
+            val proxyGroupCoordinator = ProxyGroupCoordinator(
+                scope = backgroundScope,
+                ioDispatcher = dispatcher,
+                serviceState = serviceState,
+                proxyEnv = proxyEnv,
+                delayEnv = delayEnv,
+                feedbackEnv = feedbackEnv,
+                fileExists = { true },
+                readFileText = { yaml }
+            )
+            val profileStore = object : com.clashflux.android.data.ProfileStore {
+                override suspend fun loadProfiles() = listOf(p1)
+                override suspend fun selectProfile(profileId: String) = Result.success(listOf(p1) to p1)
+                override suspend fun addProfile(nameInput: String, rawInput: String) = Result.failure<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>>(UnsupportedOperationException())
+                override suspend fun importLocalYamlProfile(nameInput: String, yamlText: String) = Result.failure<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>>(UnsupportedOperationException())
+                override suspend fun updateProfile(profileId: String) = Result.failure<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>>(UnsupportedOperationException())
+                override suspend fun editProfileInfo(profileId: String, name: String, url: String) = Result.success(listOf(p1))
+                override suspend fun deleteProfile(profileId: String) = Result.success(emptyList<com.clashflux.android.model.Profile>() to null)
+                override suspend fun readProfileYaml(profileId: String) = yaml
+                override suspend fun writeProfileYaml(profileId: String, content: String) = Result.success(p1)
+                override suspend fun hasProfileBackup(profileId: String) = false
+                override suspend fun restoreProfileBackup(profileId: String) = Result.success(p1)
+            }
+            val coreEnv = object : CoreControlEnvironment {
+                override suspend fun initCore() = Unit
+                override suspend fun loadCoreConfig(path: String) = true
+                override fun lastCoreLoadError(): String? = null
+                override suspend fun applySettingsUpdate(settings: com.clashflux.android.data.AppSettings) = true
+                override suspend fun updateGeoDatabase() = true
+            }
+            val vpnEnv = object : VpnServiceEnvironment {
+                override val serviceState: kotlinx.coroutines.flow.StateFlow<ConnectionStatus> = serviceState
+                override val appliedRouteSnapshot = MutableStateFlow<com.clashflux.android.data.VpnRouteSnapshot?>(null)
+                override val serviceErrors = MutableStateFlow<String?>(null)
+                override val isVpnRunning: Boolean
+                    get() = serviceState.value == ConnectionStatus.Connected
+                override fun clearServiceError() = Unit
+                override fun ensureTotalTrafficLoaded() = Unit
+                override fun startVpn() = Unit
+                override fun stopVpn() = Unit
+                override fun restartVpn() = Unit
+            }
+            val profileCoordinator = ProfileCoordinator(
+                scope = backgroundScope,
+                ioDispatcher = dispatcher,
+                profileStore = profileStore,
+                coreEnv = coreEnv,
+                vpnEnv = vpnEnv,
+                feedbackEnv = feedbackEnv,
+                proxyGroupCoordinator = proxyGroupCoordinator,
+                shouldAutoUpdateProfiles = { false },
+                onCloseAllConnections = {},
+                fileExists = { true },
+                nowMillis = { 1_000L }
+            )
+            profileCoordinator.loadSavedProfiles()
+            runCurrent()
+            return globalSyncs.size
+        }
+
+        assertEquals(
+            "Disconnected startup must sync GLOBAL selector exactly once",
+            1,
+            runStartupAndCountGlobalSyncs(ConnectionStatus.Disconnected)
+        )
+        assertEquals(
+            "Connected startup must sync GLOBAL selector exactly once",
+            1,
+            runStartupAndCountGlobalSyncs(ConnectionStatus.Connected)
+        )
+    }
 }

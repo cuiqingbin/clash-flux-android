@@ -77,14 +77,58 @@ internal class ProxyGroupCoordinator(
             groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
         scope.launch(ioDispatcher) {
-            runSuspendCatching { proxyEnv.patchNativeSelector(groupName, nodeName) }
-            proxyEnv.selectControllerProxy(groupName, nodeName)
+            val nativeOk = runSuspendCatching {
+                proxyEnv.patchNativeSelector(groupName, nodeName)
+            }.getOrDefault(false)
+            if (!nativeOk) {
+                proxyEnv.selectControllerProxy(groupName, nodeName)
+            }
             if (shouldSyncGlobal) {
                 syncGlobalSelectorToCore()
             }
             if (epoch == delayCoordinator.currentEpoch()) {
-                syncLiveProxyGroupsFromCore()
+                syncSelectedGroupSnapshotFromCore(
+                    groupName = groupName,
+                    includeGlobal = shouldSyncGlobal
+                )
             }
+        }
+    }
+
+    private suspend fun syncSelectedGroupSnapshotFromCore(
+        groupName: String,
+        includeGlobal: Boolean
+    ) {
+        val currentSnapshot = _proxyGroups.value
+        val hasExplicitGlobal = includeGlobal && currentSnapshot.any {
+            it.name.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)
+        }
+        val targetNames = buildList {
+            add(groupName)
+            if (hasExplicitGlobal && !groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)) {
+                val globalName = currentSnapshot.first {
+                    it.name.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)
+                }.name
+                add(globalName)
+            }
+        }
+        val targetSnap = runSuspendCatching { proxyEnv.queryNativeGroupSnapshot(groupName) }.getOrNull()
+        if (targetSnap == null) {
+            syncLiveProxyGroupsFromCore()
+            return
+        }
+        val snapshots = linkedMapOf<String, YamlProxyGroupParser.BridgeGroupSnapshot?>(groupName to targetSnap)
+        if (targetNames.size > 1) {
+            val globalName = targetNames[1]
+            val globalSnap = runSuspendCatching { proxyEnv.queryNativeGroupSnapshot(globalName) }.getOrNull()
+            if (globalSnap == null) {
+                syncLiveProxyGroupsFromCore()
+                return
+            }
+            snapshots[globalName] = globalSnap
+        }
+        _proxyGroups.update { currentGroups ->
+            YamlProxyGroupParser.mergeBridgeSnapshots(currentGroups, targetNames, snapshots)
         }
     }
 
@@ -136,12 +180,18 @@ internal class ProxyGroupCoordinator(
         val nativeOk = runSuspendCatching {
             proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
         }.getOrDefault(false)
+        if (nativeOk) return
+
         val controllerOk = proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
-        if (!nativeOk && !controllerOk) {
+        if (!controllerOk) {
             val primaryName = YamlProxyGroupParser.selectPrimaryGroup(groups)?.name
             if (!primaryName.isNullOrBlank() && primaryName != target) {
-                runSuspendCatching { proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName) }
-                proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                val primaryNativeOk = runSuspendCatching {
+                    proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                }.getOrDefault(false)
+                if (!primaryNativeOk) {
+                    proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                }
             }
         }
     }

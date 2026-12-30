@@ -984,4 +984,66 @@ class ClashConfigEditorRuntimeTest {
         ).load<Map<String, Any?>>(quotedOut)
         assertEquals("literal-value", quotedRoot["<<"])
     }
+
+    @Test
+    fun prepareRuntimeYaml_zeroIndentSequencesPreserveFastPathAndFailClosedSecurityInvariants() {
+        // 1. 合法零缩进序列（含空项 `-`、父键注释以及高危指令 listeners/tunnels 零缩进列表）走快速路径并彻底剥离高危段
+        val validZeroIndent = """
+            mode: rule
+            listeners:
+            - name: evil-http
+              type: http
+              port: 19999
+            tunnels:
+            - tcp,127.0.0.1:6553,114.114.114.114:53,DIRECT
+            proxies: # comment on parent key
+            - name: HK-01
+              type: ss
+              server: 198.51.100.10
+              port: 8388
+              cipher: aes-128-gcm
+              password: secret
+            -
+            proxy-groups:
+            - name: Proxy
+              type: select
+              proxies:
+              - HK-01
+              - DIRECT
+            rules:
+            - DOMAIN-SUFFIX,example.com,Proxy
+            - MATCH,Proxy
+        """.trimIndent()
+
+        assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite(validZeroIndent))
+        ClashConfigEditor.resetParseCountersForTesting()
+        val prepared = MobileRuntimeConfigPreparer.prepareRuntimeYaml(validZeroIndent, bypassLan = false)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(1, ClashConfigEditor.rulesParseCount.get())
+        assertFalse(prepared.contains("evil-http"))
+        assertFalse(prepared.contains("listeners:"))
+        assertFalse(prepared.contains("tunnels:"))
+        assertTrue(prepared.contains("DOMAIN-SUFFIX,example.com,Proxy"))
+
+        // 2. 根节点零缩进列表（含 `---` 后根节点列表）仍触发全量 AST 并 fail-closed 抛 IllegalArgumentException
+        for (rootSeq in listOf("- item1\n- item2", "---\n- item1\n- item2")) {
+            assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(rootSeq))
+            val result = runCatching {
+                MobileRuntimeConfigPreparer.prepareRuntimeYaml(rootSeq, bypassLan = false)
+            }
+            assertTrue("根节点零缩进列表必须 fail-closed 拒绝", result.isFailure)
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        }
+
+        // 3. 非空内联值或带锚点父键之后的第 0 列列表必须回退全量 AST
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\n- bad"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies: &p\n- name: HK-01"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies: []\n- name: HK-01"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n--invalid"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n-foo: bar"))
+
+        // 4. 多文档标记 `---` / `...` 后的零缩进列表继续回退全量 AST
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n...\n- item"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n- name: A\n---\n- name: B"))
+    }
 }
