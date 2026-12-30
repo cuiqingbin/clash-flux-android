@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -28,10 +29,30 @@ import kotlinx.coroutines.sync.withPermit
 internal class ProxyDelayCoordinator(
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
-    private val env: MainRuntimeEnvironment,
+    private val serviceState: StateFlow<ConnectionStatus>,
+    private val delayEnv: ProxyDelayEnvironment,
+    private val feedbackEnv: UiFeedbackEnvironment,
+    private val queryLiveProxies: suspend () -> Map<String, MihomoControllerClient.LiveProxyInfo>?,
     private val proxyGroups: MutableStateFlow<List<ProxyGroup>>,
     private val nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>
 ) {
+    constructor(
+        scope: CoroutineScope,
+        ioDispatcher: CoroutineDispatcher,
+        env: MainRuntimeEnvironment,
+        proxyGroups: MutableStateFlow<List<ProxyGroup>>,
+        nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>
+    ) : this(
+        scope = scope,
+        ioDispatcher = ioDispatcher,
+        serviceState = env.serviceState,
+        delayEnv = env,
+        feedbackEnv = env,
+        queryLiveProxies = env::queryLiveProxies,
+        proxyGroups = proxyGroups,
+        nodeHostPortMap = nodeHostPortMap
+    )
+
     private val groupDelayJobs = ConcurrentHashMap<String, Job>()
     private val nodeDelayJobs = ConcurrentHashMap<String, Job>()
     private val profileEpoch = AtomicLong(0L)
@@ -53,7 +74,7 @@ internal class ProxyDelayCoordinator(
     suspend fun warmUpPrimaryGroupDelays() {
         warmUpMutex.withLock {
             val epoch = profileEpoch.get()
-            val isConnected = env.serviceState.value == ConnectionStatus.Connected
+            val isConnected = serviceState.value == ConnectionStatus.Connected
             if (lastWarmedEpoch == epoch && (lastWarmedConnected || !isConnected)) {
                 return
             }
@@ -62,15 +83,15 @@ internal class ProxyDelayCoordinator(
                 ?: return
 
             val delayMap = mutableMapOf<String, Int>()
-            env.testControllerGroupDelay(primaryGroup)?.let { delayMap.putAll(it) }
+            delayEnv.testControllerGroupDelay(primaryGroup)?.let { delayMap.putAll(it) }
             if (epoch != profileEpoch.get()) return
 
             if (delayMap.isEmpty()) {
-                delayMap.putAll(env.nativeHealthCheckGroup(primaryGroup))
+                delayMap.putAll(delayEnv.nativeHealthCheckGroup(primaryGroup))
                 if (epoch != profileEpoch.get()) return
             }
             if (!delayMap.containsKey("DIRECT")) {
-                val directDelay = env.measureDirectHttpDelay()
+                val directDelay = delayEnv.measureDirectHttpDelay()
                 if (directDelay > 0) delayMap["DIRECT"] = directDelay
             }
             if (epoch != profileEpoch.get()) return
@@ -118,15 +139,15 @@ internal class ProxyDelayCoordinator(
                 }
             }
             try {
-                env.showToast("正在测试「$groupName」延迟...")
+                feedbackEnv.showToast("正在测试「$groupName」延迟...")
 
                 val delayMap = mutableMapOf<String, Int>()
-                val controllerGroupDelays = env.testControllerGroupDelay(groupName)
+                val controllerGroupDelays = delayEnv.testControllerGroupDelay(groupName)
                 controllerGroupDelays?.let { delayMap.putAll(it) }
                 if (epoch != profileEpoch.get()) return@launch
 
                 val nativeGroupDelays = if (controllerGroupDelays == null) {
-                    env.nativeHealthCheckGroup(groupName).also {
+                    delayEnv.nativeHealthCheckGroup(groupName).also {
                         delayMap.putAll(it)
                     }
                 } else {
@@ -143,16 +164,16 @@ internal class ProxyDelayCoordinator(
                     if (directNode != null) {
                         val existingDirect = delayMap[directNode.name] ?: delayMap["DIRECT"]
                         if (existingDirect == null || existingDirect <= 0) {
-                            val directDelay = env.measureDirectHttpDelay()
+                            val directDelay = delayEnv.measureDirectHttpDelay()
                             if (directDelay > 0) {
                                 delayMap[directNode.name] = directDelay
                             }
                         }
                     }
                 } else {
-                    val controllerReachable = env.queryLiveProxies() != null
+                    val controllerReachable = queryLiveProxies() != null
                     val allowRawTcpFallback = !controllerReachable &&
-                        env.serviceState.value != ConnectionStatus.Connected
+                        serviceState.value != ConnectionStatus.Connected
 
                     val remaining = nodesToTest.filter { node ->
                         val existing = delayMap[node.name]
@@ -183,7 +204,7 @@ internal class ProxyDelayCoordinator(
                 resolveSubGroupDelays(nodesToTest, groupsSnapshot, delayMap)
                 applyGroupDelayResults(groupName, delayMap)
                 if (epoch == profileEpoch.get()) {
-                    env.showToast("测速完成")
+                    feedbackEnv.showToast("测速完成")
                 }
             } finally {
                 if (epoch == profileEpoch.get()) {
@@ -216,7 +237,7 @@ internal class ProxyDelayCoordinator(
             }
 
             try {
-                val allowRawTcpFallback = env.serviceState.value != ConnectionStatus.Connected
+                val allowRawTcpFallback = serviceState.value != ConnectionStatus.Connected
                 val delay = measureSingleNodeDelay(
                     nodeName = nodeName,
                     groupsSnapshot = proxyGroups.value,
@@ -286,7 +307,7 @@ internal class ProxyDelayCoordinator(
     ): Int {
         if (nodeName.equals("REJECT", ignoreCase = true)) return -1
 
-        val controllerResult = env.testControllerProxyDelay(nodeName)
+        val controllerResult = delayEnv.testControllerProxyDelay(nodeName)
         if (controllerResult is MihomoControllerClient.ProxyDelayResult.Success &&
             controllerResult.delayMs in 1..65534
         ) {
@@ -294,7 +315,7 @@ internal class ProxyDelayCoordinator(
         }
 
         if (nodeName.equals("DIRECT", ignoreCase = true)) {
-            return env.measureDirectHttpDelay()
+            return delayEnv.measureDirectHttpDelay()
         }
 
         if (controllerResult !is MihomoControllerClient.ProxyDelayResult.ControllerUnreachable ||
@@ -306,7 +327,7 @@ internal class ProxyDelayCoordinator(
         val subGroup = groupsSnapshot.find { it.name == nodeName }
         val targetNode = subGroup?.now ?: nodeName
         val hostPort = nodeHostPortMap[targetNode] ?: return -1
-        return env.measureTcpConnectDelay(hostPort.first, hostPort.second)
+        return delayEnv.measureTcpConnectDelay(hostPort.first, hostPort.second)
     }
 
     private fun resolveSubGroupDelays(
