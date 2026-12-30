@@ -1,0 +1,201 @@
+package com.clashflux.android.ui.main
+
+import android.content.Context
+import android.net.Network
+import android.widget.Toast
+import androidx.core.content.edit
+import com.clashflux.android.core.ClashVpnService
+import com.clashflux.android.core.MihomoControllerClient
+import com.clashflux.android.core.MihomoCoreManager
+import com.clashflux.android.core.NetworkClients
+import com.clashflux.android.core.YamlProxyGroupParser
+import com.clashflux.android.core.awaitResponse
+import com.clashflux.android.core.runSuspendCatching
+import com.clashflux.android.data.AppSettings
+import com.clashflux.android.model.ConnectionStatus
+import com.github.kr328.clash.core.bridge.Bridge
+import java.net.InetAddress
+import java.net.Socket
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+internal class ProbeClientCache<K : Any>(
+    private val baseClient: OkHttpClient,
+    private val bindClient: (OkHttpClient, K) -> OkHttpClient
+) {
+    @Volatile
+    private var cached: Pair<K, OkHttpClient>? = null
+
+    fun resolve(key: K?): OkHttpClient {
+        if (key == null) return baseClient
+        val current = cached
+        if (current != null && current.first == key) {
+            return current.second
+        }
+        val boundClient = bindClient(baseClient, key)
+        cached = key to boundClient
+        return boundClient
+    }
+}
+
+/**
+ * Android 平台上的 [MainRuntimeEnvironment] 实现，将 VPN 服务、Mihomo 内核、
+ * REST Controller、底层网络探针与 Toast 反馈从 [MainViewModel] 中剥离。
+ */
+internal class AndroidMainRuntimeEnvironment(
+    private val appContext: Context
+) : MainRuntimeEnvironment {
+
+    private val baseProbeHttpClient = NetworkClients.baseClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    private val probeClientCache = ProbeClientCache<Network>(baseProbeHttpClient) { base, underlying ->
+        base.newBuilder()
+            .socketFactory(underlying.socketFactory)
+            .dns(
+                object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> {
+                        return underlying.getAllByName(hostname).toList()
+                    }
+                }
+            )
+            .build()
+    }
+
+    private val selectorPrefs by lazy {
+        appContext.getSharedPreferences(ClashVpnService.PREFS_SELECTORS, Context.MODE_PRIVATE)
+    }
+
+    override val serviceState: StateFlow<ConnectionStatus> = ClashVpnService.serviceState
+    override val appliedRouteSnapshot = ClashVpnService.appliedRouteSnapshot
+    override val serviceErrors: StateFlow<String?> = ClashVpnService.lastError
+    override val logEvents = MihomoCoreManager.logEvents
+    override val isVpnRunning: Boolean get() = ClashVpnService.isRunning.value
+
+    override fun clearServiceError() = ClashVpnService.clearLastError()
+    override fun ensureTotalTrafficLoaded() = ClashVpnService.ensureTotalTrafficLoaded(appContext)
+    override fun startVpn() = ClashVpnService.start(appContext)
+    override fun stopVpn() = ClashVpnService.stop(appContext)
+    override fun restartVpn() = ClashVpnService.restart(appContext)
+
+    override suspend fun initCore() {
+        MihomoCoreManager.initCore(appContext)
+    }
+
+    override suspend fun loadCoreConfig(path: String) = MihomoCoreManager.loadConfig(appContext, path)
+    override fun lastCoreLoadError(): String? = MihomoCoreManager.lastLoadError
+    override suspend fun applySettingsUpdate(settings: AppSettings): Boolean =
+        MihomoCoreManager.applySettingsUpdate(appContext, settings)
+
+    override suspend fun updateGeoDatabase() = MihomoCoreManager.updateGeoDatabase()
+
+    override fun getSelectorChoice(groupName: String): String? = selectorPrefs.getString(groupName, null)
+    override fun putSelectorChoice(groupName: String, nodeName: String) {
+        selectorPrefs.edit { putString(groupName, nodeName) }
+    }
+
+    override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+        return runCatching { Bridge.nativePatchSelector(groupName, nodeName) }.getOrDefault(false)
+    }
+
+    override suspend fun queryLiveProxies() = MihomoControllerClient.getProxies()
+
+    override suspend fun queryNativeGroupNames(): List<String> =
+        YamlProxyGroupParser.parseGroupNamesJson(
+            runSuspendCatching { Bridge.nativeQueryGroupNames(false) }.getOrDefault("")
+        )
+
+    override suspend fun queryNativeGroupSnapshot(groupName: String) =
+        YamlProxyGroupParser.parseBridgeGroupSnapshot(Bridge.nativeQueryGroup(groupName, "default"))
+
+    override suspend fun selectControllerProxy(groupName: String, nodeName: String) =
+        MihomoControllerClient.selectProxy(groupName, nodeName)
+
+    override suspend fun testControllerGroupDelay(groupName: String) =
+        MihomoControllerClient.testGroupDelay(groupName)
+
+    override suspend fun testControllerProxyDelay(proxyName: String) =
+        MihomoControllerClient.testProxyDelayResult(proxyName)
+
+    override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> {
+        val result = mutableMapOf<String, Int>()
+        try {
+            val deferred = CompletableDeferred<Unit>()
+            Bridge.nativeHealthCheck(deferred, groupName)
+            withTimeoutOrNull(4500) { deferred.await() }
+            val snapshot = YamlProxyGroupParser.parseBridgeGroupSnapshot(
+                Bridge.nativeQueryGroup(groupName, "default")
+            )
+            if (snapshot != null) {
+                result.putAll(snapshot.delays)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {}
+        return result
+    }
+
+    override suspend fun measureDirectHttpDelay(): Int {
+        return try {
+            val start = System.currentTimeMillis()
+            val req = Request.Builder()
+                .url(MihomoControllerClient.DEFAULT_TEST_URL)
+                .head()
+                .build()
+            val client = probeClientCache.resolve(ClashVpnService.currentUnderlyingNetwork)
+            client.newCall(req).awaitResponse().use { resp ->
+                if (resp.isSuccessful || resp.code == 204) {
+                    (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+                } else {
+                    -1
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    override suspend fun measureTcpConnectDelay(host: String, port: Int): Int {
+        val underlying = ClashVpnService.currentUnderlyingNetwork
+        return NetworkClients.measureTcpConnect(
+            host = host,
+            port = port,
+            resolver = { target ->
+                underlying?.getAllByName(target)?.firstOrNull()
+                    ?: if (underlying == null) {
+                        InetAddress.getByName(target)
+                    } else {
+                        throw UnknownHostException("Unable to resolve $target on underlying network")
+                    }
+            },
+            socketFactory = { underlying?.socketFactory?.createSocket() ?: Socket() }
+        )
+    }
+
+    override suspend fun getLiveConnections() = MihomoControllerClient.getConnections()
+    override suspend fun closeControllerConnection(id: String) = MihomoControllerClient.closeConnection(id)
+    override suspend fun closeAllControllerConnections() = MihomoControllerClient.closeAllConnections()
+
+    override suspend fun showToast(message: String, long: Boolean) {
+        withContext(Dispatchers.Main) {
+            Toast.makeText(
+                appContext,
+                message,
+                if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+}
