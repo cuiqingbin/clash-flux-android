@@ -24,9 +24,7 @@ import java.net.InetSocketAddress
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.time.Instant
 import java.time.LocalTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.TimeZone
@@ -56,10 +54,10 @@ object MihomoCoreManager {
     )
 
     private const val TAG = "MihomoCoreManager"
-    private const val IPV4_GATEWAY = "172.19.0.1/30"
-    private const val IPV4_PORTAL = "172.19.0.2"
-    private const val IPV6_GATEWAY = "fdfe:dcba:9876::1/126"
-    private const val IPV6_PORTAL = "fdfe:dcba:9876::2"
+    private const val IPV4_GATEWAY = TunNetworkConfig.IPV4_GATEWAY
+    private const val IPV4_PORTAL = TunNetworkConfig.IPV4_PORTAL
+    private const val IPV6_GATEWAY = TunNetworkConfig.IPV6_GATEWAY
+    private const val IPV6_PORTAL = TunNetworkConfig.IPV6_PORTAL
     /**
      * `gvisor` handles the TCP/IP stack in Go userspace directly over `tunFd`, which works safely
      * alongside `addDisallowedApplication(packageName)` once `VpnService.Builder.setMtu(9000)`
@@ -150,6 +148,7 @@ object MihomoCoreManager {
     internal fun getLastLoadedFingerprintForTesting(): LoadedConfigFingerprint? = lastLoadedFingerprint
 
     internal fun resetRuntimeStateForTesting() {
+        isInitialized = false
         lastLoadedConfigPath = null
         lastLoadedFingerprint = null
         lastLoadError = null
@@ -161,6 +160,8 @@ object MihomoCoreManager {
             coreSuspended = false
         }
     }
+
+    internal fun isInitializedForTesting(): Boolean = isInitialized
 
     internal fun isTunActiveForTesting(): Boolean = synchronized(tunLock) { tunActive }
 
@@ -176,16 +177,39 @@ object MihomoCoreManager {
     val logEvents = _logEvents.asSharedFlow()
 
     suspend fun initCore(context: Context): Boolean = withContext(Dispatchers.IO) {
-        if (isInitialized) return@withContext true
-        coreMutex.withLock {
+        val appContext = context.applicationContext
+        val homeDir = File(appContext.filesDir, "clash")
+        val assetVersion = "${BuildConfig.VERSION_CODE}-canonical-geosite"
+        initCoreInternal(
+            homeDir = homeDir,
+            assetVersion = assetVersion,
+            openAsset = { assetName -> appContext.assets.open(assetName) },
+            nativeInit = { home ->
+                Bridge.nativeInit(
+                    home = home,
+                    versionName = BuildConfig.VERSION_NAME,
+                    sdkVersion = Build.VERSION.SDK_INT
+                )
+            },
+            onSyncTimeZone = { syncTimeZone() },
+            onSubscribeLogcat = { subscribeLogcatOnce() }
+        )
+    }
+
+    internal suspend fun initCoreInternal(
+        homeDir: File,
+        assetVersion: String,
+        openAsset: (String) -> InputStream,
+        nativeInit: (homePath: String) -> Unit,
+        onSyncTimeZone: () -> Unit = {},
+        onSubscribeLogcat: () -> Unit = {}
+    ): Boolean {
+        if (isInitialized) return true
+        return coreMutex.withLock {
             if (isInitialized) return@withLock true
 
-            val appContext = context.applicationContext
-            val homeDir = File(appContext.filesDir, "clash").apply { mkdirs() }
-            val assetVersion = "${BuildConfig.VERSION_CODE}-canonical-geosite"
-            syncGeoAssets(homeDir, assetVersion) { assetName ->
-                appContext.assets.open(assetName)
-            }
+            homeDir.mkdirs()
+            syncGeoAssets(homeDir, assetVersion, openAsset)
 
             val defaultConfigFile = File(homeDir, "config.yaml")
             if (!defaultConfigFile.exists()) {
@@ -193,13 +217,9 @@ object MihomoCoreManager {
             }
 
             try {
-                Bridge.nativeInit(
-                    home = homeDir.absolutePath,
-                    versionName = BuildConfig.VERSION_NAME,
-                    sdkVersion = Build.VERSION.SDK_INT
-                )
-                syncTimeZone()
-                subscribeLogcatOnce()
+                nativeInit(homeDir.absolutePath)
+                onSyncTimeZone()
+                onSubscribeLogcat()
                 isInitialized = true
                 lastLoadError = null
                 true
@@ -455,24 +475,50 @@ object MihomoCoreManager {
 
     suspend fun applySettingsUpdate(context: Context, settings: AppSettings): Boolean = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        initCore(appContext)
-        if (!isInitialized) return@withContext false
+        applySettingsUpdateInternal(
+            settings = settings,
+            ensureCoreInitialized = {
+                initCore(appContext)
+                isInitialized
+            },
+            writeOverride = { slot, overrideJson ->
+                Bridge.nativeWriteOverride(slot, overrideJson)
+            },
+            patchController = { next ->
+                MihomoControllerClient.patchConfig(
+                    mode = next.proxyMode,
+                    allowLan = next.allowLan,
+                    ipv6 = next.ipv6Enabled,
+                    logLevel = next.logLevel,
+                    mixedPort = next.mixedPort,
+                    port = next.httpPort,
+                    socksPort = next.socksPort
+                )
+            },
+            reloadFallbackConfig = { fallbackPath ->
+                loadConfig(appContext, fallbackPath, forceReload = true)
+            }
+        )
+    }
+
+    internal suspend fun applySettingsUpdateInternal(
+        settings: AppSettings,
+        ensureCoreInitialized: suspend () -> Boolean,
+        writeOverride: (Int, String) -> Unit = { slot, overrideJson ->
+            Bridge.nativeWriteOverride(slot, overrideJson)
+        },
+        patchController: suspend (AppSettings) -> Boolean,
+        reloadFallbackConfig: suspend (String) -> Boolean
+    ): Boolean {
+        if (!ensureCoreInitialized()) return false
         val overrideApplied = coreMutex.withLock {
-            applySessionOverrideLocked(settings)
+            applySessionOverrideLocked(settings, writeOverride)
         }
         if (!overrideApplied) {
             lastLoadError = "写入内核安全覆盖配置失败"
-            return@withContext false
+            return false
         }
-        val patched = MihomoControllerClient.patchConfig(
-            mode = settings.proxyMode,
-            allowLan = settings.allowLan,
-            ipv6 = settings.ipv6Enabled,
-            logLevel = settings.logLevel,
-            mixedPort = settings.mixedPort,
-            port = settings.httpPort,
-            socksPort = settings.socksPort
-        )
+        val patched = patchController(settings)
         if (patched) {
             coreMutex.withLock {
                 val current = lastLoadedFingerprint
@@ -484,15 +530,15 @@ object MihomoCoreManager {
                     }
                 }
             }
-            return@withContext true
+            return true
         }
 
         val fallbackPath = lastLoadedConfigPath
         if (!fallbackPath.isNullOrBlank()) {
             runCatching { Log.w(TAG, "Controller patchConfig failed; reloading active config to apply override") }
-            return@withContext loadConfig(appContext, fallbackPath, forceReload = true)
+            return reloadFallbackConfig(fallbackPath)
         }
-        false
+        return false
     }
 
     suspend fun updateGeoDatabase(): Boolean = MihomoControllerClient.updateGeoDatabase()
@@ -724,25 +770,12 @@ object MihomoCoreManager {
         rawTime: String?,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String? {
-        val clean = rawTime?.trim().orEmpty()
-        if (clean.isEmpty()) return null
-        val numeric = clean.toLongOrNull()
-        if (numeric != null) {
-            val epochMs = when {
-                numeric >= 100_000_000_000L -> numeric
-                numeric >= 1_000_000_000L -> numeric * 1000L
-                else -> return null
-            }
-            return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(clockFormatter)
-        }
-        runCatching {
-            return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(clockFormatter)
-        }
-        val tIdx = clean.indexOf('T')
-        if (tIdx != -1 && clean.length >= tIdx + 9) {
-            return clean.substring(tIdx + 1, tIdx + 9)
-        }
-        return clean
+        return formatClockTime(
+            raw = rawTime,
+            zoneId = zoneId,
+            acceptNumericEpoch = true,
+            fallbackTruncateLength = null
+        )
     }
 
     private fun normalizeLogLevel(raw: String): String {
@@ -754,7 +787,7 @@ object MihomoCoreManager {
         }
     }
 
-    private fun decodeScaledTraffic(v: Long): Long {
+    internal fun decodeScaledTraffic(v: Long): Long {
         val tag = ((v ushr 30) and 0x3L).toInt()
         val value = v and 0x3FFFFFFFL
         return when (tag) {

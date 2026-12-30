@@ -1,6 +1,5 @@
 package com.clashflux.android.ui.profiles
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,13 +21,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
-import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
 import kotlinx.coroutines.Dispatchers
@@ -101,93 +97,61 @@ fun EditRulesDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (!isBusy) onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isBusy,
-            dismissOnClickOutside = !isBusy
-        )
-    ) {
-        AccessibleDialogSurface(
-            paneTitle = "编辑规则",
-            modifier = Modifier
-                .fillMaxWidth(if (isWideScreen) 0.88f else 0.96f)
-                .fillMaxHeight(0.92f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp)
-            ) {
-                // Top Header Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "编辑规则",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "配置: $profileName (共 ${rules.size} 条规则)",
-                            fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
-                        )
-                    }
-
-                    // Top-right "高级" Button
-                    Button(
-                        onClick = {
-                            if (isBusy) return@Button
-                            isProcessingRules = true
-                            if (!isAdvancedMode) {
-                                val rulesSnapshot = rules
-                                scope.launch {
-                                    try {
-                                        rawTextRules = withContext(Dispatchers.Default) {
-                                            formatRulesForAdvancedEditor(rulesSnapshot)
-                                        }
-                                        isAdvancedMode = true
-                                    } finally {
-                                        isProcessingRules = false
-                                    }
+    FullScreenEditorDialog(
+        title = "编辑规则",
+        subtitle = "配置: $profileName (共 ${rules.size} 条规则)",
+        widthFraction = if (isWideScreen) 0.88f else 0.96f,
+        dismissEnabled = !isBusy,
+        onDismiss = onDismiss,
+        headerAction = {
+            // Top-right "高级" Button
+            Button(
+                onClick = {
+                    if (isBusy) return@Button
+                    isProcessingRules = true
+                    if (!isAdvancedMode) {
+                        val rulesSnapshot = rules
+                        scope.launch {
+                            try {
+                                rawTextRules = withContext(Dispatchers.Default) {
+                                    formatRulesForAdvancedEditor(rulesSnapshot)
                                 }
-                            } else {
-                                val rawTextSnapshot = rawTextRules
-                                scope.launch {
-                                    try {
-                                        // Parse raw text back into rules list (including intentionally cleared list)
-                                        rules = withContext(Dispatchers.Default) {
-                                            parseAdvancedEditorRules(rawTextSnapshot)
-                                        }
-                                        isAdvancedMode = false
-                                    } finally {
-                                        isProcessingRules = false
-                                    }
-                                }
+                                isAdvancedMode = true
+                            } finally {
+                                isProcessingRules = false
                             }
-                        },
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (isAdvancedMode) "普通模式" else "高级",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        }
+                    } else {
+                        val rawTextSnapshot = rawTextRules
+                        scope.launch {
+                            try {
+                                // Parse raw text back into rules list (including intentionally cleared list)
+                                rules = withContext(Dispatchers.Default) {
+                                    parseAdvancedEditorRules(rawTextSnapshot)
+                                }
+                                isAdvancedMode = false
+                            } finally {
+                                isProcessingRules = false
+                            }
+                        }
                     }
-                }
-
+                },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = if (isAdvancedMode) "普通模式" else "高级",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    ) {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Content Area
@@ -370,8 +334,6 @@ fun EditRulesDialog(
                         }
                     }
                 }
-            }
-        }
     }
 }
 

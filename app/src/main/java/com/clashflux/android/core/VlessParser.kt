@@ -183,13 +183,13 @@ object VlessParser {
         val rawHashIdx = rawBody.indexOf('#')
         val (mainPart, remark) = if (rawHashIdx != -1) {
             rawBody.substring(0, rawHashIdx) to
-                safeUrlDecode(rawBody.substring(rawHashIdx + 1).trim()).ifEmpty { defaultRemark }
+                percentDecodeUtf8(rawBody.substring(rawHashIdx + 1).trim()).ifEmpty { defaultRemark }
         } else {
             val searchStart = rawBody.indexOf('@').let { if (it >= 0) it + 1 else 0 }
             val encHashIdx = rawBody.indexOf("%23", startIndex = searchStart)
             if (encHashIdx != -1) {
                 rawBody.substring(0, encHashIdx) to
-                    safeUrlDecode(rawBody.substring(encHashIdx + 3).trim()).ifEmpty { defaultRemark }
+                    percentDecodeUtf8(rawBody.substring(encHashIdx + 3).trim()).ifEmpty { defaultRemark }
             } else {
                 rawBody to defaultRemark
             }
@@ -214,7 +214,7 @@ object VlessParser {
         val atIdx = parts.authorityPart.indexOf('@')
         if (atIdx == -1) return null
 
-        val userInfo = safeUrlDecode(parts.authorityPart.substring(0, atIdx).trim())
+        val userInfo = percentDecodeUtf8(parts.authorityPart.substring(0, atIdx).trim())
         if (userInfo.isEmpty()) return null
         val (server, port) = parseHostPort(parts.authorityPart.substring(atIdx + 1).trim(), defaultPort) ?: return null
         return StandardUri(
@@ -244,7 +244,7 @@ object VlessParser {
             if (eqIdx > 0) {
                 val k = param.substring(0, eqIdx).trim().lowercase()
                 val v = param.substring(eqIdx + 1).trim()
-                params[k] = safeUrlDecode(v)
+                params[k] = percentDecodeUtf8(v)
             }
         }
         return params
@@ -476,9 +476,9 @@ object VlessParser {
             val userPart = authority.substring(0, atIdx).trim()
             hostPortRaw = authority.substring(atIdx + 1).trim()
             val decodedUser = if (!userPart.contains(':')) {
-                decodeBase64Utf8(userPart)?.takeIf { it.contains(':') } ?: safeUrlDecode(userPart)
+                decodeBase64Utf8(userPart)?.takeIf { it.contains(':') } ?: percentDecodeUtf8(userPart)
             } else {
-                safeUrlDecode(userPart)
+                percentDecodeUtf8(userPart)
             }
             val colonIdx = decodedUser.indexOf(':')
             if (colonIdx != -1) {
@@ -736,8 +736,6 @@ object VlessParser {
             null
         }
     }
-
-    private fun safeUrlDecode(s: String): String = percentDecodeUtf8(s)
 
     /**
      * Decodes RFC-3986 `%XX` UTF-8 percent-encoded sequences without turning literal `+` into spaces,

@@ -5,10 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.util.Log
-import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.model.ConnectionStatus
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,11 +40,7 @@ class BootReceiver : BroadcastReceiver() {
                     shouldStartOnBoot = { SettingsRepository.getInstance(appContext).getSnapshot().startOnBoot },
                     currentState = { ClashVpnService.serviceState.value },
                     isVpnPermissionGranted = { VpnService.prepare(appContext) == null },
-                    hasUsableProfile = {
-                        ProfileRepository.getInstance(appContext)
-                            .loadProfiles()
-                            .any { File(it.filePath).let { f -> f.exists() && f.length() > 0L } }
-                    },
+                    hasUsableProfile = { resolveActiveProfileConfig(appContext) != null },
                     onStartVpn = { ClashVpnService.start(appContext) },
                     onFinish = finishOnce
                 )

@@ -415,4 +415,54 @@ class ProfileRepositoryTest {
         assertFalse(netSec.contains("localhost"))
         assertFalse(netSec.contains("certificates"))
     }
+
+    @Test
+    fun `deriveNameFromInput and parseContentDispositionName cover URLs node URIs and RFC5987 headers`() {
+        assertEquals("sub.example.com", ProfileRepository.deriveNameFromInput("https://sub.example.com/clash.yaml"))
+        assertEquals("远程订阅", ProfileRepository.deriveNameFromInput("https://"))
+        assertEquals("HK 节点", ProfileRepository.deriveNameFromInput("vless://uuid@1.2.3.4:443#HK%20%E8%8A%82%E7%82%B9"))
+        assertEquals("导入节点", ProfileRepository.deriveNameFromInput("vless://uuid@1.2.3.4:443"))
+        assertEquals("本地配置", ProfileRepository.deriveNameFromInput("proxies:\n  - name: a"))
+
+        assertEquals(
+            "机场订阅",
+            ProfileRepository.parseContentDispositionName("attachment; filename*=UTF-8''%E6%9C%BA%E5%9C%BA%E8%AE%A2%E9%98%85.yaml")
+        )
+        assertEquals(
+            "my-config",
+            ProfileRepository.parseContentDispositionName("""attachment; filename="my-config.yml"""")
+        )
+        assertEquals(null, ProfileRepository.parseContentDispositionName(null))
+        assertEquals(null, ProfileRepository.parseContentDispositionName("   "))
+    }
+
+    @Test
+    fun `editProfileInfo updates metadata and recovers from corrupt profiles index via backup`() = runBlocking {
+        val dir = tempFolder.newFolder("repo_edit_recover")
+        val repo = ProfileRepository(dir)
+        val yaml = "proxies:\n  - name: A\n    type: ss\n    server: 1.2.3.4\n    port: 8388\n    cipher: aes-128-gcm\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
+        val (_, p1) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
+        val (_, p2) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
+
+        // editProfileInfo updates target profile name and url
+        val edited = repo.editProfileInfo(p1.id, "Renamed First", "https://sub.example.com/new.yaml")
+        val updatedP1 = edited.first { it.id == p1.id }
+        assertEquals("Renamed First", updatedP1.name)
+        assertEquals("https://sub.example.com/new.yaml", updatedP1.url)
+
+        // Corrupt profiles.json -> loadProfiles recovers from profiles.json.bak
+        val indexFile = File(dir, "profiles.json")
+        indexFile.writeText("{corrupted-json")
+        val recovered = repo.loadProfiles()
+        assertTrue(recovered.isNotEmpty())
+        assertTrue(dir.listFiles()?.any { it.name.startsWith("profiles.json.corrupt.") } == true)
+
+        // Corrupt both index and backup -> write operation refuses silent overwrite
+        indexFile.writeText("{still-corrupted")
+        File(dir, "profiles.json.bak").delete()
+        val emptyLoaded = repo.loadProfiles()
+        assertTrue(emptyLoaded.isEmpty())
+        val writeBlocked = runCatching { repo.selectProfile(p2.id) }
+        assertTrue(writeBlocked.isFailure)
+    }
 }

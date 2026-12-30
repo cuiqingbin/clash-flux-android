@@ -306,4 +306,224 @@ class MihomoCoreManagerTest {
         assertEquals("old-geosite-bytes", geositeFile.readText())
         assertEquals("v1", versionFile.readText())
     }
+
+    @Test
+    fun decodeScaledTraffic_decodesAllScaleTagsAndBoundaries() {
+        assertEquals(0L, MihomoCoreManager.decodeScaledTraffic(0L))
+        assertEquals(512L, MihomoCoreManager.decodeScaledTraffic(512L))
+        assertEquals(3L * 1024L, MihomoCoreManager.decodeScaledTraffic((1L shl 30) or 300L))
+        assertEquals(4L * 1024L * 1024L, MihomoCoreManager.decodeScaledTraffic((2L shl 30) or 400L))
+        assertEquals(2L * 1024L * 1024L * 1024L, MihomoCoreManager.decodeScaledTraffic((3L shl 30) or 200L))
+    }
+
+    @Test
+    fun initCoreInternal_isIdempotentCreatesDefaultConfigAndPropagatesCancellation() = runBlocking {
+        val homeDir = tempFolder.newFolder("init_home")
+        var initCalls = 0
+        var tzCalls = 0
+        var logSubscriberCalls = 0
+
+        val ok1 = MihomoCoreManager.initCoreInternal(
+            homeDir = homeDir,
+            assetVersion = "1-canonical-geosite",
+            openAsset = { name -> "asset-$name".byteInputStream() },
+            nativeInit = { initCalls++ },
+            onSyncTimeZone = { tzCalls++ },
+            onSubscribeLogcat = { logSubscriberCalls++ }
+        )
+        assertTrue(ok1)
+        assertTrue(MihomoCoreManager.isInitializedForTesting())
+        assertTrue(File(homeDir, "config.yaml").exists())
+        assertEquals(1, initCalls)
+        assertEquals(1, tzCalls)
+        assertEquals(1, logSubscriberCalls)
+
+        // Second call is idempotent
+        val ok2 = MihomoCoreManager.initCoreInternal(
+            homeDir = homeDir,
+            assetVersion = "1-canonical-geosite",
+            openAsset = { name -> "asset-$name".byteInputStream() },
+            nativeInit = { initCalls++ },
+            onSyncTimeZone = { tzCalls++ },
+            onSubscribeLogcat = { logSubscriberCalls++ }
+        )
+        assertTrue(ok2)
+        assertEquals(1, initCalls)
+
+        // Failure leaves isInitialized = false
+        MihomoCoreManager.resetRuntimeStateForTesting()
+        val failed = MihomoCoreManager.initCoreInternal(
+            homeDir = homeDir,
+            assetVersion = "1-canonical-geosite",
+            openAsset = { name -> "asset-$name".byteInputStream() },
+            nativeInit = { throw IllegalStateException("JNI init failed") }
+        )
+        assertFalse(failed)
+        assertFalse(MihomoCoreManager.isInitializedForTesting())
+
+        // CancellationException propagates
+        var cancelled = false
+        try {
+            MihomoCoreManager.initCoreInternal(
+                homeDir = homeDir,
+                assetVersion = "1-canonical-geosite",
+                openAsset = { name -> "asset-$name".byteInputStream() },
+                nativeInit = { throw kotlinx.coroutines.CancellationException("cancelled") }
+            )
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun applySettingsUpdateInternal_handlesUninitializedOverrideFailureHotPatchAndReloadFallbacks() = runBlocking {
+        val settings = AppSettings(bypassLan = true)
+
+        // Uninitialized returns false
+        assertFalse(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings,
+                ensureCoreInitialized = { false },
+                writeOverride = { _, _ -> },
+                patchController = { true },
+                reloadFallbackConfig = { true }
+            )
+        )
+
+        // Override failure fails closed
+        assertFalse(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings,
+                ensureCoreInitialized = { true },
+                writeOverride = { _, _ -> throw RuntimeException("override error") },
+                patchController = { true },
+                reloadFallbackConfig = { true }
+            )
+        )
+
+        // Load a profile so lastLoadedConfigPath & fingerprint are populated
+        val homeDir = tempFolder.newFolder("apply_settings_home")
+        val profileFile = tempFolder.newFile("p.yaml").apply {
+            writeText("proxies: []\nrules:\n  - MATCH,DIRECT\n")
+        }
+        assertTrue(
+            MihomoCoreManager.loadConfigInternal(
+                configFile = profileFile,
+                homeDir = homeDir,
+                settings = settings,
+                writeOverride = { _, _ -> },
+                nativeLoad = { true }
+            )
+        )
+
+        // Hot-patch succeeds and bypassLan unchanged -> no reload needed, fingerprint updated
+        var reloadCalls = 0
+        assertTrue(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings.copy(allowLan = true),
+                ensureCoreInitialized = { true },
+                writeOverride = { _, _ -> },
+                patchController = { true },
+                reloadFallbackConfig = { reloadCalls++; true }
+            )
+        )
+        assertEquals(0, reloadCalls)
+        assertNotNull(MihomoCoreManager.getLastLoadedFingerprintForTesting())
+
+        // Hot-patch fails -> triggers fallback reload
+        val reloadedPaths = mutableListOf<String>()
+        assertTrue(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings,
+                ensureCoreInitialized = { true },
+                writeOverride = { _, _ -> },
+                patchController = { false },
+                reloadFallbackConfig = { path -> reloadedPaths.add(path); reloadCalls++; true }
+            )
+        )
+        assertEquals(1, reloadCalls)
+        assertEquals(listOf(profileFile.path), reloadedPaths)
+
+        // Hot-patch fails and fallback reload returns false -> returns false
+        assertFalse(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings,
+                ensureCoreInitialized = { true },
+                writeOverride = { _, _ -> },
+                patchController = { false },
+                reloadFallbackConfig = { false }
+            )
+        )
+
+        // When bypassLan changes during hot-patch, fingerprint is invalidated so next load reloads
+        assertTrue(
+            MihomoCoreManager.applySettingsUpdateInternal(
+                settings = settings.copy(bypassLan = false),
+                ensureCoreInitialized = { true },
+                writeOverride = { _, _ -> },
+                patchController = { true },
+                reloadFallbackConfig = { true }
+            )
+        )
+        assertNull(MihomoCoreManager.getLastLoadedFingerprintForTesting())
+    }
+
+    @Test
+    fun copyAssetIfNeeded_rejectsZeroByteAssetAndHandlesOverwriteAndIoError() {
+        val dir = tempFolder.newFolder("copy_asset_test")
+        val target = File(dir, "GeoSite.dat")
+        target.writeText("existing-content")
+
+        // Skip when already exists and overwrite = false
+        var opens = 0
+        assertTrue(
+            MihomoCoreManager.copyAssetIfNeeded(
+                assetName = "geosite.dat",
+                destFile = target,
+                overwrite = false
+            ) {
+                opens++
+                "new".byteInputStream()
+            }
+        )
+        assertEquals(0, opens)
+        assertEquals("existing-content", target.readText())
+
+        // Zero-byte asset returns false and preserves existing file
+        assertFalse(
+            MihomoCoreManager.copyAssetIfNeeded(
+                assetName = "geosite.dat",
+                destFile = target,
+                overwrite = true
+            ) {
+                ByteArray(0).inputStream()
+            }
+        )
+        assertEquals("existing-content", target.readText())
+
+        // IOException returns false and preserves existing file
+        assertFalse(
+            MihomoCoreManager.copyAssetIfNeeded(
+                assetName = "geosite.dat",
+                destFile = target,
+                overwrite = true
+            ) {
+                throw java.io.IOException("read failed")
+            }
+        )
+        assertEquals("existing-content", target.readText())
+
+        // Valid overwrite succeeds
+        assertTrue(
+            MihomoCoreManager.copyAssetIfNeeded(
+                assetName = "geosite.dat",
+                destFile = target,
+                overwrite = true
+            ) {
+                "updated-bytes".byteInputStream()
+            }
+        )
+        assertEquals("updated-bytes", target.readText())
+    }
 }

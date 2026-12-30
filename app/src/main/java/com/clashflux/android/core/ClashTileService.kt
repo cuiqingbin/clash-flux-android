@@ -11,9 +11,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import com.clashflux.android.MainActivity
-import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.ConnectionStatus
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +38,37 @@ class ClashTileService : TileService() {
             state: ConnectionStatus,
             checkInFlight: Boolean
         ): Boolean = state == ConnectionStatus.Disconnected && !checkInFlight
+
+        internal fun dispatchTileClick(
+            currentState: ConnectionStatus,
+            checkInFlight: Boolean,
+            hasVpnPermission: () -> Boolean,
+            onCancelPendingCheck: () -> Unit,
+            onSyncTileState: (ConnectionStatus) -> Unit,
+            onStopVpn: () -> Unit,
+            onOpenMainActivity: () -> Unit,
+            onLaunchProfileCheck: () -> Unit
+        ) {
+            when (currentState) {
+                ConnectionStatus.Connected, ConnectionStatus.Connecting -> {
+                    onCancelPendingCheck()
+                    onSyncTileState(ConnectionStatus.Disconnecting)
+                    onStopVpn()
+                }
+                ConnectionStatus.Disconnected -> {
+                    if (!canStartTileProfileCheck(currentState, checkInFlight)) {
+                        return
+                    }
+                    if (!hasVpnPermission()) {
+                        onOpenMainActivity()
+                    } else {
+                        onSyncTileState(ConnectionStatus.Connecting)
+                        onLaunchProfileCheck()
+                    }
+                }
+                ConnectionStatus.Disconnecting -> Unit
+            }
+        }
 
         internal suspend fun executeTileProfileCheck(
             isListening: () -> Boolean,
@@ -109,63 +138,52 @@ class ClashTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val currentState = ClashVpnService.serviceState.value
-        when (currentState) {
-            ConnectionStatus.Connected, ConnectionStatus.Connecting -> {
+        dispatchTileClick(
+            currentState = ClashVpnService.serviceState.value,
+            checkInFlight = pendingStartCheckJob?.isActive == true,
+            hasVpnPermission = { VpnService.prepare(applicationContext) == null },
+            onCancelPendingCheck = {
                 pendingStartCheckJob?.cancel()
                 pendingStartCheckJob = null
-                syncTileState(ConnectionStatus.Disconnecting)
-                ClashVpnService.stop(applicationContext)
-            }
-            ConnectionStatus.Disconnected -> {
-                if (!canStartTileProfileCheck(currentState, pendingStartCheckJob?.isActive == true)) {
-                    return
-                }
-                val prepareIntent = VpnService.prepare(applicationContext)
-                if (prepareIntent != null) {
-                    openMainActivity()
-                } else {
-                    syncTileState(ConnectionStatus.Connecting)
-                    val checkJob = tileScope.launch(Dispatchers.IO) {
-                        executeTileProfileCheck(
-                            isListening = { isListening },
-                            currentState = { ClashVpnService.serviceState.value },
-                            hasUsableProfile = {
-                                ProfileRepository.getInstance(applicationContext)
-                                    .loadProfiles()
-                                    .any { File(it.filePath).let { f -> f.exists() && f.length() > 0L } }
-                            },
-                            onStartVpn = {
-                                tileScope.launch(Dispatchers.Main) {
-                                    if (isListening && ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
-                                        ClashVpnService.start(applicationContext)
-                                    }
-                                }
-                            },
-                            onRollbackToDisconnected = {
-                                tileScope.launch(Dispatchers.Main) {
-                                    syncTileState(ConnectionStatus.Disconnected)
-                                }
-                            },
-                            onOpenMainActivity = {
-                                tileScope.launch(Dispatchers.Main) {
-                                    if (isListening) {
-                                        openMainActivity()
-                                    }
+            },
+            onSyncTileState = { syncTileState(it) },
+            onStopVpn = { ClashVpnService.stop(applicationContext) },
+            onOpenMainActivity = { openMainActivity() },
+            onLaunchProfileCheck = {
+                val checkJob = tileScope.launch(Dispatchers.IO) {
+                    executeTileProfileCheck(
+                        isListening = { isListening },
+                        currentState = { ClashVpnService.serviceState.value },
+                        hasUsableProfile = { resolveActiveProfileConfig(applicationContext) != null },
+                        onStartVpn = {
+                            tileScope.launch(Dispatchers.Main) {
+                                if (isListening && ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
+                                    ClashVpnService.start(applicationContext)
                                 }
                             }
-                        )
-                    }
-                    pendingStartCheckJob = checkJob
-                    checkJob.invokeOnCompletion {
-                        if (pendingStartCheckJob === checkJob) {
-                            pendingStartCheckJob = null
+                        },
+                        onRollbackToDisconnected = {
+                            tileScope.launch(Dispatchers.Main) {
+                                syncTileState(ConnectionStatus.Disconnected)
+                            }
+                        },
+                        onOpenMainActivity = {
+                            tileScope.launch(Dispatchers.Main) {
+                                if (isListening) {
+                                    openMainActivity()
+                                }
+                            }
                         }
+                    )
+                }
+                pendingStartCheckJob = checkJob
+                checkJob.invokeOnCompletion {
+                    if (pendingStartCheckJob === checkJob) {
+                        pendingStartCheckJob = null
                     }
                 }
             }
-            ConnectionStatus.Disconnecting -> Unit
-        }
+        )
     }
 
     private fun openMainActivity() {

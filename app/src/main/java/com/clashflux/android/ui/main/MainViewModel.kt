@@ -41,6 +41,105 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
+internal class ProbeClientCache<K : Any>(
+    private val baseClient: OkHttpClient,
+    private val bindClient: (OkHttpClient, K) -> OkHttpClient
+) {
+    @Volatile
+    private var cached: Pair<K, OkHttpClient>? = null
+
+    fun resolve(key: K?): OkHttpClient {
+        if (key == null) return baseClient
+        val current = cached
+        if (current != null && current.first == key) {
+            return current.second
+        }
+        val boundClient = bindClient(baseClient, key)
+        cached = key to boundClient
+        return boundClient
+    }
+}
+
+internal class MainViewModelDelegate(
+    private val coordinator: MainCoordinator,
+    autoStart: Boolean = true
+) {
+    val status: StateFlow<ConnectionStatus> = coordinator.status
+    val settingsState = coordinator.settingsState
+    val selectedMode = coordinator.selectedMode
+    val profiles = coordinator.profiles
+    val proxyGroups = coordinator.proxyGroups
+    val connections = coordinator.connections
+    val logs = coordinator.logs
+    val isAddingProfile = coordinator.isAddingProfile
+    val busyProfileIds = coordinator.busyProfileIds
+    val isUpdatingGeo = coordinator.isUpdatingGeo
+    val hasPendingVpnRestart = coordinator.hasPendingVpnRestart
+
+    init {
+        if (autoStart) {
+            coordinator.start(autoLoadSavedProfiles = true)
+        }
+    }
+
+    fun setConnectionsMonitoringActive(active: Boolean) = coordinator.setConnectionsMonitoringActive(active)
+    fun startVpnService() = coordinator.startVpnService()
+    fun stopVpnService() = coordinator.stopVpnService()
+    fun restartVpnIfRunning() = coordinator.restartVpnIfRunning()
+    fun cancelConnecting() = coordinator.cancelConnecting()
+
+    fun setProxyMode(mode: ProxyMode) = coordinator.setProxyMode(mode)
+    fun setAllowLan(enabled: Boolean) = coordinator.setAllowLan(enabled)
+    fun setIpv6Enabled(enabled: Boolean) = coordinator.setIpv6Enabled(enabled)
+    fun setLogLevel(level: String) = coordinator.setLogLevel(level)
+    fun setStartOnBoot(enabled: Boolean) = coordinator.setStartOnBoot(enabled)
+    fun setBypassLan(enabled: Boolean) = coordinator.setBypassLan(enabled)
+    fun setAutoUpdateProfiles(enabled: Boolean) = coordinator.setAutoUpdateProfiles(enabled)
+    suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int): Result<Unit> =
+        coordinator.setProxyPorts(mixedPort, httpPort, socksPort)
+
+    fun updateGeoDatabase() = coordinator.updateGeoDatabase()
+
+    fun setPerAppMode(mode: PerAppMode) = coordinator.setPerAppMode(mode)
+    fun togglePerAppPackage(packageName: String) = coordinator.togglePerAppPackage(packageName)
+    fun setPerAppPackages(packages: Set<String>) = coordinator.setPerAppPackages(packages)
+    fun setHideSystemApps(hide: Boolean) = coordinator.setHideSystemApps(hide)
+    fun setThemeMode(mode: ThemeMode) = coordinator.setThemeMode(mode)
+    fun setDynamicColor(enabled: Boolean) = coordinator.setDynamicColor(enabled)
+
+    fun selectNode(groupName: String, nodeName: String) = coordinator.selectNode(groupName, nodeName)
+    fun testGroupDelay(groupName: String) = coordinator.testGroupDelay(groupName)
+    fun testNodeDelay(groupName: String, nodeName: String) = coordinator.testNodeDelay(groupName, nodeName)
+
+    fun selectProfile(profileId: String) = coordinator.selectProfile(profileId)
+    suspend fun addProfile(name: String, url: String): Result<Unit> = coordinator.addProfile(name, url)
+    suspend fun importLocalProfile(name: String, yamlText: String): Result<Unit> =
+        coordinator.importLocalProfile(name, yamlText)
+
+    fun updateProfile(profileId: String) = coordinator.updateProfile(profileId)
+    fun updateAllRemoteProfiles() = coordinator.updateAllRemoteProfiles()
+    fun editProfileInfo(profileId: String, name: String, url: String) =
+        coordinator.editProfileInfo(profileId, name, url)
+
+    fun deleteProfile(profileId: String) = coordinator.deleteProfile(profileId)
+    suspend fun hasProfileBackup(profileId: String): Boolean = coordinator.hasProfileBackup(profileId)
+    suspend fun restoreProfileBackup(profileId: String): Boolean = coordinator.restoreProfileBackup(profileId)
+
+    suspend fun loadProfileYaml(profileId: String) = coordinator.loadProfileYaml(profileId)
+    suspend fun saveProfileYaml(profileId: String, content: String) = coordinator.saveProfileYaml(profileId, content)
+    suspend fun loadProfileRulesData(profileId: String) = coordinator.loadProfileRulesData(profileId)
+    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>) =
+        coordinator.saveProfileRules(profileId, rules)
+
+    suspend fun loadProfileProxies(profileId: String) = coordinator.loadProfileProxies(profileId)
+    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>) =
+        coordinator.saveProfileProxies(profileId, proxies)
+
+    fun closeConnection(connectionId: String) = coordinator.closeConnection(connectionId)
+    fun closeAllConnections() = coordinator.closeAllConnections()
+    fun clearLogs() = coordinator.clearLogs()
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
@@ -52,20 +151,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
-    @Volatile
-    private var cachedProbeClient: Pair<Network?, OkHttpClient>? = null
-
-    private val selectorPrefs by lazy {
-        appContext.getSharedPreferences(ClashVpnService.PREFS_SELECTORS, Context.MODE_PRIVATE)
-    }
-
-    private fun resolveProbeClient(underlying: Network?): OkHttpClient {
-        if (underlying == null) return baseProbeHttpClient
-        val cached = cachedProbeClient
-        if (cached != null && cached.first == underlying) {
-            return cached.second
-        }
-        val boundClient = baseProbeHttpClient.newBuilder()
+    private val probeClientCache = ProbeClientCache<Network>(baseProbeHttpClient) { base, underlying ->
+        base.newBuilder()
             .socketFactory(underlying.socketFactory)
             .dns(
                 object : Dns {
@@ -75,8 +162,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
             .build()
-        cachedProbeClient = underlying to boundClient
-        return boundClient
+    }
+
+    private val selectorPrefs by lazy {
+        appContext.getSharedPreferences(ClashVpnService.PREFS_SELECTORS, Context.MODE_PRIVATE)
+    }
+
+    private fun resolveProbeClient(underlying: Network?): OkHttpClient {
+        return probeClientCache.resolve(underlying)
     }
 
     private val runtimeEnv = object : MainRuntimeEnvironment {
@@ -214,94 +307,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val coordinator = MainCoordinator(
-        scope = viewModelScope + coordinatorExceptionHandler,
-        ioDispatcher = Dispatchers.IO,
-        settingsStore = settingsRepo,
-        profileStore = profileRepo,
-        env = runtimeEnv
+    private val delegate = MainViewModelDelegate(
+        coordinator = MainCoordinator(
+            scope = viewModelScope + coordinatorExceptionHandler,
+            ioDispatcher = Dispatchers.IO,
+            settingsStore = settingsRepo,
+            profileStore = profileRepo,
+            env = runtimeEnv
+        )
     )
 
-    val status: StateFlow<ConnectionStatus> = coordinator.status
+    val status: StateFlow<ConnectionStatus> = delegate.status
     val currentSpeed = ClashVpnService.currentSpeed
     val sessionTraffic = ClashVpnService.sessionTraffic
     val totalTraffic = ClashVpnService.totalTraffic
     val connectedDurationSeconds = ClashVpnService.connectedDurationSeconds
     val speedHistory = ClashVpnService.speedHistory
 
-    val settingsState = coordinator.settingsState
-    val selectedMode = coordinator.selectedMode
-    val profiles = coordinator.profiles
-    val proxyGroups = coordinator.proxyGroups
-    val connections = coordinator.connections
-    val logs = coordinator.logs
-    val isAddingProfile = coordinator.isAddingProfile
-    val busyProfileIds = coordinator.busyProfileIds
-    val isUpdatingGeo = coordinator.isUpdatingGeo
+    val settingsState = delegate.settingsState
+    val selectedMode = delegate.selectedMode
+    val profiles = delegate.profiles
+    val proxyGroups = delegate.proxyGroups
+    val connections = delegate.connections
+    val logs = delegate.logs
+    val isAddingProfile = delegate.isAddingProfile
+    val busyProfileIds = delegate.busyProfileIds
+    val isUpdatingGeo = delegate.isUpdatingGeo
     val appliedRouteSnapshot = ClashVpnService.appliedRouteSnapshot
-    val hasPendingVpnRestart = coordinator.hasPendingVpnRestart
+    val hasPendingVpnRestart = delegate.hasPendingVpnRestart
 
-    init {
-        coordinator.start(autoLoadSavedProfiles = true)
-    }
+    fun setConnectionsMonitoringActive(active: Boolean) = delegate.setConnectionsMonitoringActive(active)
+    fun startVpnService() = delegate.startVpnService()
+    fun stopVpnService() = delegate.stopVpnService()
+    fun restartVpnIfRunning() = delegate.restartVpnIfRunning()
+    fun cancelConnecting() = delegate.cancelConnecting()
 
-    fun setConnectionsMonitoringActive(active: Boolean) = coordinator.setConnectionsMonitoringActive(active)
-    fun startVpnService() = coordinator.startVpnService()
-    fun stopVpnService() = coordinator.stopVpnService()
-    fun restartVpnIfRunning() = coordinator.restartVpnIfRunning()
-    fun cancelConnecting() = coordinator.cancelConnecting()
-    fun toggleConnection() = coordinator.toggleConnection()
-
-    fun setProxyMode(mode: ProxyMode) = coordinator.setProxyMode(mode)
-    fun setAllowLan(enabled: Boolean) = coordinator.setAllowLan(enabled)
-    fun setIpv6Enabled(enabled: Boolean) = coordinator.setIpv6Enabled(enabled)
-    fun setLogLevel(level: String) = coordinator.setLogLevel(level)
-    fun setStartOnBoot(enabled: Boolean) = coordinator.setStartOnBoot(enabled)
-    fun setBypassLan(enabled: Boolean) = coordinator.setBypassLan(enabled)
-    fun setAutoUpdateProfiles(enabled: Boolean) = coordinator.setAutoUpdateProfiles(enabled)
+    fun setProxyMode(mode: ProxyMode) = delegate.setProxyMode(mode)
+    fun setAllowLan(enabled: Boolean) = delegate.setAllowLan(enabled)
+    fun setIpv6Enabled(enabled: Boolean) = delegate.setIpv6Enabled(enabled)
+    fun setLogLevel(level: String) = delegate.setLogLevel(level)
+    fun setStartOnBoot(enabled: Boolean) = delegate.setStartOnBoot(enabled)
+    fun setBypassLan(enabled: Boolean) = delegate.setBypassLan(enabled)
+    fun setAutoUpdateProfiles(enabled: Boolean) = delegate.setAutoUpdateProfiles(enabled)
     suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int): Result<Unit> =
-        coordinator.setProxyPorts(mixedPort, httpPort, socksPort)
+        delegate.setProxyPorts(mixedPort, httpPort, socksPort)
 
-    fun updateGeoDatabase() = coordinator.updateGeoDatabase()
+    fun updateGeoDatabase() = delegate.updateGeoDatabase()
 
-    fun setPerAppMode(mode: PerAppMode) = coordinator.setPerAppMode(mode)
-    fun togglePerAppPackage(packageName: String) = coordinator.togglePerAppPackage(packageName)
-    fun setPerAppPackages(packages: Set<String>) = coordinator.setPerAppPackages(packages)
-    fun setHideSystemApps(hide: Boolean) = coordinator.setHideSystemApps(hide)
-    fun setThemeMode(mode: ThemeMode) = coordinator.setThemeMode(mode)
-    fun setDynamicColor(enabled: Boolean) = coordinator.setDynamicColor(enabled)
+    fun setPerAppMode(mode: PerAppMode) = delegate.setPerAppMode(mode)
+    fun togglePerAppPackage(packageName: String) = delegate.togglePerAppPackage(packageName)
+    fun setPerAppPackages(packages: Set<String>) = delegate.setPerAppPackages(packages)
+    fun setHideSystemApps(hide: Boolean) = delegate.setHideSystemApps(hide)
+    fun setThemeMode(mode: ThemeMode) = delegate.setThemeMode(mode)
+    fun setDynamicColor(enabled: Boolean) = delegate.setDynamicColor(enabled)
 
-    fun selectNode(groupName: String, nodeName: String) = coordinator.selectNode(groupName, nodeName)
-    fun testGroupDelay(groupName: String) = coordinator.testGroupDelay(groupName)
-    fun testNodeDelay(groupName: String, nodeName: String) = coordinator.testNodeDelay(groupName, nodeName)
+    fun selectNode(groupName: String, nodeName: String) = delegate.selectNode(groupName, nodeName)
+    fun testGroupDelay(groupName: String) = delegate.testGroupDelay(groupName)
+    fun testNodeDelay(groupName: String, nodeName: String) = delegate.testNodeDelay(groupName, nodeName)
 
-    fun selectProfile(profileId: String) = coordinator.selectProfile(profileId)
-    suspend fun addProfile(name: String, url: String): Result<Unit> = coordinator.addProfile(name, url)
+    fun selectProfile(profileId: String) = delegate.selectProfile(profileId)
+    suspend fun addProfile(name: String, url: String): Result<Unit> = delegate.addProfile(name, url)
     suspend fun importLocalProfile(name: String, yamlText: String): Result<Unit> =
-        coordinator.importLocalProfile(name, yamlText)
+        delegate.importLocalProfile(name, yamlText)
 
-    fun updateProfile(profileId: String) = coordinator.updateProfile(profileId)
-    fun updateAllRemoteProfiles() = coordinator.updateAllRemoteProfiles()
+    fun updateProfile(profileId: String) = delegate.updateProfile(profileId)
+    fun updateAllRemoteProfiles() = delegate.updateAllRemoteProfiles()
     fun editProfileInfo(profileId: String, name: String, url: String) =
-        coordinator.editProfileInfo(profileId, name, url)
+        delegate.editProfileInfo(profileId, name, url)
 
-    fun deleteProfile(profileId: String) = coordinator.deleteProfile(profileId)
-    suspend fun hasProfileBackup(profileId: String): Boolean = coordinator.hasProfileBackup(profileId)
-    suspend fun restoreProfileBackup(profileId: String): Boolean = coordinator.restoreProfileBackup(profileId)
+    fun deleteProfile(profileId: String) = delegate.deleteProfile(profileId)
+    suspend fun hasProfileBackup(profileId: String): Boolean = delegate.hasProfileBackup(profileId)
+    suspend fun restoreProfileBackup(profileId: String): Boolean = delegate.restoreProfileBackup(profileId)
 
-    suspend fun loadProfileYaml(profileId: String) = coordinator.loadProfileYaml(profileId)
-    suspend fun saveProfileYaml(profileId: String, content: String) = coordinator.saveProfileYaml(profileId, content)
-    suspend fun loadProfileRulesData(profileId: String) = coordinator.loadProfileRulesData(profileId)
+    suspend fun loadProfileYaml(profileId: String) = delegate.loadProfileYaml(profileId)
+    suspend fun saveProfileYaml(profileId: String, content: String) = delegate.saveProfileYaml(profileId, content)
+    suspend fun loadProfileRulesData(profileId: String) = delegate.loadProfileRulesData(profileId)
     suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>) =
-        coordinator.saveProfileRules(profileId, rules)
+        delegate.saveProfileRules(profileId, rules)
 
-    suspend fun loadProfileProxies(profileId: String) = coordinator.loadProfileProxies(profileId)
+    suspend fun loadProfileProxies(profileId: String) = delegate.loadProfileProxies(profileId)
     suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>) =
-        coordinator.saveProfileProxies(profileId, proxies)
+        delegate.saveProfileProxies(profileId, proxies)
 
-    fun closeConnection(connectionId: String) = coordinator.closeConnection(connectionId)
-    fun closeAllConnections() = coordinator.closeAllConnections()
-    fun clearLogs() = coordinator.clearLogs()
+    fun closeConnection(connectionId: String) = delegate.closeConnection(connectionId)
+    fun closeAllConnections() = delegate.closeAllConnections()
+    fun clearLogs() = delegate.clearLogs()
 
     companion object {
         private const val TAG = "MainViewModel"

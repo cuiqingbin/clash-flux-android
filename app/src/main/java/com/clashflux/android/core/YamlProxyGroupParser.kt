@@ -19,7 +19,7 @@ object YamlProxyGroupParser {
 
     const val GLOBAL_GROUP_NAME = "GLOBAL"
 
-    private val builtInDirectPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+    private val builtInDirectPolicies = BUILT_IN_POLICIES
 
     data class ParsedProxyConfig(
         val groups: List<ProxyGroup>,

@@ -27,14 +27,11 @@ import androidx.core.content.edit
 import com.clashflux.android.MainActivity
 import com.clashflux.android.R
 import com.clashflux.android.data.AppSettings
-import com.clashflux.android.data.PerAppMode
-import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.VpnRouteSnapshot
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
 import java.io.File
-import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +47,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -686,8 +682,8 @@ class ClashVpnService : VpnService() {
             .setSession("ClashFlux")
             .setBlocking(false)
             .setMtu(TUN_MTU)
-            .addAddress("172.19.0.1", 30)
-            .addDnsServer("172.19.0.2")
+            .addAddress(TunNetworkConfig.IPV4_ADDRESS, TunNetworkConfig.IPV4_PREFIX_LENGTH)
+            .addDnsServer(TunNetworkConfig.IPV4_PORTAL)
             .allowBypass()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -714,8 +710,8 @@ class ClashVpnService : VpnService() {
 
         if (settings.ipv6Enabled) {
             try {
-                builder.addAddress("fdfe:dcba:9876::1", 126)
-                builder.addDnsServer("fdfe:dcba:9876::2")
+                builder.addAddress(TunNetworkConfig.IPV6_ADDRESS, TunNetworkConfig.IPV6_PREFIX_LENGTH)
+                builder.addDnsServer(TunNetworkConfig.IPV6_PORTAL)
                 if (settings.bypassLan) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         builder.addRoute("::", 0)
@@ -742,34 +738,16 @@ class ClashVpnService : VpnService() {
     }
 
     private fun applyPerAppProxyRules(builder: Builder, settings: AppSettings) {
-        when (settings.perAppMode) {
-            PerAppMode.ALL -> {
-                runCatching { builder.addDisallowedApplication(packageName) }
-            }
-            PerAppMode.BYPASS_SELECTED -> {
-                runCatching { builder.addDisallowedApplication(packageName) }
-                settings.perAppPackages
-                    .filter { it != packageName }
-                    .forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
-            }
-            PerAppMode.PROXY_SELECTED -> {
-                val allowed = settings.perAppPackages.filter { it != packageName }
-                if (allowed.isEmpty()) {
-                    // Empty whitelist would otherwise block self-exclusion; fall back safely
-                    runCatching { builder.addDisallowedApplication(packageName) }
-                } else {
-                    var addedAny = false
-                    allowed.forEach { pkg ->
-                        if (runCatching { builder.addAllowedApplication(pkg) }.isSuccess) {
-                            addedAny = true
-                        }
-                    }
-                    if (!addedAny) {
-                        runCatching { builder.addDisallowedApplication(packageName) }
-                    }
-                }
-            }
-        }
+        val plan = resolvePerAppProxyPlan(
+            mode = settings.perAppMode,
+            selectedPackages = settings.perAppPackages,
+            selfPackageName = packageName
+        )
+        applyPerAppProxyPlan(
+            plan = plan,
+            addDisallowed = { pkg -> runCatching { builder.addDisallowedApplication(pkg) }.isSuccess },
+            addAllowed = { pkg -> runCatching { builder.addAllowedApplication(pkg) }.isSuccess }
+        )
     }
 
     private fun findInitialPhysicalNetwork(cm: ConnectivityManager): Network? {
@@ -1120,24 +1098,6 @@ class ClashVpnService : VpnService() {
         runCatching { unregisterReceiver(receiver) }
     }
 
-    private suspend fun resolveActiveProfileConfig(context: Context): Pair<String?, File>? {
-        val profiles = ProfileRepository.getInstance(context).loadProfiles()
-        val selected = profiles.find { it.isSelected } ?: profiles.firstOrNull()
-        if (selected != null) {
-            val f = File(selected.filePath)
-            if (f.exists() && f.length() > 0L) return selected.id to f
-        }
-
-        val activeConfig = File(File(context.filesDir, "clash"), "config.yaml")
-        if (activeConfig.exists() && activeConfig.length() > 0L) {
-            return null to activeConfig
-        }
-
-        val profilesDir = File(context.filesDir, "profiles")
-        val fallbackFile = profilesDir.listFiles()?.firstOrNull { it.extension == "yaml" && it.length() > 0L }
-        return fallbackFile?.let { null to it }
-    }
-
     private fun applySavedSelectorsToCore(context: Context, profileId: String?, configFile: File) {
         try {
             val prefs = context.getSharedPreferences(PREFS_SELECTORS, Context.MODE_PRIVATE)
@@ -1239,27 +1199,24 @@ class ClashVpnService : VpnService() {
             _currentSpeed.value = stats
         }
 
-        if (coreTotalUp < sessionBaselineUp) sessionBaselineUp = 0L
-        if (coreTotalDown < sessionBaselineDown) sessionBaselineDown = 0L
-
-        val prevSession = _sessionTraffic.value
-        val coreSessionUp = (coreTotalUp - sessionBaselineUp).coerceAtLeast(0L)
-        val coreSessionDown = (coreTotalDown - sessionBaselineDown).coerceAtLeast(0L)
-        val newSessionUp = maxOf(prevSession.up + realUp, coreSessionUp)
-        val newSessionDown = maxOf(prevSession.down + realDown, coreSessionDown)
-        val deltaUp = (newSessionUp - prevSession.up).coerceAtLeast(0L)
-        val deltaDown = (newSessionDown - prevSession.down).coerceAtLeast(0L)
-
-        _sessionTraffic.value = TrafficStats(up = newSessionUp, down = newSessionDown)
+        val computed = computeTrafficSnapshotUpdate(
+            prevSession = _sessionTraffic.value,
+            prevTotal = _totalTraffic.value,
+            prevSpeedHistory = _speedHistory.value,
+            baselineUp = sessionBaselineUp,
+            baselineDown = sessionBaselineDown,
+            instantSpeed = stats,
+            includeInstantSpeed = includeInstantSpeed,
+            coreTotalUp = coreTotalUp,
+            coreTotalDown = coreTotalDown
+        )
+        sessionBaselineUp = computed.nextBaselineUp
+        sessionBaselineDown = computed.nextBaselineDown
+        _sessionTraffic.value = computed.nextSessionTraffic
 
         var updatedPersistElapsed = lastPersistElapsedMs
-        if (deltaUp > 0L || deltaDown > 0L) {
-            _totalTraffic.update { oldTotal ->
-                TrafficStats(
-                    up = maxOf(oldTotal.up + deltaUp, newSessionUp),
-                    down = maxOf(oldTotal.down + deltaDown, newSessionDown)
-                )
-            }
+        if (computed.trafficChanged) {
+            _totalTraffic.value = computed.nextTotalTraffic
             trafficPersistDirty = true
         }
 
@@ -1271,9 +1228,7 @@ class ClashVpnService : VpnService() {
         }
 
         if (includeInstantSpeed) {
-            _speedHistory.update { old ->
-                (old.drop(1) + stats).takeLast(25)
-            }
+            _speedHistory.value = computed.nextSpeedHistory
         }
         return updatedPersistElapsed
     }

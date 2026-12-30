@@ -70,6 +70,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
 
+internal fun hasPendingPerAppVpnChanges(
+    isVpnRunning: Boolean,
+    currentMode: PerAppMode,
+    currentPackages: Set<String>,
+    baselineMode: PerAppMode,
+    baselinePackages: Set<String>
+): Boolean = isVpnRunning && (currentMode != baselineMode || currentPackages != baselinePackages)
+
+internal fun sortInstalledApps(apps: List<AppInfo>): List<AppInfo> =
+    apps.sortedWith(compareBy({ it.isSystemApp }, { it.appName.lowercase() }))
+
+internal fun filterInstalledApps(
+    apps: List<AppInfo>,
+    searchQuery: String,
+    hideSystemApps: Boolean
+): List<AppInfo> {
+    val query = searchQuery.trim()
+    return apps.filter { app ->
+        val systemOk = !hideSystemApps || !app.isSystemApp
+        val queryOk = query.isEmpty() ||
+            app.appName.contains(query, ignoreCase = true) ||
+            app.packageName.contains(query, ignoreCase = true)
+        systemOk && queryOk
+    }
+}
+
 @Composable
 fun PerAppProxyScreen(
     settings: AppSettings,
@@ -102,8 +128,13 @@ fun PerAppProxyScreen(
         markRulesApplied()
         onRestartVpn()
     }
-    val hasPendingVpnChanges = isVpnRunning &&
-        (settings.perAppMode != baselineMode || settings.perAppPackages != baselinePackages)
+    val hasPendingVpnChanges = hasPendingPerAppVpnChanges(
+        isVpnRunning = isVpnRunning,
+        currentMode = settings.perAppMode,
+        currentPackages = settings.perAppPackages,
+        baselineMode = baselineMode,
+        baselinePackages = baselinePackages
+    )
     var showReconnectDialog by rememberSaveable { mutableStateOf(false) }
 
     val handleBackNavigation = {
@@ -126,7 +157,7 @@ fun PerAppProxyScreen(
             try {
                 val pm = context.packageManager
                 val selfPkg = context.packageName
-                pm.getInstalledPackages(0).mapNotNull { pkg ->
+                val unsorted = pm.getInstalledPackages(0).mapNotNull { pkg ->
                     val ai = pkg.applicationInfo ?: return@mapNotNull null
                     if (pkg.packageName == selfPkg) return@mapNotNull null
                     val name = pm.getApplicationLabel(ai).toString()
@@ -136,7 +167,8 @@ fun PerAppProxyScreen(
                         appName = name,
                         isSystemApp = isSystem
                     )
-                }.sortedWith(compareBy({ it.isSystemApp }, { it.appName.lowercase() }))
+                }
+                sortInstalledApps(unsorted)
             } catch (_: Exception) {
                 emptyList()
             }
@@ -146,14 +178,11 @@ fun PerAppProxyScreen(
     }
 
     val filteredApps = remember(apps, searchQuery, settings.hideSystemApps) {
-        val query = searchQuery.trim()
-        apps.filter { app ->
-            val systemOk = !settings.hideSystemApps || !app.isSystemApp
-            val queryOk = query.isEmpty() ||
-                app.appName.contains(query, ignoreCase = true) ||
-                app.packageName.contains(query, ignoreCase = true)
-            systemOk && queryOk
-        }
+        filterInstalledApps(
+            apps = apps,
+            searchQuery = searchQuery,
+            hideSystemApps = settings.hideSystemApps
+        )
     }
 
     Column(

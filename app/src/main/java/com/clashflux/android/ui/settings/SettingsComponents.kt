@@ -54,6 +54,71 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.painterResource
 import com.clashflux.android.R
 
+internal data class ProxyPortsValidationResult(
+    val mixedPort: Int? = null,
+    val httpPort: Int? = null,
+    val socksPort: Int? = null,
+    val mixedError: String? = null,
+    val httpError: String? = null,
+    val socksError: String? = null
+) {
+    val isValid: Boolean
+        get() = mixedError == null &&
+            httpError == null &&
+            socksError == null &&
+            mixedPort != null &&
+            httpPort != null &&
+            socksPort != null
+}
+
+internal fun validateProxyPortsInput(
+    mixedInput: String,
+    httpInput: String,
+    socksInput: String,
+    controllerPort: Int = MihomoControllerClient.CONTROLLER_PORT
+): ProxyPortsValidationResult {
+    val m = mixedInput.toIntOrNull()
+    val h = httpInput.toIntOrNull()
+    val s = socksInput.toIntOrNull()
+    val rangeError = "端口必须为 1024 到 65535 之间的数字"
+    val controllerError = "端口不能与控制端口 ($controllerPort) 冲突"
+
+    val nextMixedErr = when {
+        m == null || m !in 1024..65535 -> rangeError
+        m == controllerPort -> controllerError
+        else -> null
+    }
+    var nextHttpErr = when {
+        h == null || h !in 1024..65535 -> rangeError
+        h == controllerPort -> controllerError
+        else -> null
+    }
+    var nextSocksErr = when {
+        s == null || s !in 1024..65535 -> rangeError
+        s == controllerPort -> controllerError
+        else -> null
+    }
+
+    if (nextMixedErr == null && nextHttpErr == null && m == h) {
+        nextHttpErr = "不能与混合端口重复"
+    }
+    if (nextMixedErr == null && nextSocksErr == null && m == s) {
+        nextSocksErr = "不能与混合端口重复"
+    }
+    if (nextHttpErr == null && nextSocksErr == null && h == s) {
+        nextSocksErr = "不能与 HTTP 端口重复"
+    }
+
+    return ProxyPortsValidationResult(
+        mixedPort = m,
+        httpPort = h,
+        socksPort = s,
+        mixedError = nextMixedErr,
+        httpError = nextHttpErr,
+        socksError = nextSocksErr
+    )
+}
+
 @Composable
 internal fun EditProxyPortsDialog(
     initialMixed: Int,
@@ -125,46 +190,13 @@ internal fun EditProxyPortsDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val m = mixed.toIntOrNull()
-                    val h = http.toIntOrNull()
-                    val s = socks.toIntOrNull()
-                    val rangeError = "端口必须为 1024 到 65535 之间的数字"
-                    val controllerError = "端口不能与控制端口 (${MihomoControllerClient.CONTROLLER_PORT}) 冲突"
+                    val result = validateProxyPortsInput(mixed, http, socks)
+                    mixedError = result.mixedError
+                    httpError = result.httpError
+                    socksError = result.socksError
 
-                    var nextMixedErr = when {
-                        m == null || m !in 1024..65535 -> rangeError
-                        m == MihomoControllerClient.CONTROLLER_PORT -> controllerError
-                        else -> null
-                    }
-                    var nextHttpErr = when {
-                        h == null || h !in 1024..65535 -> rangeError
-                        h == MihomoControllerClient.CONTROLLER_PORT -> controllerError
-                        else -> null
-                    }
-                    var nextSocksErr = when {
-                        s == null || s !in 1024..65535 -> rangeError
-                        s == MihomoControllerClient.CONTROLLER_PORT -> controllerError
-                        else -> null
-                    }
-
-                    if (nextMixedErr == null && nextHttpErr == null && m == h) {
-                        nextHttpErr = "不能与混合端口重复"
-                    }
-                    if (nextMixedErr == null && nextSocksErr == null && m == s) {
-                        nextSocksErr = "不能与混合端口重复"
-                    }
-                    if (nextHttpErr == null && nextSocksErr == null && h == s) {
-                        nextSocksErr = "不能与 HTTP 端口重复"
-                    }
-
-                    mixedError = nextMixedErr
-                    httpError = nextHttpErr
-                    socksError = nextSocksErr
-
-                    if (nextMixedErr == null && nextHttpErr == null && nextSocksErr == null &&
-                        m != null && h != null && s != null
-                    ) {
-                        onSave(m, h, s)
+                    if (result.isValid) {
+                        onSave(result.mixedPort!!, result.httpPort!!, result.socksPort!!)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(

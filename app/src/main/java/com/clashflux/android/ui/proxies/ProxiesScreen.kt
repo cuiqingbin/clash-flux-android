@@ -62,8 +62,7 @@ internal sealed interface ProxyListRow {
         override val key: String,
         val group: ProxyGroup,
         val isExpanded: Boolean,
-        val hasVisibleNodes: Boolean,
-        val isFirstGroup: Boolean
+        val hasVisibleNodes: Boolean
     ) : ProxyListRow {
         override val contentType: String = "proxy_group_header"
     }
@@ -122,7 +121,7 @@ internal fun buildProxyListRows(
     val rows = ArrayList<ProxyListRow>()
     val groupKeyCounts = HashMap<String, Int>()
 
-    displayGroups.forEachIndexed { groupIndex, group ->
+    displayGroups.forEach { group ->
         val groupOccurrence = (groupKeyCounts[group.name] ?: 0) + 1
         groupKeyCounts[group.name] = groupOccurrence
         val groupKeyPrefix = if (groupOccurrence == 1) group.name else "${group.name}#$groupOccurrence"
@@ -134,8 +133,7 @@ internal fun buildProxyListRows(
                 key = "group:$groupKeyPrefix",
                 group = group,
                 isExpanded = isExpanded,
-                hasVisibleNodes = hasVisibleNodes,
-                isFirstGroup = groupIndex == 0
+                hasVisibleNodes = hasVisibleNodes
             )
         )
 
@@ -546,7 +544,7 @@ private fun ProxyGroupHeaderRow(
                 start = 16.dp,
                 top = 12.dp,
                 end = 8.dp,
-                bottom = if (row.hasVisibleNodes) 12.dp else 12.dp
+                bottom = 12.dp
             )
     ) {
         // Non-overlapping expand toggle & delay test button
