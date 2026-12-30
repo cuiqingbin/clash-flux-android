@@ -385,7 +385,10 @@ object ClashConfigEditor {
         httpPort: Int,
         socksPort: Int
     ): String {
-        val loaded = loadYamlMapFullDocument(sanitized) ?: return sanitized
+        val loaded = loadYamlMapFullDocument(sanitized)
+            ?: throw IllegalArgumentException(
+                "YAML 配置无法通过安全解析（可能存在语法错误、多文档结构、根节点非映射，或超出别名/嵌套深度限制），已拒绝加载"
+            )
         val cleaned = linkedMapOf<String, Any>()
 
         for ((rawKey, value) in loaded) {
@@ -471,9 +474,57 @@ object ClashConfigEditor {
             entryMap["type"] = "http"
             entryMap["url"] = url
             entryMap["path"] = buildSafeProviderPath(sectionKey, providerName)
+            sanitizeProviderHealthCheck(entryMap)
             sanitized[providerName] = entryMap
         }
         return sanitized
+    }
+
+    /**
+     * 校验并净化 provider 配置中的 `health-check` 映射：
+     * - 若 `health-check` 非合法映射，直接移除；
+     * - 若 `health-check.url` 未通过 [isSafeProviderHttpsUrl] 校验，移除该不安全的 `health-check` 配置块，
+     *   避免误伤合法公网 HTTPS provider 本身；
+     * - 若 `health-check.url` 合法（或未配置 `url`），规范化保留。
+     */
+    private fun sanitizeProviderHealthCheck(entryMap: MutableMap<String, Any>) {
+        val healthCheckKeys = entryMap.keys.filter { it.equals("health-check", ignoreCase = true) }
+        if (healthCheckKeys.isEmpty()) return
+
+        var sanitizedHealthCheck: MutableMap<String, Any>? = null
+        for (key in healthCheckKeys) {
+            val rawHealthCheck = entryMap.remove(key)
+            val hcMap = normalizeYamlMap(rawHealthCheck)?.toMutableMap()
+            if (hcMap == null) {
+                sanitizedHealthCheck = null
+                continue
+            }
+            val urlKeys = hcMap.keys.filter { it.equals("url", ignoreCase = true) }
+            if (urlKeys.isEmpty()) {
+                sanitizedHealthCheck = hcMap
+                continue
+            }
+            var allUrlsSafe = true
+            var lastSafeUrl: String? = null
+            for (urlKey in urlKeys) {
+                val rawUrl = hcMap.remove(urlKey)?.toString()?.trim()
+                if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
+                    allUrlsSafe = false
+                } else {
+                    lastSafeUrl = rawUrl
+                }
+            }
+            if (allUrlsSafe && lastSafeUrl != null) {
+                hcMap["url"] = lastSafeUrl
+                sanitizedHealthCheck = hcMap
+            } else {
+                sanitizedHealthCheck = null
+            }
+        }
+
+        if (sanitizedHealthCheck != null) {
+            entryMap["health-check"] = sanitizedHealthCheck
+        }
     }
 
     internal fun buildSafeProviderPath(sectionKey: String, providerName: String): String {
@@ -621,11 +672,37 @@ object ClashConfigEditor {
         val lines: List<String>
     )
 
+    private fun stripLeadingYamlNodeProperties(text: String): String {
+        var rest = text.trimStart()
+        if (rest == "---" || (rest.startsWith("---") && rest.length > 3 && (rest[3] == ' ' || rest[3] == '\t'))) {
+            rest = rest.substring(3).trimStart()
+        }
+        while (rest.startsWith("!") || rest.startsWith("&")) {
+            var idx = 0
+            while (idx < rest.length && rest[idx] != ' ' && rest[idx] != '\t') {
+                idx++
+            }
+            rest = rest.substring(idx).trimStart()
+        }
+        return rest
+    }
+
+    private fun isPlainDocumentMarker(trimmed: String, marker: String): Boolean {
+        if (trimmed == marker) return true
+        if (!trimmed.startsWith(marker) || trimmed.length <= marker.length) return false
+        val next = trimmed[marker.length]
+        if (next != ' ' && next != '\t') return false
+        val trailing = trimmed.substring(marker.length).trim()
+        return trailing.isEmpty() || trailing.startsWith("#")
+    }
+
     internal fun isFlowStyleRoot(yamlContent: String): Boolean {
         for (line in yamlContent.lines()) {
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed == "---") continue
-            return trimmed.startsWith("{")
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) continue
+            val rest = stripLeadingYamlNodeProperties(trimmed)
+            if (rest.isEmpty() || rest.startsWith("#")) continue
+            return rest.startsWith("{")
         }
         return false
     }
@@ -633,14 +710,47 @@ object ClashConfigEditor {
     private fun needsFullAstRewrite(yamlContent: String): Boolean {
         if (isFlowStyleRoot(yamlContent)) return true
         val seenSpecial = hashSetOf<String>()
+        var seenDocStart = false
+        var seenDocEnd = false
+        var seenContent = false
         for (line in yamlContent.lines()) {
             if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') continue
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            if (trimmed.startsWith("?") || trimmed.startsWith("<<:") || trimmed.startsWith("<< ")) {
+
+            // 文档结束标记 `...` 之后若仍有内容，属于多文档流，强制走全量 AST 校验
+            if (seenDocEnd) return true
+
+            // 处理文档起始/结束标记：非首行 `---` 或带后缀属性的 `---` 一律回退全量 AST
+            if (trimmed.startsWith("---")) {
+                if (!isPlainDocumentMarker(trimmed, "---")) return true
+                if (seenContent || seenDocStart) return true
+                seenDocStart = true
+                continue
+            }
+            if (isPlainDocumentMarker(trimmed, "...")) {
+                seenDocEnd = true
+                continue
+            }
+
+            // 第 0 列显式标签、锚点、别名、指令、复杂键、合并键或流式容器均强制走全量 AST 净化
+            val firstChar = line[0]
+            if (firstChar == '!' ||
+                firstChar == '&' ||
+                firstChar == '*' ||
+                firstChar == '%' ||
+                firstChar == '?' ||
+                firstChar == '{' ||
+                firstChar == '[' ||
+                trimmed.startsWith("<<:") ||
+                trimmed.startsWith("<< ")
+            ) {
                 return true
             }
-            val key = extractTopLevelKey(line) ?: continue
+
+            seenContent = true
+            // 未知顶层语法行（无法解析出顶层键）强制回退全量 AST，防止快速路径静默透传
+            val key = extractTopLevelKey(line) ?: return true
             val lower = key.lowercase(Locale.ROOT)
             if (lower in specialRuntimeSections && !seenSpecial.add(lower)) {
                 return true

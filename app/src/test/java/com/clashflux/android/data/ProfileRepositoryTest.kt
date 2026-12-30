@@ -465,4 +465,66 @@ class ProfileRepositoryTest {
         val writeBlocked = runCatching { repo.selectProfile(p2.id) }
         assertTrue(writeBlocked.isFailure)
     }
+
+    @Test
+    fun `import and subscription entrypoints reject alias overflow and deeply nested Clash YAML`() = runBlocking {
+        val aliases = List(51) { "*m" }.joinToString(", ")
+        val flowAliasBomb = """
+            {
+              proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
+              x-anchor: &m { k: v },
+              x-pad: [$aliases],
+              hosts: { marker.example: "127.0.0.1" },
+              proxy-providers: { marker-provider: { type: file, path: "../marker-outside-providers.yaml" } }
+            }
+        """.trimIndent()
+
+        val blockDeepNested = buildString {
+            appendLine("proxies:")
+            appendLine("  - name: test")
+            appendLine("    type: ss")
+            appendLine("    server: 1.1.1.1")
+            appendLine("    port: 443")
+            appendLine("    cipher: aes-128-gcm")
+            appendLine("    password: p")
+            appendLine("x-deep: " + "[".repeat(55) + "1" + "]".repeat(55))
+        }
+
+        val dir = tempFolder.newFolder("repo_fail_closed")
+        val mockClient = ProfileRepository.defaultHttpClient().newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = if (req.url.encodedPath.contains("deep")) blockDeepNested else flowAliasBomb
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("text/yaml".toMediaType()))
+                    .build()
+            }
+            .build()
+        val repo = ProfileRepository(dir, httpClient = mockClient)
+
+        // 1. importLocalYamlProfile 拒绝 51 别名与超深嵌套 YAML
+        val localAlias = repo.importLocalYamlProfile("local-alias", flowAliasBomb)
+        assertTrue("本地导入必须拒绝 51 别名 YAML", localAlias.isFailure)
+        val localDeep = repo.importLocalYamlProfile("local-deep", blockDeepNested)
+        assertTrue("本地导入必须拒绝超深嵌套 YAML", localDeep.isFailure)
+
+        // 2. fetchRemoteSubscription (addProfile URL) 拒绝 51 别名与超深嵌套 YAML
+        val remoteAlias = repo.addProfile("remote-alias", "https://sub.example.com/alias.yaml")
+        assertTrue("远程订阅必须拒绝 51 别名 YAML", remoteAlias.isFailure)
+        val remoteDeep = repo.addProfile("remote-deep", "https://sub.example.com/deep.yaml")
+        assertTrue("远程订阅必须拒绝超深嵌套 YAML", remoteDeep.isFailure)
+
+        // 3. fetchAndResolveConfig 原始文本分支 (addProfile raw YAML) 拒绝 51 别名与超深嵌套 YAML
+        val rawAlias = repo.addProfile("raw-alias", flowAliasBomb)
+        assertTrue("原始 YAML 文本入口必须拒绝 51 别名 YAML", rawAlias.isFailure)
+        val rawDeep = repo.addProfile("raw-deep", blockDeepNested)
+        assertTrue("原始 YAML 文本入口必须拒绝超深嵌套 YAML", rawDeep.isFailure)
+
+        // 确认没有任何非法配置落盘
+        assertTrue(repo.loadProfiles().isEmpty())
+    }
 }

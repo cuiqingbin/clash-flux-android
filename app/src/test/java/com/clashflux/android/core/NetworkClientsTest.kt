@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking
 import okhttp3.Dns
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,9 +54,13 @@ class NetworkClientsTest {
             InetAddress.getByName("169.254.169.254"),
             InetAddress.getByName("172.16.0.1"),
             InetAddress.getByName("172.31.255.254"),
+            InetAddress.getByName("192.0.0.1"),
+            InetAddress.getByName("192.0.2.1"),
             InetAddress.getByName("192.168.1.1"),
             InetAddress.getByName("198.18.0.1"),
             InetAddress.getByName("198.19.255.254"),
+            InetAddress.getByName("198.51.100.1"),
+            InetAddress.getByName("203.0.113.1"),
             InetAddress.getByName("224.0.0.1"),
             InetAddress.getByName("240.0.0.1"),
             InetAddress.getByName("255.255.255.255"),
@@ -65,6 +70,16 @@ class NetworkClientsTest {
             InetAddress.getByName("fc00::1"),
             InetAddress.getByName("fd12:3456:789a::1"),
             InetAddress.getByName("ff02::1"),
+            InetAddress.getByName("100::1"),
+            InetAddress.getByName("64:ff9b::192.168.1.1"),
+            InetAddress.getByName("64:ff9b::127.0.0.1"),
+            InetAddress.getByName("64:ff9b:1::1"),
+            InetAddress.getByName("64:ff9b:1::10.0.0.1"),
+            InetAddress.getByName("::ffff:0:127.0.0.1"),
+            InetAddress.getByName("2002:7f00:0001::1"),
+            InetAddress.getByName("2001:0:4136:e378:8000:63bf:3fff:fdd2"),
+            InetAddress.getByName("2001:2::1"),
+            InetAddress.getByName("2001:db8::1"),
             Inet6Address.getByAddress(
                 "mapped-loopback",
                 byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1),
@@ -98,6 +113,65 @@ class NetworkClientsTest {
         )
         blockedAddresses.forEach { addr ->
             assertFalse("Expected blocked non-public address: $addr", NetworkClients.isPublicAddress(addr))
+        }
+    }
+
+    @Test
+    fun `publicOnlyDns and publicOnlyHostInterceptor block Fake-IP reserved IPv4 and IPv6 transition prefixes`() {
+        val blockedIps = listOf(
+            "198.18.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "64:ff9b::192.168.1.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::1",
+            "::ffff:0:127.0.0.1",
+            "2002:7f00:0001::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "100::1",
+            "2001:2::1",
+            "2001:db8::1"
+        )
+
+        val interceptor = NetworkClients.publicOnlyHostInterceptor()
+        val client = NetworkClients.baseClient.newBuilder()
+            .addInterceptor(interceptor)
+            .addInterceptor { chain ->
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("ok".toResponseBody(null))
+                    .build()
+            }
+            .build()
+
+        for (ip in blockedIps) {
+            val addr = InetAddress.getByName(ip)
+            assertFalse("isPublicAddress 必须拦截 $ip", NetworkClients.isPublicAddress(addr))
+
+            val dns = NetworkClients.publicOnlyDns(
+                object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> = listOf(addr)
+                }
+            )
+            val dnsFailure = runCatching { dns.lookup("sub.example.test") }
+            assertTrue("publicOnlyDns 必须拦截 $ip", dnsFailure.exceptionOrNull() is UnknownHostException)
+
+            val hostPart = if (ip.contains(':')) "[$ip]" else ip
+            val req = okhttp3.Request.Builder().url("https://$hostPart/sub.yaml").build()
+            val interceptFailure = runCatching { client.newCall(req).execute().close() }
+            assertTrue("publicOnlyHostInterceptor 必须拦截 $ip", interceptFailure.exceptionOrNull() is UnknownHostException)
+        }
+
+        // 对照组：合法公网 IPv4 与 IPv6 字面量必须正常放行
+        for (publicHost in listOf("1.1.1.1", "[2606:4700:4700::1111]")) {
+            val req = okhttp3.Request.Builder().url("https://$publicHost/sub.yaml").build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+            }
         }
     }
 

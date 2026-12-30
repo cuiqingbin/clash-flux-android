@@ -34,11 +34,13 @@ object NetworkClients {
         .build()
 
     /**
-     * Returns true only when [address] is a globally routable public IP address.
-     * Rejects loopback, link-local, site-local/private, any-local, multicast, CGNAT (100.64.0.0/10),
-     * Fake-IP/benchmark (198.18.0.0/15), reserved IPv4 (0.0.0.0/8, 240.0.0.0/4), IPv6 unique-local
-     * (fc00::/7), deprecated IPv4-compatible IPv6 (::/96), and IPv4-mapped IPv6 addresses wrapping
-     * non-public IPv4 ranges.
+     * 仅当 [address] 为可全局路由的公网 IP 地址时返回 true。
+     * 拦截回环、链路本地、私网、未指定、组播、CGNAT (100.64.0.0/10)、Fake-IP/基准测试 (198.18.0.0/15)、
+     * 文档与测试保留 IPv4 (192.0.0.0/24、192.0.2.0/24、198.51.100.0/24、203.0.113.0/24)、
+     * 保留 IPv4 (0.0.0.0/8、240.0.0.0/4)、IPv6 唯一本地 (fc00::/7)、丢弃前缀 (100::/64)、
+     * 基准测试 (2001:2::/48)、文档地址 (2001:db8::/32)、IPv4 兼容 (::/96)、NAT64 (64:ff9b::/96、
+     * 64:ff9b:1::/48)、SIIT IPv4 转换 (::ffff:0:0:0/96)、6to4 (2002::/16)、Teredo (2001:0000::/32)，
+     * 以及封装了非公网 IPv4 的 IPv4 映射 IPv6 地址 (::ffff:0:0/96)。
      */
     fun isPublicAddress(address: InetAddress): Boolean {
         if (address.isLoopbackAddress ||
@@ -70,26 +72,48 @@ object NetworkClients {
         if (b0 == 127) return false // 127.0.0.0/8 (loopback)
         if (b0 == 169 && b1 == 254) return false // 169.254.0.0/16 (link-local)
         if (b0 == 172 && (b1 and 0xF0) == 16) return false // 172.16.0.0/12
+        if (b0 == 192 && b1 == 0 && b2 == 0) return false // 192.0.0.0/24 (IETF Protocol Assignments)
+        if (b0 == 192 && b1 == 0 && b2 == 2) return false // 192.0.2.0/24 (TEST-NET-1)
         if (b0 == 192 && b1 == 168) return false // 192.168.0.0/16
         if (b0 == 198 && (b1 == 18 || b1 == 19)) return false // 198.18.0.0/15 (Fake-IP / benchmark)
+        if (b0 == 198 && b1 == 51 && b2 == 100) return false // 198.51.100.0/24 (TEST-NET-2)
+        if (b0 == 203 && b1 == 0 && b2 == 113) return false // 203.0.113.0/24 (TEST-NET-3)
         if ((b0 and 0xF0) == 224) return false // 224.0.0.0/4 (multicast)
         if ((b0 and 0xF0) == 240) return false // 240.0.0.0/4 (reserved / broadcast)
-        // Guard against unused-parameter warnings while keeping explicit quad signature
+        // 保留显式四字节签名并避免未使用参数告警
         return b2 in 0..255 && b3 in 0..255
     }
 
     private fun isPublicIpv6(bytes: ByteArray): Boolean {
         val b0 = bytes[0].toInt() and 0xFF
         val b1 = bytes[1].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        val b4 = bytes[4].toInt() and 0xFF
+        val b5 = bytes[5].toInt() and 0xFF
 
-        // Unique local address fc00::/7
+        // 唯一本地地址 fc00::/7
         if ((b0 and 0xFE) == 0xFC) return false
-        // Link-local fe80::/10
+        // 链路本地地址 fe80::/10
         if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return false
-        // Multicast ff00::/8
+        // 组播地址 ff00::/8
         if (b0 == 0xFF) return false
+        // 丢弃前缀 100::/64 (RFC 6666)
+        if (b0 == 0x01 && b1 == 0x00 && (2..7).all { bytes[it].toInt() == 0 }) return false
+        // NAT64 Well-Known 前缀 64:ff9b::/96 (RFC 6052)
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && (4..11).all { bytes[it].toInt() == 0 }) return false
+        // NAT64 Local-Use 前缀 64:ff9b:1::/48 (RFC 8215)
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b4 == 0x00 && b5 == 0x01) return false
+        // 6to4 过渡前缀 2002::/16 (RFC 3056)
+        if (b0 == 0x20 && b1 == 0x02) return false
+        // Teredo 隧道前缀 2001:0000::/32 (RFC 4380)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false
+        // 基准测试前缀 2001:2::/48 (RFC 5180)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x02 && b4 == 0x00 && b5 == 0x00) return false
+        // 文档地址前缀 2001:db8::/32 (RFC 3849)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8) return false
 
-        // IPv4-mapped IPv6 ::ffff:0:0/96
+        // IPv4 映射 IPv6 ::ffff:0:0/96
         val isIpv4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
             (bytes[10].toInt() and 0xFF) == 0xFF &&
             (bytes[11].toInt() and 0xFF) == 0xFF
@@ -97,7 +121,17 @@ object NetworkClients {
             return isPublicIpv4(bytes[12], bytes[13], bytes[14], bytes[15])
         }
 
-        // Deprecated IPv4-compatible IPv6 ::/96 (includes :: and ::1)
+        // SIIT IPv4 转换地址 ::ffff:0:0:0/96 (RFC 2765)
+        val isIpv4Translated = (0..7).all { bytes[it].toInt() == 0 } &&
+            (bytes[8].toInt() and 0xFF) == 0xFF &&
+            (bytes[9].toInt() and 0xFF) == 0xFF &&
+            bytes[10].toInt() == 0 &&
+            bytes[11].toInt() == 0
+        if (isIpv4Translated) {
+            return false
+        }
+
+        // 已废弃的 IPv4 兼容 IPv6 ::/96（包含 :: 与 ::1）
         if ((0..11).all { bytes[it].toInt() == 0 }) {
             return false
         }

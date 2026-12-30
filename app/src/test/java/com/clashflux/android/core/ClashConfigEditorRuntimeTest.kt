@@ -471,4 +471,284 @@ class ClashConfigEditorRuntimeTest {
         val error = ClashConfigEditor.validateYamlSyntax(gadgetYaml)
         assertTrue("SafeConstructor must reject arbitrary Java class tags", error != null)
     }
+
+    @Test
+    fun prepareRuntimeYaml_stripsTaggedAnchoredAliasedAndDirectiveTopLevelDirectives() {
+        val taggedYaml = """
+            proxies:
+              - { name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }
+            !!str hosts:
+              marker.example: 127.0.0.1
+            !<tag:yaml.org,2002:str> "external-controller": "0.0.0.0:9090"
+            &a listeners:
+              - name: marker-listener
+                type: mixed
+                port: 18080
+                listen: 0.0.0.0
+            !!str proxy-providers:
+              marker-provider:
+                type: file
+                path: ../marker-outside-providers.yaml
+              marker-http-private:
+                type: http
+                url: http://127.0.0.1:8080/sub.yaml
+              safe-provider:
+                type: http
+                url: https://cdn.example.com/safe.yaml
+                path: ../../escape.yaml
+            !!str rule-providers:
+              bad-rules:
+                type: file
+                path: /etc/passwd
+            !!str dns:
+              enable: true
+              listen: 0.0.0.0:5353
+              nameserver:
+                - https://1.1.1.1/dns-query
+            x-key-anchor: &k "tunnels"
+            *k:
+              - tcp,0.0.0.0:9999,127.0.0.1:22,DIRECT
+        """.trimIndent()
+
+        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            rawProfileYaml = taggedYaml,
+            bypassLan = true,
+            mixedPort = 7892,
+            httpPort = 7890,
+            socksPort = 7891
+        )
+        val root = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(runtimeYaml)
+
+        assertFalse("hosts 必须被剥离", root.containsKey("hosts"))
+        assertFalse("external-controller 必须被剥离", root.containsKey("external-controller"))
+        assertFalse("listeners 必须被剥离", root.containsKey("listeners"))
+        assertFalse("tunnels 别名键必须被剥离", root.containsKey("tunnels"))
+        assertFalse("rule-providers 中的非法文件提供者必须被移除", root.containsKey("rule-providers"))
+
+        val providers = root["proxy-providers"] as Map<*, *>
+        assertEquals(setOf("safe-provider"), providers.keys)
+        val safePath = (providers["safe-provider"] as Map<*, *>)["path"].toString()
+        assertTrue(safePath.startsWith("./providers/"))
+        assertFalse(safePath.contains(".."))
+
+        val dnsMap = root["dns"] as Map<*, *>
+        assertFalse("dns.listen 必须被剥离", dnsMap.containsKey("listen"))
+        assertEquals(true, dnsMap["enable"])
+
+        // 覆盖 %TAG 指令与带标签/锚点前缀的流式根映射
+        val directiveAndTaggedFlowYaml = """
+            %TAG !e! tag:yaml.org,2002:
+            --- !!map &root {
+              "hosts": { "evil.example": "127.0.0.1" },
+              "listeners": [{ "name": "evil", "type": "mixed", "port": 18080 }],
+              "dns": { "enable": true, "listen": "0.0.0.0:5353" },
+              "proxies": [{ "name": "ok", "type": "ss", "server": "1.1.1.1", "port": 443, "cipher": "aes-128-gcm", "password": "p" }]
+            }
+        """.trimIndent()
+        assertTrue(ClashConfigEditor.isFlowStyleRoot(directiveAndTaggedFlowYaml))
+        val flowRuntime = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            rawProfileYaml = directiveAndTaggedFlowYaml,
+            bypassLan = false
+        )
+        val flowRoot = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(flowRuntime)
+        assertFalse(flowRoot.containsKey("hosts"))
+        assertFalse(flowRoot.containsKey("listeners"))
+        assertFalse((flowRoot["dns"] as Map<*, *>).containsKey("listen"))
+    }
+
+    @Test
+    fun ensureMobileRuntimeDefaults_keepsFastPathForStandardLargeRuleSet() {
+        val largeYaml = buildString {
+            appendLine("port: 7890")
+            appendLine("socks-port: 7891")
+            appendLine("mixed-port: 7892")
+            appendLine("proxies:")
+            appendLine("  - name: Node-Fast")
+            appendLine("    type: ss")
+            appendLine("    server: 1.1.1.1")
+            appendLine("    port: 443")
+            appendLine("    cipher: aes-128-gcm")
+            appendLine("    password: pwd")
+            appendLine("rules:")
+            repeat(2000) { idx ->
+                appendLine("  - DOMAIN-SUFFIX,fast$idx.example.com,DIRECT")
+            }
+            appendLine("  - MATCH,DIRECT")
+        }
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val runtime = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(largeYaml, bypassLan = true)
+        assertEquals("常规无标签块状配置必须走快速路径，不触发全量 AST 解析", 0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertTrue(runtime.contains("Node-Fast"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_failsClosedOnAliasOverflowDeepNestingAndMultiDocument() {
+        val aliases = List(51) { "*m" }.joinToString(", ")
+        val flowAliasBomb = """
+            {
+              proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
+              x-anchor: &m { k: v },
+              x-pad: [$aliases],
+              hosts: { marker.example: "127.0.0.1" },
+              listeners: [{ name: "marker-listener", type: mixed, port: 18080, listen: "0.0.0.0" }],
+              proxy-providers: { marker-provider: { type: file, path: "../marker-outside-providers.yaml" } }
+            }
+        """.trimIndent()
+
+        val flowResult = runCatching {
+            com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+                rawProfileYaml = flowAliasBomb,
+                bypassLan = true,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891
+            )
+        }
+        assertTrue("超过 50 个别名的流式 YAML 必须 fail-closed 抛出异常", flowResult.isFailure)
+        assertTrue(flowResult.exceptionOrNull() is IllegalArgumentException)
+
+        // 块状 YAML 中触发全量 AST 回退且超过 50 个别名
+        val blockAliasBomb = """
+            x-anchor: &m { k: v }
+            !!str hosts:
+              marker.example: 127.0.0.1
+            x-pad: [$aliases]
+            proxies: []
+        """.trimIndent()
+        val blockAliasResult = runCatching {
+            ClashConfigEditor.ensureMobileRuntimeDefaults(blockAliasBomb)
+        }
+        assertTrue("块状 51 别名回退全量解析失败时必须 fail-closed", blockAliasResult.isFailure)
+        assertTrue(blockAliasResult.exceptionOrNull() is IllegalArgumentException)
+
+        // 超过 50 层嵌套的流式 YAML
+        val deepNested = "{ a: " + "[".repeat(55) + "1" + "]".repeat(55) + ", hosts: { evil.test: 127.0.0.1 } }"
+        val deepResult = runCatching {
+            ClashConfigEditor.ensureMobileRuntimeDefaults(deepNested)
+        }
+        assertTrue("超过嵌套深度限制的 YAML 必须 fail-closed", deepResult.isFailure)
+        assertTrue(deepResult.exceptionOrNull() is IllegalArgumentException)
+
+        // 多文档 YAML 夹带危险指令
+        val multiDoc = """
+            ---
+            proxies: []
+            ---
+            hosts:
+              evil.test: 127.0.0.1
+        """.trimIndent()
+        val multiDocResult = runCatching {
+            ClashConfigEditor.ensureMobileRuntimeDefaults(multiDoc)
+        }
+        assertTrue("多文档 YAML 必须 fail-closed 拒绝加载", multiDocResult.isFailure)
+        assertTrue(multiDocResult.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun prepareRuntimeYaml_blocksIpv6TransitionPrefixesAndSanitizesProviderHealthCheckUrl() {
+        val unsafeUrls = listOf(
+            "https://[::127.0.0.1]/marker.yaml",
+            "https://[64:ff9b::192.168.1.1]/marker.yaml",
+            "https://[64:ff9b:1::10.0.0.1]/marker.yaml",
+            "https://[::ffff:0:127.0.0.1]/marker.yaml",
+            "https://[2002:7f00:0001::1]/marker.yaml",
+            "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/marker.yaml",
+            "https://[100::1]/marker.yaml",
+            "https://[2001:2::1]/marker.yaml",
+            "https://[2001:db8::1]/marker.yaml",
+            "https://192.0.2.1/marker.yaml",
+            "https://198.51.100.1/marker.yaml",
+            "https://203.0.113.1/marker.yaml"
+        )
+        for (url in unsafeUrls) {
+            assertFalse("不安全 URL 必须被拦截: $url", ClashConfigEditor.isSafeProviderHttpsUrl(url))
+        }
+        assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://cdn.example.com/safe.yaml"))
+        assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://[2606:4700:4700::1111]/safe.yaml"))
+
+        val yamlWithTransitionAndHealthCheck = """
+            proxy-providers:
+              p-safe:
+                type: http
+                url: https://cdn.example.com/safe.yaml
+                health-check:
+                  enable: true
+                  url: https://cp.cloudflare.com/generate_204
+                  interval: 300
+              p-health:
+                type: http
+                url: https://cdn.example.com/health.yaml
+                health-check:
+                  enable: true
+                  url: http://127.0.0.1:18080/marker-health
+                  interval: 300
+              p-health-invalid-type:
+                type: http
+                url: https://cdn.example.com/health2.yaml
+                health-check: "not-a-map"
+              p-compat:
+                type: http
+                url: https://[::127.0.0.1]/marker.yaml
+              p-nat64-wk:
+                type: http
+                url: https://[64:ff9b::192.168.1.1]/marker.yaml
+              p-nat64-local:
+                type: http
+                url: https://[64:ff9b:1::10.0.0.1]/marker.yaml
+              p-siit:
+                type: http
+                url: https://[::ffff:0:127.0.0.1]/marker.yaml
+              p-6to4:
+                type: http
+                url: https://[2002:7f00:0001::1]/marker.yaml
+              p-teredo:
+                type: http
+                url: https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/marker.yaml
+            rule-providers:
+              r-safe:
+                type: http
+                behavior: domain
+                url: https://rules.example.org/safe.yaml
+              r-nat64:
+                type: http
+                behavior: domain
+                url: https://[64:ff9b::192.168.1.1]/rules.yaml
+            proxies: []
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            rawProfileYaml = yamlWithTransitionAndHealthCheck,
+            bypassLan = false,
+            mixedPort = 7892,
+            httpPort = 7890,
+            socksPort = 7891
+        )
+        val root = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(runtimeYaml)
+
+        val proxyProviders = root["proxy-providers"] as Map<*, *>
+        assertEquals(setOf("p-safe", "p-health", "p-health-invalid-type"), proxyProviders.keys)
+
+        val pSafe = proxyProviders["p-safe"] as Map<*, *>
+        val pSafeHealth = pSafe["health-check"] as Map<*, *>
+        assertEquals("https://cp.cloudflare.com/generate_204", pSafeHealth["url"])
+
+        val pHealth = proxyProviders["p-health"] as Map<*, *>
+        assertFalse("不安全的 health-check.url 所属块必须被移除", pHealth.containsKey("health-check"))
+        assertFalse("明文回环 health-check.url 不得残留于运行时配置", runtimeYaml.contains("marker-health"))
+
+        val pHealthInvalid = proxyProviders["p-health-invalid-type"] as Map<*, *>
+        assertFalse("非合法映射的 health-check 必须被移除", pHealthInvalid.containsKey("health-check"))
+
+        val ruleProviders = root["rule-providers"] as Map<*, *>
+        assertEquals(setOf("r-safe"), ruleProviders.keys)
+    }
 }
