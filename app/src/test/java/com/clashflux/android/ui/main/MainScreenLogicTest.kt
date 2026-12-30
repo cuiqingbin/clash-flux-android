@@ -90,4 +90,60 @@ class MainScreenLogicTest {
             resolveVpnPermissionResult(isGranted = false, pendingAction = PendingVpnPermissionAction.RESTART)
         )
     }
+
+    @Test
+    fun shouldMonitorLogs_trueOnlyForStartedVisibleConnectionsLogsSubTab() {
+        assertTrue(
+            shouldMonitorLogs(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_LOGS
+            )
+        )
+    }
+
+    @Test
+    fun shouldMonitorLogs_falseForRecordsSubTabOtherTabsBackgroundAndPerAppOverlay() {
+        assertFalse(
+            shouldMonitorLogs(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_RECORDS
+            )
+        )
+        listOf(
+            VergeTab.Dashboard,
+            VergeTab.Proxies,
+            VergeTab.Profiles,
+            VergeTab.Settings
+        ).forEach { tab ->
+            assertFalse(
+                "Expected log monitoring disabled on $tab",
+                shouldMonitorLogs(
+                    isLifecycleStarted = true,
+                    inPerAppProxyScreen = false,
+                    currentTab = tab,
+                    connectionsSubTab = CONNECTIONS_SUB_TAB_LOGS
+                )
+            )
+        }
+        assertFalse(
+            shouldMonitorLogs(
+                isLifecycleStarted = false,
+                inPerAppProxyScreen = false,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_LOGS
+            )
+        )
+        assertFalse(
+            shouldMonitorLogs(
+                isLifecycleStarted = true,
+                inPerAppProxyScreen = true,
+                currentTab = VergeTab.Connections,
+                connectionsSubTab = CONNECTIONS_SUB_TAB_LOGS
+            )
+        )
+    }
 }

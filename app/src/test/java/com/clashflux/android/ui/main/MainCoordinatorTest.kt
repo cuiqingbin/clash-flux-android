@@ -1024,6 +1024,7 @@ class MainCoordinatorTest {
         }
 
         coordinator.start(autoLoadSavedProfiles = false)
+        coordinator.setLogsMonitoringActive(true)
         runCurrent()
         emissions.clear()
 
@@ -1084,6 +1085,58 @@ class MainCoordinatorTest {
         assertEquals(listOf("fresh-after-clear"), coordinator.logs.value.map { it.payload })
 
         collectorJob.cancel()
+    }
+
+    @Test
+    fun logPipeline_gatesCollectionOnVisibilityAndCancelsPendingFlushOnHide() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env,
+            logFlushWindowMs = MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS
+        )
+
+        coordinator.start(autoLoadSavedProfiles = false)
+        runCurrent()
+
+        // Default state: logs monitoring is inactive -> 0 subscribers on logEventsFlow
+        assertEquals(0, env.logEventsFlow.subscriptionCount.value)
+        repeat(50) { idx ->
+            env.logEventsFlow.emit(LogEntry(type = "INFO", payload = "hidden-$idx", timeText = "12:00:00"))
+        }
+        advanceTimeBy(MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS * 2)
+        runCurrent()
+        assertTrue("Logs must not be collected while logs tab is hidden", coordinator.logs.value.isEmpty())
+
+        // Activate logs monitoring -> subscribes and flushes incoming logs
+        coordinator.setLogsMonitoringActive(true)
+        runCurrent()
+        assertEquals(1, env.logEventsFlow.subscriptionCount.value)
+
+        env.logEventsFlow.emit(LogEntry(type = "INFO", payload = "visible-1", timeText = "12:00:01"))
+        runCurrent()
+        advanceTimeBy(MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS)
+        runCurrent()
+        assertEquals(listOf("visible-1"), coordinator.logs.value.map { it.payload })
+
+        // Queue a new log then hide logs tab before 200ms window -> cancels pending flush & unsubscribes, preserving snapshot
+        env.logEventsFlow.emit(LogEntry(type = "WARN", payload = "pending-on-hide", timeText = "12:00:02"))
+        runCurrent()
+        coordinator.setLogsMonitoringActive(false)
+        runCurrent()
+        assertEquals(0, env.logEventsFlow.subscriptionCount.value)
+
+        advanceTimeBy(MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS * 2)
+        runCurrent()
+        assertEquals(
+            "Existing snapshot must be preserved without flushing pending entries after hide",
+            listOf("visible-1"),
+            coordinator.logs.value.map { it.payload }
+        )
     }
 
     @Test

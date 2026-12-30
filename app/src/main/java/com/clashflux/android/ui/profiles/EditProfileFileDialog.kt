@@ -22,10 +22,21 @@ import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val LARGE_FILE_PREVIEW_THRESHOLD_CHARS = 250_000
 private const val PREVIEW_MAX_LINES = 2_000
+private const val LINE_COUNT_DEBOUNCE_MS = 150L
+
+internal fun countLines(text: String): Int {
+    if (text.isEmpty()) return 0
+    var lines = 1
+    for (i in 0 until text.length) {
+        if (text[i] == '\n') lines++
+    }
+    return lines
+}
 
 @Composable
 fun EditProfileFileDialog(
@@ -44,9 +55,22 @@ fun EditProfileFileDialog(
     }
     var forceEditLargeFile by remember(initialContent) { mutableStateOf(false) }
     val inReadOnlyPreview = isLargeInitialContent && !forceEditLargeFile
-    val lineCount by remember(content) {
-        derivedStateOf {
-            if (content.isEmpty()) 0 else content.count { it == '\n' } + 1
+    val lineCountKey = if (inReadOnlyPreview) initialContent else content
+    val initialLineCount = remember(initialContent) {
+        if (initialContent.length <= LARGE_FILE_PREVIEW_THRESHOLD_CHARS) countLines(initialContent) else null
+    }
+    val lineCount by produceState<Int?>(
+        initialValue = initialLineCount,
+        key1 = lineCountKey,
+        key2 = inReadOnlyPreview
+    ) {
+        if (inReadOnlyPreview) {
+            value = withContext(Dispatchers.Default) { countLines(initialContent) }
+        } else {
+            if (value != null && content !== initialContent) {
+                delay(LINE_COUNT_DEBOUNCE_MS)
+            }
+            value = withContext(Dispatchers.Default) { countLines(content) }
         }
     }
     val previewLines by produceState<List<String>>(
@@ -69,9 +93,10 @@ fun EditProfileFileDialog(
     }
 
     val dialogTitle = if (inReadOnlyPreview) "查看文件（只读预览）" else "编辑文件"
+    val lineCountText = lineCount?.let { "$it 行" } ?: "计算行数中..."
     FullScreenEditorDialog(
         title = dialogTitle,
-        subtitle = "$profileName ($lineCount 行 · ${content.length / 1024} KB)",
+        subtitle = "$profileName ($lineCountText · ${content.length / 1024} KB)",
         paneTitle = dialogTitle,
         dismissEnabled = !isSaving,
         onDismiss = onDismiss

@@ -615,4 +615,103 @@ class ScreenComponentsTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
+
+    @Test
+    fun dashboardScreen_streamingOverloadUpdatesLeafTelemetryWithoutRebuildingParent() {
+        val currentSpeedFlow = kotlinx.coroutines.flow.MutableStateFlow(TrafficStats(up = 0L, down = 0L))
+        val speedHistoryFlow = kotlinx.coroutines.flow.MutableStateFlow<List<TrafficStats>>(emptyList())
+        val sessionTrafficFlow = kotlinx.coroutines.flow.MutableStateFlow(TrafficStats(up = 0L, down = 0L))
+        val totalTrafficFlow = kotlinx.coroutines.flow.MutableStateFlow(TrafficStats(up = 0L, down = 0L))
+        val durationFlow = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        var parentCompositions = 0
+
+        composeTestRule.setContent {
+            parentCompositions++
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                DashboardScreen(
+                    status = ConnectionStatus.Connected,
+                    currentSpeedFlow = currentSpeedFlow,
+                    speedHistoryFlow = speedHistoryFlow,
+                    selectedMode = ProxyMode.Rule,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    onToggleConnection = {},
+                    onModeSelected = {},
+                    onNavigateToProxies = {},
+                    onNavigateToProfiles = {},
+                    sessionTrafficFlow = sessionTrafficFlow,
+                    totalTrafficFlow = totalTrafficFlow,
+                    connectedDurationSecondsFlow = durationFlow
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val initialParentCompositions = parentCompositions
+
+        repeat(5) { tick ->
+            currentSpeedFlow.value = TrafficStats(up = (tick + 1) * 1024L, down = (tick + 1) * 2048L)
+            speedHistoryFlow.value = List(tick + 1) { TrafficStats(up = 1024L, down = 2048L) }
+            sessionTrafficFlow.value = TrafficStats(up = (tick + 1) * 4096L, down = (tick + 1) * 8192L)
+            totalTrafficFlow.value = TrafficStats(up = (tick + 1) * 4096L, down = (tick + 1) * 8192L)
+            durationFlow.value = (tick + 1).toLong()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(
+            "Streaming telemetry ticks must not recompose DashboardScreen parent",
+            initialParentCompositions,
+            parentCompositions
+        )
+    }
+
+    @Test
+    fun connectionsScreen_streamingOverloadIsolatesParentFromFlowUpdates() {
+        val connectionsFlow = kotlinx.coroutines.flow.MutableStateFlow(
+            listOf(
+                com.clashflux.android.model.ConnectionItem(
+                    id = "c1",
+                    download = 1024L,
+                    upload = 512L,
+                    rule = "MATCH",
+                    chains = listOf("DIRECT")
+                )
+            )
+        )
+        val logsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.clashflux.android.model.LogEntry>>(emptyList())
+        var parentCompositions = 0
+
+        composeTestRule.setContent {
+            parentCompositions++
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ConnectionsScreen(
+                    connectionsFlow = connectionsFlow,
+                    logsFlow = logsFlow,
+                    onCloseAll = {},
+                    onCloseConnection = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val initialParentCompositions = parentCompositions
+
+        connectionsFlow.value = listOf(
+            com.clashflux.android.model.ConnectionItem(
+                id = "c1",
+                download = 4096L,
+                upload = 2048L,
+                rule = "MATCH",
+                chains = listOf("DIRECT")
+            )
+        )
+        logsFlow.value = listOf(
+            com.clashflux.android.model.LogEntry(type = "INFO", payload = "test-log", timeText = "12:00:00")
+        )
+        composeTestRule.waitForIdle()
+
+        assertEquals(
+            "Streaming connections/logs updates must not recompose ConnectionsScreen parent",
+            initialParentCompositions,
+            parentCompositions
+        )
+    }
 }

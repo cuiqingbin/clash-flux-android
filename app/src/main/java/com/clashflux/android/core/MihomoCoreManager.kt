@@ -320,14 +320,19 @@ object MihomoCoreManager {
         return cleaned.takeIf { it.isNotEmpty() }
     }
 
+    internal fun onNativeLogReceived(message: String) {
+        if (_logEvents.subscriptionCount.value == 0) return
+        parseLogMessage(message)?.let { entry ->
+            _logEvents.tryEmit(entry)
+        }
+    }
+
     private fun subscribeLogcatOnce() {
         if (!logSubscribed.compareAndSet(false, true)) return
         try {
             Bridge.nativeSubscribeLogcat(object : LogcatInterface {
                 override fun received(message: String) {
-                    parseLogMessage(message)?.let { entry ->
-                        _logEvents.tryEmit(entry)
-                    }
+                    onNativeLogReceived(message)
                 }
             })
         } catch (e: Throwable) {
@@ -401,11 +406,8 @@ object MihomoCoreManager {
                 return true
             }
 
-            val previousRuntimeYaml = if (targetFile.exists()) {
-                runCatching { targetFile.readText() }.getOrNull()
-            } else {
-                null
-            }
+            val backupFile = File(homeDir, "config.yaml.bak")
+            val hasBackup = createRuntimeBackupFile(targetFile, backupFile)
             try {
                 val rawText = configFile.readText()
                 val runtimeYaml = ProfileRepository.prepareRuntimeYaml(
@@ -416,13 +418,16 @@ object MihomoCoreManager {
                     socksPort = settings.socksPort
                 )
                 if (runtimeYaml.isBlank()) {
+                    cleanupRuntimeBackupFile(backupFile)
                     lastLoadError = "生成的运行时配置为空"
                     return false
                 }
                 ProfileRepository.writeTextAtomic(targetFile, runtimeYaml)
             } catch (e: CancellationException) {
+                cleanupRuntimeBackupFile(backupFile)
                 throw e
             } catch (e: Exception) {
+                cleanupRuntimeBackupFile(backupFile)
                 lastLoadedFingerprint = null
                 lastLoadError = e.message ?: "生成运行时配置失败"
                 runCatching { Log.e(TAG, "Failed preparing runtime config.yaml", e) }
@@ -432,7 +437,7 @@ object MihomoCoreManager {
             return try {
                 val overrideApplied = applySessionOverrideLocked(settings, writeOverride)
                 if (!overrideApplied) {
-                    restorePreviousConfig(targetFile, previousRuntimeYaml)
+                    restorePreviousConfig(targetFile, backupFile, hasBackup)
                     lastLoadedFingerprint = null
                     lastLoadError = "写入内核安全覆盖配置失败"
                     runCatching { Log.e(TAG, "Aborting Bridge.nativeLoad because session override failed") }
@@ -441,24 +446,25 @@ object MihomoCoreManager {
 
                 val completed = nativeLoad(homeDir.absolutePath)
                 if (completed) {
+                    cleanupRuntimeBackupFile(backupFile)
                     lastLoadedConfigPath = configFile.path
                     lastLoadedFingerprint = fingerprint
                     lastLoadError = null
                     runCatching { Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}") }
                     true
                 } else {
-                    restorePreviousConfig(targetFile, previousRuntimeYaml)
+                    restorePreviousConfig(targetFile, backupFile, hasBackup)
                     lastLoadedFingerprint = null
                     lastLoadError = "内核加载配置超时 (${NATIVE_LOAD_TIMEOUT_MS / 1000}s)"
                     runCatching { Log.e(TAG, "Bridge.nativeLoad timed out after ${NATIVE_LOAD_TIMEOUT_MS}ms") }
                     false
                 }
             } catch (e: CancellationException) {
-                restorePreviousConfig(targetFile, previousRuntimeYaml)
+                restorePreviousConfig(targetFile, backupFile, hasBackup)
                 lastLoadedFingerprint = null
                 throw e
             } catch (e: Throwable) {
-                restorePreviousConfig(targetFile, previousRuntimeYaml)
+                restorePreviousConfig(targetFile, backupFile, hasBackup)
                 lastLoadedFingerprint = null
                 lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败"
                 runCatching { Log.e(TAG, "Bridge.nativeLoad error", e) }
@@ -467,10 +473,54 @@ object MihomoCoreManager {
         }
     }
 
-    private fun restorePreviousConfig(targetFile: File, previousYaml: String?) {
-        if (!previousYaml.isNullOrBlank()) {
-            runCatching { ProfileRepository.writeTextAtomic(targetFile, previousYaml) }
+    private fun createRuntimeBackupFile(targetFile: File, backupFile: File): Boolean {
+        if (!targetFile.exists() || targetFile.length() == 0L) {
+            cleanupRuntimeBackupFile(backupFile)
+            return false
         }
+        return runCatching {
+            backupFile.parentFile?.mkdirs()
+            targetFile.inputStream().use { input ->
+                backupFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            backupFile.exists() && backupFile.length() > 0L
+        }.getOrElse {
+            cleanupRuntimeBackupFile(backupFile)
+            false
+        }
+    }
+
+    private fun cleanupRuntimeBackupFile(backupFile: File) {
+        if (backupFile.exists()) {
+            runCatching { backupFile.delete() }
+        }
+    }
+
+    private fun restorePreviousConfig(targetFile: File, backupFile: File, hasBackup: Boolean) {
+        if (!hasBackup || !backupFile.exists() || backupFile.length() == 0L) {
+            cleanupRuntimeBackupFile(backupFile)
+            return
+        }
+        runCatching {
+            targetFile.parentFile?.mkdirs()
+            val stagedRestore = File(targetFile.parentFile, "${targetFile.name}.restore.tmp")
+            backupFile.inputStream().use { input ->
+                stagedRestore.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (!stagedRestore.renameTo(targetFile)) {
+                stagedRestore.inputStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                stagedRestore.delete()
+            }
+        }
+        cleanupRuntimeBackupFile(backupFile)
     }
 
     suspend fun applySettingsUpdate(context: Context, settings: AppSettings): Boolean = withContext(Dispatchers.IO) {

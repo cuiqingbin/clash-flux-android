@@ -265,4 +265,67 @@ class ClashConfigEditorTest {
         assertTrue(expireVal is String)
         assertTrue(expireVal.toString().startsWith("2026-12-31"))
     }
+
+    @Test
+    fun `sanitizeYaml returns same instance on clean text and strips disallowed control chars`() {
+        val clean = "port: 7890\r\nrules:\n  - MATCH,DIRECT\t\n"
+        org.junit.Assert.assertSame(clean, ClashConfigEditor.sanitizeYaml(clean))
+
+        val dirty = "port: 7890\nrules:\u0000\u0007\n  - MATCH,DIRECT"
+        assertEquals("port: 7890\nrules:\n  - MATCH,DIRECT", ClashConfigEditor.sanitizeYaml(dirty))
+    }
+
+    @Test
+    fun `streaming validateYamlSyntax enforces single mapping root depth alias and tag limits`() {
+        ClashConfigEditor.resetParseCountersForTesting()
+
+        // Valid config with anchors & aliases
+        val validAnchored = """
+            x-base: &base
+              type: ss
+              cipher: aes-128-gcm
+            proxies:
+              - <<: *base
+                name: N1
+                server: 1.1.1.1
+                port: 443
+                password: pwd
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(validAnchored))
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // Multi-document YAML rejected
+        val multiDoc = "port: 7890\n---\nport: 7891\n"
+        assertTrue(ClashConfigEditor.validateYamlSyntax(multiDoc) != null)
+
+        // Scalar or sequence root rejected
+        assertTrue(ClashConfigEditor.validateYamlSyntax("just-a-scalar") != null)
+        assertTrue(ClashConfigEditor.validateYamlSyntax("- item1\n- item2\n") != null)
+
+        // Undefined alias rejected
+        assertTrue(ClashConfigEditor.validateYamlSyntax("a: *undefined_anchor\n") != null)
+
+        // Excessive nesting depth (> 50) rejected
+        val deepYaml = buildString {
+            repeat(55) { append("[") }
+            append("1")
+            repeat(55) { append("]") }
+        }
+        assertTrue(ClashConfigEditor.validateYamlSyntax("deep: $deepYaml\n") != null)
+
+        // Excessive aliases (> 50) rejected
+        val aliasSpam = List(51) { "*a" }.joinToString(", ")
+        val aliasBomb = "x: &a { k: v }\ny: [$aliasSpam]\n"
+        assertTrue(ClashConfigEditor.validateYamlSyntax(aliasBomb) != null)
+
+        // Unsafe Java class tag rejected
+        val evilTag = "exploit: !!javax.script.ScriptEngineManager []\n"
+        assertTrue(ClashConfigEditor.validateYamlSyntax(evilTag) != null)
+
+        // Section-scoped validation accepts valid rules section without full parse
+        assertEquals(null, ClashConfigEditor.validateYamlSectionSyntax("rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n  - MATCH,DIRECT\n"))
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+    }
 }

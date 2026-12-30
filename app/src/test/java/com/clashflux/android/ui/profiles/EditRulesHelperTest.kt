@@ -2,6 +2,7 @@ package com.clashflux.android.ui.profiles
 
 import com.clashflux.android.model.ClashRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,5 +66,50 @@ class EditRulesHelperTest {
         assertEquals("", formatRulesForAdvancedEditor(emptyList()))
         assertTrue(parseAdvancedEditorRules("").isEmpty())
         assertTrue(parseAdvancedEditorRules("   \n# only comment\n").isEmpty())
+    }
+
+    @Test
+    fun filterRules_matchesCaseInsensitively() {
+        val rules = listOf(
+            ClashRule(type = "DOMAIN-SUFFIX", payload = "Google.com", policy = "Proxy"),
+            ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT"),
+            ClashRule(type = "MATCH", payload = "", policy = "Fallback")
+        )
+        assertEquals(rules, filterRules(rules, "   "))
+        assertEquals(listOf("Google.com"), filterRules(rules, "google").map { it.payload })
+        assertEquals(listOf("IP-CIDR"), filterRules(rules, "direct").map { it.type })
+        assertEquals(listOf("MATCH"), filterRules(rules, "MATCH").map { it.type })
+    }
+
+    @Test
+    fun sanitizeAdvancedEditorText_isZeroCopyOnCleanInputAndStripsControlChars() {
+        val clean = "'DOMAIN-SUFFIX,google.com,Proxy'\r\n'MATCH,DIRECT'\t"
+        assertSame(clean, sanitizeAdvancedEditorText(clean))
+
+        val dirty = "DOMAIN\u0000,example.com\u0007,DIRECT\nMATCH,PROXY"
+        assertEquals("DOMAIN,example.com,DIRECT\nMATCH,PROXY", sanitizeAdvancedEditorText(dirty))
+    }
+
+    @Test
+    fun countLines_countsNewlinesCorrectlyAndHandlesLargeInputs() {
+        assertEquals(0, countLines(""))
+        assertEquals(1, countLines("single line"))
+        assertEquals(3, countLines("a\nb\nc"))
+        assertEquals(4, countLines("a\nb\nc\n"))
+
+        val fiftyThousandRules = List(50_000) { idx ->
+            ClashRule(type = "DOMAIN-SUFFIX", payload = "site$idx.example.com", policy = "Proxy")
+        }
+        val filtered = filterRules(fiftyThousandRules, "site49999")
+        assertEquals(1, filtered.size)
+        assertEquals("site49999.example.com", filtered.single().payload)
+
+        val largeText = buildString(300_000) {
+            repeat(10_000) { idx ->
+                append("  - DOMAIN-SUFFIX,site").append(idx).append(".example.com,Proxy\n")
+            }
+        }
+        assertEquals(10_001, countLines(largeText))
+        assertSame(largeText, sanitizeAdvancedEditorText(largeText))
     }
 }

@@ -566,4 +566,53 @@ class MihomoCoreManagerTest {
         assertNotNull("lastLoadError 必须记录失败原因", MihomoCoreManager.lastLoadError)
         assertTrue(MihomoCoreManager.lastLoadError.orEmpty().contains("安全解析"))
     }
+
+    @Test
+    fun loadConfigInternal_usesDiskBackupToRestoreOnNativeLoadFailureAndCleansUpOnSuccess() = runBlocking {
+        val homeDir = tempFolder.newFolder("clash_home_disk_bak")
+        val targetFile = File(homeDir, "config.yaml")
+        val backupFile = File(homeDir, "config.yaml.bak")
+        val previousYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+        targetFile.writeText(previousYaml)
+
+        val newProfile = tempFolder.newFile("new_profile.yaml").apply {
+            writeText(
+                """
+                proxies:
+                  - name: Node-DiskBak
+                    type: ss
+                    server: 198.51.100.2
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pwd
+                rules:
+                  - MATCH,DIRECT
+                """.trimIndent()
+            )
+        }
+
+        // Failure in nativeLoad must restore previous config.yaml from disk backup and clean up .bak
+        val failedLoad = MihomoCoreManager.loadConfigInternal(
+            configFile = newProfile,
+            homeDir = homeDir,
+            settings = AppSettings(),
+            writeOverride = { _, _ -> },
+            nativeLoad = { false }
+        )
+        assertFalse(failedLoad)
+        assertEquals(previousYaml, targetFile.readText())
+        assertFalse("config.yaml.bak 应在回滚后被清理", backupFile.exists())
+
+        // Subsequent successful load must overwrite config.yaml and clean up .bak
+        val okLoad = MihomoCoreManager.loadConfigInternal(
+            configFile = newProfile,
+            homeDir = homeDir,
+            settings = AppSettings(),
+            writeOverride = { _, _ -> },
+            nativeLoad = { true }
+        )
+        assertTrue(okLoad)
+        assertTrue(targetFile.readText().contains("Node-DiskBak"))
+        assertFalse("config.yaml.bak 应在加载成功后被清理", backupFile.exists())
+    }
 }

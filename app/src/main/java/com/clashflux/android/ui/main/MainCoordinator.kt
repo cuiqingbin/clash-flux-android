@@ -172,6 +172,7 @@ class MainCoordinator(
     val isUpdatingGeo = _isUpdatingGeo.asStateFlow()
 
     private val connectionsMonitoringActive = MutableStateFlow(false)
+    private val logsMonitoringActive = MutableStateFlow(false)
     private val settingsApplyMutex = Mutex()
     private val logBufferLock = Any()
     private val logBuffer = ArrayDeque<LogEntry>(MAX_LOG_ENTRIES)
@@ -241,12 +242,7 @@ class MainCoordinator(
             }
         }
 
-        scope.launch(ioDispatcher) {
-            env.logEvents.collect { entry ->
-                enqueueLogEntry(entry)
-            }
-        }
-
+        observeLogEvents()
         observeConnectionsPolling()
         if (autoLoadSavedProfiles) {
             loadSavedProfiles()
@@ -255,6 +251,34 @@ class MainCoordinator(
 
     fun setConnectionsMonitoringActive(active: Boolean) {
         connectionsMonitoringActive.value = active
+    }
+
+    fun setLogsMonitoringActive(active: Boolean) {
+        logsMonitoringActive.value = active
+        if (!active) {
+            cancelPendingLogFlush()
+        }
+    }
+
+    private fun cancelPendingLogFlush() {
+        synchronized(logBufferLock) {
+            logFlushJob?.cancel()
+            logFlushJob = null
+        }
+    }
+
+    private fun observeLogEvents() {
+        scope.launch(ioDispatcher) {
+            logsMonitoringActive.collectLatest { active ->
+                if (!active) {
+                    cancelPendingLogFlush()
+                    return@collectLatest
+                }
+                env.logEvents.collect { entry ->
+                    enqueueLogEntry(entry)
+                }
+            }
+        }
     }
 
     fun setConnectionsPaused(paused: Boolean) {
@@ -863,20 +887,24 @@ class MainCoordinator(
             env.showToast(syntaxErr, long = true)
             return@withContext false
         }
-        val savedProfile = profileStore.writeProfileYaml(profileId, sanitized) ?: return@withContext false
+        persistAndApplyProfileYaml(profileId, sanitized)
+    }
+
+    private suspend fun persistAndApplyProfileYaml(profileId: String, sanitizedYaml: String): Boolean {
+        val savedProfile = profileStore.writeProfileYaml(profileId, sanitizedYaml) ?: return false
         if (!savedProfile.isSelected) {
-            return@withContext true
+            return true
         }
         val applied = applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = true)
         if (applied) {
-            return@withContext true
+            return true
         }
         val rolledBack = profileStore.restoreProfileBackup(profileId)
         if (rolledBack.isSuccess) {
             applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = false)
             env.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
         }
-        false
+        return false
     }
 
     suspend fun loadProfileRulesData(profileId: String): Pair<List<ClashRule>, List<String>> =
@@ -896,8 +924,17 @@ class MainCoordinator(
         withContext(ioDispatcher) {
             val yaml = profileStore.readProfileYaml(profileId)
             if (yaml.isBlank()) return@withContext false
-            val updatedYaml = ClashConfigEditor.saveRules(yaml, rules)
-            saveProfileYaml(profileId, updatedYaml)
+            val (updatedYaml, renderedRulesSection) = ClashConfigEditor.saveRulesWithSection(yaml, rules)
+            val syntaxErr = if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
+                ClashConfigEditor.validateYamlSectionSyntax(renderedRulesSection)
+            } else {
+                ClashConfigEditor.validateYamlSyntax(updatedYaml)
+            }
+            if (syntaxErr != null) {
+                env.showToast(syntaxErr, long = true)
+                return@withContext false
+            }
+            persistAndApplyProfileYaml(profileId, updatedYaml)
         }
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
@@ -910,8 +947,17 @@ class MainCoordinator(
         withContext(ioDispatcher) {
             val yaml = profileStore.readProfileYaml(profileId)
             if (yaml.isBlank()) return@withContext false
-            val updatedYaml = ClashConfigEditor.saveProxies(yaml, proxies)
-            saveProfileYaml(profileId, updatedYaml)
+            val (updatedYaml, renderedSections) = ClashConfigEditor.saveProxiesWithSections(yaml, proxies)
+            val syntaxErr = if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
+                renderedSections.firstNotNullOfOrNull { ClashConfigEditor.validateYamlSectionSyntax(it) }
+            } else {
+                ClashConfigEditor.validateYamlSyntax(updatedYaml)
+            }
+            if (syntaxErr != null) {
+                env.showToast(syntaxErr, long = true)
+                return@withContext false
+            }
+            persistAndApplyProfileYaml(profileId, updatedYaml)
         }
 
     // --- Connections & Logs ---

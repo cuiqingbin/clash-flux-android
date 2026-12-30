@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clashflux.android.R
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.theme.ClashFluxTheme
@@ -52,6 +53,7 @@ import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.rememberReducedMotionEnabled
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.painterResource
 
@@ -133,10 +135,11 @@ internal fun HeroConnectionCard(
     isConnecting: Boolean,
     currentProfileName: String,
     currentNodeName: String,
-    connectedDurationSeconds: Long,
+    connectedDurationSeconds: Long = 0L,
     onToggleConnection: () -> Unit,
     onNavigateToProxies: () -> Unit,
-    reducedMotion: Boolean = rememberReducedMotionEnabled()
+    reducedMotion: Boolean = rememberReducedMotionEnabled(),
+    connectedDurationSecondsFlow: StateFlow<Long>? = null
 ) {
     val (pulseScale, pulseAlpha) = rememberHeroPulse(
         isConnected = isConnected,
@@ -145,6 +148,41 @@ internal fun HeroConnectionCard(
     )
     val extendedColors = ClashFluxTheme.colors
     val primaryColor = MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val cardBackgroundBrush = remember(
+        isConnected,
+        extendedColors.brandGradientStart,
+        extendedColors.brandGradientEnd,
+        surfaceColor
+    ) {
+        if (isConnected) {
+            Brush.linearGradient(
+                colors = listOf(
+                    extendedColors.brandGradientStart,
+                    extendedColors.brandGradientEnd
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(900f, 500f)
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(surfaceColor, surfaceColor)
+            )
+        }
+    }
+    val powerButtonBrush = remember(
+        isConnected,
+        extendedColors.brandGradientStart,
+        extendedColors.brandGradientEnd
+    ) {
+        if (isConnected) {
+            Brush.linearGradient(listOf(Color.White, Color(0xFFF0F4FF)))
+        } else {
+            Brush.linearGradient(
+                listOf(extendedColors.brandGradientStart, extendedColors.brandGradientEnd)
+            )
+        }
+    }
     val statusStateText = when (status) {
         ConnectionStatus.Connected -> "已连接"
         ConnectionStatus.Connecting -> "正在连接"
@@ -164,25 +202,7 @@ internal fun HeroConnectionCard(
                 spotColor = if (isConnected) primaryColor else Color.Black.copy(alpha = 0.08f)
             )
             .clip(cardShape)
-            .background(
-                if (isConnected) {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            extendedColors.brandGradientStart,
-                            extendedColors.brandGradientEnd
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(900f, 500f)
-                    )
-                } else {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                }
-            )
+            .background(cardBackgroundBrush)
             .border(
                 width = 1.dp,
                 color = if (isConnected) extendedColors.onBrandGradient.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
@@ -253,10 +273,9 @@ internal fun HeroConnectionCard(
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = formatDuration(connectedDurationSeconds),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Bold,
+                            HeroDurationText(
+                                durationSecondsFlow = connectedDurationSecondsFlow,
+                                fallbackDurationSeconds = connectedDurationSeconds,
                                 color = extendedColors.onBrandGradient
                             )
                         }
@@ -336,15 +355,7 @@ internal fun HeroConnectionCard(
                             spotColor = if (isConnected) Color.Black.copy(alpha = 0.25f) else primaryColor
                         )
                         .clip(CircleShape)
-                        .background(
-                            if (isConnected) {
-                                Brush.linearGradient(listOf(Color.White, Color(0xFFF0F4FF)))
-                            } else {
-                                Brush.linearGradient(
-                                    listOf(extendedColors.brandGradientStart, extendedColors.brandGradientEnd)
-                                )
-                            }
-                        )
+                        .background(powerButtonBrush)
                         .border(
                             width = 2.dp,
                             color = if (isConnected) Color.White else Color.White.copy(alpha = 0.25f),
@@ -371,4 +382,23 @@ internal fun HeroConnectionCard(
             }
         }
     }
+}
+
+@Composable
+private fun HeroDurationText(
+    durationSecondsFlow: StateFlow<Long>?,
+    fallbackDurationSeconds: Long,
+    color: Color
+) {
+    val durationSeconds = if (durationSecondsFlow != null) {
+        durationSecondsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackDurationSeconds
+    }
+    Text(
+        text = formatDuration(durationSeconds),
+        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+        fontWeight = FontWeight.Bold,
+        color = color
+    )
 }

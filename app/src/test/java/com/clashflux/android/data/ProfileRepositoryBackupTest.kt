@@ -374,4 +374,37 @@ class ProfileRepositoryBackupTest {
         }
         assertTrue("Cancelling addProfile coroutine must cancel OkHttp Call", callCanceled.get())
     }
+
+    @Test
+    fun restoreProfileBackup_validatesLargeBackupWithoutBlockingConcurrentReads() = runBlocking {
+        val dir = tempFolder.newFolder("out_of_lock_restore")
+        val repo = ProfileRepository(dir)
+        val largeV1 = buildString(120_000) {
+            appendLine("mixed-port: 7892")
+            appendLine("proxies:")
+            appendLine("  - name: NodeV1")
+            appendLine("    type: ss")
+            appendLine("    server: 1.1.1.1")
+            appendLine("    port: 443")
+            appendLine("    cipher: aes-128-gcm")
+            appendLine("    password: v1")
+            appendLine("rules:")
+            repeat(3_000) { appendLine("  - DOMAIN-SUFFIX,site$it.example.com,DIRECT") }
+            appendLine("  - MATCH,DIRECT")
+        }
+        val v2 = "mixed-port: 7892\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+        val (_, created) = repo.importLocalYamlProfile("LargeLocal", largeV1).getOrThrow()
+        repo.writeProfileYaml(created.id, v2)
+        assertTrue(repo.hasProfileBackup(created.id))
+
+        val restoreDeferred = async(Dispatchers.IO) { repo.restoreProfileBackup(created.id) }
+        val readDeferred = async(Dispatchers.IO) { repo.loadProfiles() }
+        val restored = restoreDeferred.await().getOrThrow()
+        val loaded = readDeferred.await()
+
+        assertEquals(created.id, restored.id)
+        assertEquals(1, loaded.size)
+        assertTrue(repo.readProfileYaml(created.id).contains("NodeV1"))
+        assertFalse(repo.hasProfileBackup(created.id))
+    }
 }

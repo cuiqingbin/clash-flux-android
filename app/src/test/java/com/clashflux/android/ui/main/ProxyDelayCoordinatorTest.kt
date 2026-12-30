@@ -172,7 +172,7 @@ class ProxyDelayCoordinatorTest {
 
         assertTrue("Max concurrent probes must be <= 6, was ${maxConcurrent.get()}", maxConcurrent.get() in 1..6)
         assertEquals(12, tcpProbedHosts.size)
-        assertEquals(1, syncCalls)
+        assertEquals(0, syncCalls)
 
         val mainGroup = groups.value.first { it.name == "Main" }
         assertEquals(33, mainGroup.all.first { it.name == "Node-1" }.delay)
@@ -220,5 +220,101 @@ class ProxyDelayCoordinatorTest {
         advanceUntilIdle()
         assertEquals(64, groups.value.single().all.single().delay)
         assertFalse(groups.value.single().all.single().isTesting)
+    }
+
+    @Test
+    fun `testGroupDelay trusts controller batch result without per-node retry or trailing full sync`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeCalls = AtomicInteger(0)
+        val validNodes = (1..10).map { ProxyNode("Valid-$it", "vless") }
+        val failedNodes = (1..30).map { ProxyNode("Failed-$it", "vless") }
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "Valid-1",
+                    all = validNodes + failedNodes + listOf(
+                        ProxyNode("Auto", "url-test"),
+                        ProxyNode("DIRECT", "direct")
+                    )
+                ),
+                ProxyGroup(
+                    name = "Auto",
+                    type = "url-test",
+                    now = "Valid-1",
+                    all = listOf(ProxyNode("Valid-1", "vless"))
+                )
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            controllerGroupDelayHandler = {
+                delay(120)
+                validNodes.mapIndexed { idx, node -> node.name to (30 + idx) }.toMap()
+            }
+            proxyDelayHandler = {
+                perNodeCalls.incrementAndGet()
+                delay(5_000)
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed
+            }
+            directHttpDelayHandler = { 15 }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
+
+        var syncCalls = 0
+        val startVirtualMs = testScheduler.currentTime
+        coordinator.testGroupDelay("Proxy") { syncCalls++ }
+        advanceUntilIdle()
+        val elapsedVirtualMs = testScheduler.currentTime - startVirtualMs
+
+        assertEquals("Normal failed nodes must not be retried per-node", 0, perNodeCalls.get())
+        assertEquals("Trailing syncLiveGroups must not be called", 0, syncCalls)
+        assertEquals("Elapsed virtual time should equal the single batch delay", 120L, elapsedVirtualMs)
+
+        val proxyGroup = groups.value.first { it.name == "Proxy" }
+        assertEquals(30, proxyGroup.all.first { it.name == "Valid-1" }.delay)
+        assertEquals(15, proxyGroup.all.first { it.name == "DIRECT" }.delay)
+        assertEquals(30, proxyGroup.all.first { it.name == "Auto" }.delay)
+        failedNodes.forEach { failed ->
+            val node = proxyGroup.all.first { it.name == failed.name }
+            assertEquals(-1, node.delay)
+            assertFalse(node.isTesting)
+        }
+        assertTrue(proxyGroup.all.none { it.isTesting })
+    }
+
+    @Test
+    fun `testGroupDelay trusts empty map from controller without per-node retry`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeCalls = AtomicInteger(0)
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "Timeout-1",
+                    all = listOf(ProxyNode("Timeout-1", "vless"), ProxyNode("Timeout-2", "vless"))
+                )
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            controllerGroupDelayHandler = { emptyMap() }
+            proxyDelayHandler = {
+                perNodeCalls.incrementAndGet()
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
+
+        var syncCalls = 0
+        coordinator.testGroupDelay("Proxy") { syncCalls++ }
+        advanceUntilIdle()
+
+        assertEquals(0, perNodeCalls.get())
+        assertEquals(0, syncCalls)
+        val nodes = groups.value.single().all
+        assertTrue(nodes.all { it.delay == -1 && !it.isTesting })
     }
 }

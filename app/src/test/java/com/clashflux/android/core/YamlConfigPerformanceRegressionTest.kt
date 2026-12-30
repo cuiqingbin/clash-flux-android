@@ -68,16 +68,16 @@ class YamlConfigPerformanceRegressionTest {
         assertEquals("saveProxies must not trigger full-document YAML parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
         assertEquals("saveProxies must not parse rules section", 0, ClashConfigEditor.rulesParseCount.get())
 
-        // 2. MainCoordinator.saveProfileYaml runs validateYamlSyntax (1 full parse)
+        // 2. MainCoordinator.saveProfileYaml runs streaming validateYamlSyntax (0 full parses)
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(updatedYaml))
-        assertEquals(1, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
 
-        // 3. prepareRuntimeYaml runs ensureMobileRuntimeDefaults + single-pass prepareRuntimeRules (0 full parses, 1 rule parse)
+        // 3. prepareRuntimeYaml runs single-pass preprocessing + inline rules rewrite (0 full parses, 1 rule parse)
         val t1 = System.nanoTime()
         val runtimeYaml = ProfileRepository.prepareRuntimeYaml(updatedYaml, bypassLan = true)
         val prepareMs = (System.nanoTime() - t1) / 1_000_000L
 
-        assertEquals("prepareRuntimeYaml must not trigger full-document YAML parses", 1, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals("prepareRuntimeYaml must not trigger full-document YAML parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
         assertEquals("prepareRuntimeYaml must parse rules at most once", 1, ClashConfigEditor.rulesParseCount.get())
         assertTrue(runtimeYaml.contains("192.168.0.0/16"))
 
@@ -88,7 +88,7 @@ class YamlConfigPerformanceRegressionTest {
 
         assertEquals(1, parsedGroups.groups.size)
         assertTrue(parsedGroups.groups.first().all.any { it.name == "HK-01-Edited" })
-        assertEquals("Entire proxy-save pipeline must perform at most 1 full-document parse", 1, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals("Entire proxy-save pipeline must perform 0 full-document parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
 
         println(
             "10k-rule benchmark: saveProxies=${saveProxiesMs}ms, prepareRuntimeYaml=${prepareMs}ms, YamlProxyGroupParser.parse=${parseGroupsMs}ms"

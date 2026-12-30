@@ -65,4 +65,16 @@ class ConnectionChainFormatTest {
             formatProcessLabel(ConnectionMetadata(), uidAppLabel = "")
         )
     }
+
+    @Test
+    fun sumConnectionTraffic_accumulatesDownloadAndUploadInSinglePass() {
+        assertEquals(0L to 0L, sumConnectionTraffic(emptyList()))
+
+        val entries = listOf(
+            com.clashflux.android.model.ConnectionItem(id = "1", download = 1_500L, upload = 500L) to "Chrome",
+            com.clashflux.android.model.ConnectionItem(id = "2", download = 2_500L, upload = 1_200L) to "Telegram",
+            com.clashflux.android.model.ConnectionItem(id = "3", download = 10_000_000_000L, upload = 3_000_000_000L) to ""
+        )
+        assertEquals(10_000_004_000L to 3_000_001_700L, sumConnectionTraffic(entries))
+    }
 }

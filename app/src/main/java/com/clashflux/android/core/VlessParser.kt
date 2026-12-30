@@ -41,10 +41,13 @@ object VlessParser {
 
     private val doubleEncodedParamRegex = Regex("""^[A-Za-z0-9_-]+=.*$""")
 
+    private fun startsWithNodeScheme(line: String): Boolean {
+        val trimmed = line.trimStart()
+        return trimmed.isNotEmpty() && schemes.any { trimmed.startsWith(it, ignoreCase = true) }
+    }
+
     fun isNodeUri(text: String): Boolean {
-        val trimmed = text.trim()
-        return schemes.any { trimmed.startsWith(it, ignoreCase = true) } ||
-            trimmed.lines().any { line -> schemes.any { line.trim().startsWith(it, ignoreCase = true) } }
+        return text.lineSequence().any { line -> startsWithNodeScheme(line) }
     }
 
     /**
@@ -136,7 +139,9 @@ object VlessParser {
 
     fun isClashYaml(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || isNodeUri(trimmed)) return false
+        if (trimmed.isEmpty()) return false
+        val firstNonBlankLine = trimmed.lineSequence().firstOrNull { it.isNotBlank() } ?: return false
+        if (startsWithNodeScheme(firstNonBlankLine)) return false
         val hasProxies = trimmed.contains("proxies:")
         val hasProviders = trimmed.contains("proxy-providers:")
         val hasGroups = trimmed.contains("proxy-groups:")

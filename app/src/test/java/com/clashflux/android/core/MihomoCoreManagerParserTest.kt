@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -250,5 +251,33 @@ class MihomoCoreManagerParserTest {
         assertEquals("08:09:10", formatClockTime("08:09:10", utc, acceptNumericEpoch = false))
         assertEquals("abcdef", formatClockTime("abcdefghij", utc, acceptNumericEpoch = false, fallbackTruncateLength = 6))
         assertNull(formatClockTime("   ", utc))
+    }
+
+    @Test
+    fun onNativeLogReceived_shortCircuitsWithoutSubscribersAndEmitsWhenCollected() = kotlinx.coroutines.runBlocking {
+        // Without subscribers, 5,000 log callbacks short-circuit immediately
+        repeat(5_000) { idx ->
+            MihomoCoreManager.onNativeLogReceived("""{"level":"info","payload":"ignored-$idx","time":"12:00:00"}""")
+        }
+
+        // With an active subscriber, valid log entries are parsed and delivered
+        val received = mutableListOf<com.clashflux.android.model.LogEntry>()
+        val subscribed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            MihomoCoreManager.logEvents.collect { entry ->
+                received.add(entry)
+                if (received.size >= 1) subscribed.complete(Unit)
+            }
+        }
+        try {
+            MihomoCoreManager.onNativeLogReceived("""{"level":"warning","payload":"delivered-log","time":"12:01:02"}""")
+            kotlinx.coroutines.withTimeout(2_000L) { subscribed.await() }
+            assertEquals(1, received.size)
+            assertEquals("WARN", received.single().type)
+            assertEquals("delivered-log", received.single().payload)
+            assertEquals("12:01:02", received.single().timeText)
+        } finally {
+            job.cancel()
+        }
     }
 }
