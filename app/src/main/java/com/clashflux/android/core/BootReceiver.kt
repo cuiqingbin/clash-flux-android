@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.util.Log
 import com.clashflux.android.data.SettingsRepository
+import com.clashflux.android.data.resolveActiveProfileConfig
 import com.clashflux.android.model.ConnectionStatus
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException

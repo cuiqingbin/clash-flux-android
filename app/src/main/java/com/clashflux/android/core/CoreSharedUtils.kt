@@ -1,7 +1,5 @@
 package com.clashflux.android.core
 
-import android.content.Context
-import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
 import java.io.File
 import java.time.Instant
@@ -102,12 +100,4 @@ internal suspend fun resolveActiveProfileConfig(
     val profilesDir = File(filesDir, "profiles")
     val fallbackFile = profilesDir.listFiles()?.firstOrNull { it.extension == "yaml" && it.length() > 0L }
     return fallbackFile?.let { null to it }
-}
-
-internal suspend fun resolveActiveProfileConfig(context: Context): Pair<String?, File>? {
-    val appContext = context.applicationContext
-    return resolveActiveProfileConfig(
-        filesDir = appContext.filesDir,
-        loadProfiles = { ProfileRepository.getInstance(appContext).loadProfiles() }
-    )
 }

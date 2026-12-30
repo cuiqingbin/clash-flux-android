@@ -22,7 +22,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,9 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
-import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
-import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.SearchField
 import androidx.compose.ui.res.painterResource
 
@@ -92,7 +89,12 @@ fun EditProxiesDialog(
         title = "编辑节点",
         subtitle = "$profileName (共 ${proxyItems.size} 个节点)",
         dismissEnabled = !isSaving,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        saveError = saveError,
+        saveLabel = "保存更改",
+        isSaving = isSaving,
+        saveEnabled = !isSaving,
+        onSave = { onSave(proxyItems.map { it.map }) }
     ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -242,51 +244,6 @@ fun EditProxiesDialog(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                if (!saveError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LiveStatusText(
-                        text = saveError,
-                        mode = LiveRegionMode.Assertive,
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                ResponsiveDialogActionBar {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !isSaving,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("取消")
-                    }
-
-                    Button(
-                        onClick = { onSave(proxyItems.map { it.map }) },
-                        enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        if (isSaving) {
-                            LiveProgressIndicator(
-                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
-                                modifier = Modifier.size(16.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中...")
-                        } else {
-                            Text("保存更改")
                         }
                     }
                 }

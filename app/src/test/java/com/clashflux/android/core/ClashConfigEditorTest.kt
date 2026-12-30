@@ -115,7 +115,7 @@ class ClashConfigEditorTest {
               - MATCH,PROXY
         """.trimIndent()
 
-        val runtime = ProfileRepository.prepareRuntimeYaml(source, bypassLan = true)
+        val runtime = ClashConfigEditor.prepareRuntimeYaml(source, bypassLan = true)
         val rules = ClashConfigEditor.parseRules(runtime)
         assertTrue(rules.any { it.type == "IP-CIDR" && it.payload == "192.168.0.0/16" && it.policy == "DIRECT" })
         assertTrue(rules.any { it.type == "GEOIP" && it.payload == "lan" && it.policy == "DIRECT" })

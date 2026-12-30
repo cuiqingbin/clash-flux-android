@@ -13,6 +13,7 @@ import android.util.Log
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.VpnRouteSnapshot
+import com.clashflux.android.data.resolveActiveProfileConfig
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
 import java.io.File

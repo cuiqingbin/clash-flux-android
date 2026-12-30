@@ -11,6 +11,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import com.clashflux.android.MainActivity
+import com.clashflux.android.data.resolveActiveProfileConfig
 import com.clashflux.android.model.ConnectionStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

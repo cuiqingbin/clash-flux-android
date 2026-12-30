@@ -165,6 +165,22 @@ fun ConnectionsScreen(
     var announcementNonce by remember { mutableIntStateOf(0) }
     val closedAllMessage = stringResource(R.string.status_connections_closed_all)
     val clearedLogsMessage = stringResource(R.string.status_logs_cleared)
+    val connectionsCountFlow = remember(connectionsFlow) {
+        connectionsFlow.map { it.size }.distinctUntilChanged()
+    }
+    val connectionsCountState = connectionsCountFlow.collectAsStateWithLifecycle(
+        initialValue = remember(connectionsFlow) { currentListSize(connectionsFlow) }
+    )
+    val liveLogsCountFlow = remember(logsFlow) {
+        logsFlow.map { it.size }.distinctUntilChanged()
+    }
+    val liveLogsCountState = liveLogsCountFlow.collectAsStateWithLifecycle(
+        initialValue = remember(logsFlow) { currentListSize(logsFlow) }
+    )
+    val connectionsCountProvider: () -> Int = { connectionsCountState.value }
+    val logsCountProvider: () -> Int = {
+        if (isLogPaused) pausedLogsSnapshot.size else liveLogsCountState.value
+    }
     LaunchedEffect(announcementNonce) {
         if (actionAnnouncement != null) {
             delay(3000L)
@@ -188,10 +204,8 @@ fun ConnectionsScreen(
                         modifier = Modifier.semanticHeading()
                     )
                     ConnectionsSubtitleText(
-                        connectionsFlow = connectionsFlow,
-                        logsFlow = logsFlow,
-                        isLogPaused = isLogPaused,
-                        pausedLogsCount = pausedLogsSnapshot.size
+                        connectionsCount = connectionsCountProvider,
+                        logsCount = logsCountProvider
                     )
                 }
             },
@@ -257,10 +271,8 @@ fun ConnectionsScreen(
 
         ConnectionsTabBar(
             activeTab = activeTab,
-            connectionsFlow = connectionsFlow,
-            logsFlow = logsFlow,
-            isLogPaused = isLogPaused,
-            pausedLogsCount = pausedLogsSnapshot.size,
+            connectionsCount = connectionsCountProvider,
+            logsCount = logsCountProvider,
             onSelectTab = selectTab
         )
 
@@ -288,53 +300,26 @@ fun ConnectionsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = ClashFluxTheme.colors.mutedText
                 )
-                ResponsiveChipGroup(
-                    horizontalSpacing = 6.dp,
-                    verticalSpacing = 4.dp,
-                    selectableGroup = true
-                ) {
-                    SettingsRepository.VALID_LOG_LEVELS.forEach { level ->
-                        val active = currentLogLevel.equals(level, ignoreCase = true)
-                        AccessibleFilterChip(
-                            selected = active,
-                            onClick = { onLogLevelChange(level) },
-                            label = {
-                                Text(
-                                    text = level.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
+                LogFilterChipGroup(
+                    options = remember {
+                        SettingsRepository.VALID_LOG_LEVELS.map { it to it.uppercase() }
+                    },
+                    isSelected = { level -> currentLogLevel.equals(level, ignoreCase = true) },
+                    onSelect = onLogLevelChange
+                )
+                LogFilterChipGroup(
+                    options = remember {
+                        listOf(
+                            "ALL" to "全部",
+                            "INFO" to "INFO",
+                            "DEBUG" to "DEBUG",
+                            "WARN" to "WARN",
+                            "ERROR" to "ERROR"
                         )
-                    }
-                }
-                ResponsiveChipGroup(
-                    horizontalSpacing = 6.dp,
-                    verticalSpacing = 4.dp,
-                    selectableGroup = true
-                ) {
-                    val levels = listOf(
-                        "ALL" to "全部",
-                        "INFO" to "INFO",
-                        "DEBUG" to "DEBUG",
-                        "WARN" to "WARN",
-                        "ERROR" to "ERROR"
-                    )
-                    levels.forEach { (key, label) ->
-                        val active = selectedLogLevel == key
-                        AccessibleFilterChip(
-                            selected = active,
-                            onClick = { selectedLogLevel = key },
-                            label = {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        )
-                    }
-                }
+                    },
+                    isSelected = { key -> selectedLogLevel == key },
+                    onSelect = { selectedLogLevel = it }
+                )
             }
         }
 
@@ -364,30 +349,40 @@ fun ConnectionsScreen(
 }
 
 @Composable
-private fun ConnectionsSubtitleText(
-    connectionsFlow: StateFlow<List<ConnectionItem>>,
-    logsFlow: StateFlow<List<LogEntry>>,
-    isLogPaused: Boolean,
-    pausedLogsCount: Int
+private fun LogFilterChipGroup(
+    options: List<Pair<String, String>>,
+    isSelected: (String) -> Boolean,
+    onSelect: (String) -> Unit
 ) {
-    val connectionsCountFlow = remember(connectionsFlow) {
-        connectionsFlow.map { it.size }.distinctUntilChanged()
-    }
-    val initialConnectionsCount = remember(connectionsFlow) { currentListSize(connectionsFlow) }
-    val connectionsCount by connectionsCountFlow.collectAsStateWithLifecycle(
-        initialValue = initialConnectionsCount
-    )
-    val logsCount = if (isLogPaused) {
-        pausedLogsCount
-    } else {
-        val logsCountFlow = remember(logsFlow) {
-            logsFlow.map { it.size }.distinctUntilChanged()
+    ResponsiveChipGroup(
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 4.dp,
+        selectableGroup = true
+    ) {
+        options.forEach { (key, label) ->
+            val active = isSelected(key)
+            AccessibleFilterChip(
+                selected = active,
+                onClick = { onSelect(key) },
+                label = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            )
         }
-        val initialLogsCount = remember(logsFlow) { currentListSize(logsFlow) }
-        logsCountFlow.collectAsStateWithLifecycle(initialValue = initialLogsCount).value
     }
+}
+
+@Composable
+private fun ConnectionsSubtitleText(
+    connectionsCount: () -> Int,
+    logsCount: () -> Int
+) {
     Text(
-        text = "活动连接: $connectionsCount 个 · 内核日志: $logsCount 条",
+        text = "活动连接: ${connectionsCount()} 个 · 内核日志: ${logsCount()} 条",
         style = MaterialTheme.typography.bodySmall,
         color = ClashFluxTheme.colors.mutedText
     )
@@ -396,28 +391,10 @@ private fun ConnectionsSubtitleText(
 @Composable
 private fun ConnectionsTabBar(
     activeTab: Int,
-    connectionsFlow: StateFlow<List<ConnectionItem>>,
-    logsFlow: StateFlow<List<LogEntry>>,
-    isLogPaused: Boolean,
-    pausedLogsCount: Int,
+    connectionsCount: () -> Int,
+    logsCount: () -> Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val connectionsCountFlow = remember(connectionsFlow) {
-        connectionsFlow.map { it.size }.distinctUntilChanged()
-    }
-    val initialConnectionsCount = remember(connectionsFlow) { currentListSize(connectionsFlow) }
-    val connectionsCount by connectionsCountFlow.collectAsStateWithLifecycle(
-        initialValue = initialConnectionsCount
-    )
-    val logsCount = if (isLogPaused) {
-        pausedLogsCount
-    } else {
-        val logsCountFlow = remember(logsFlow) {
-            logsFlow.map { it.size }.distinctUntilChanged()
-        }
-        val initialLogsCount = remember(logsFlow) { currentListSize(logsFlow) }
-        logsCountFlow.collectAsStateWithLifecycle(initialValue = initialLogsCount).value
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -428,8 +405,8 @@ private fun ConnectionsTabBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         val tabs = listOf(
-            "连接记录 ($connectionsCount)",
-            "实时日志 ($logsCount)"
+            "连接记录 (${connectionsCount()})",
+            "实时日志 (${logsCount()})"
         )
         tabs.forEachIndexed { index, title ->
             val isSelected = activeTab == index
