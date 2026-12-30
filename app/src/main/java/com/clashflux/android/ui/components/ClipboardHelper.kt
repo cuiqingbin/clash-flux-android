@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.components
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -10,6 +11,7 @@ import android.widget.Toast
 
 internal const val EXTRA_IS_SENSITIVE_COMPAT = "android.content.extra.IS_SENSITIVE"
 
+@SuppressLint("InlinedApi")
 internal fun sensitiveClipExtraKey(sdkInt: Int = Build.VERSION.SDK_INT): String {
     return if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
         ClipDescription.EXTRA_IS_SENSITIVE
