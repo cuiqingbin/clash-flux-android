@@ -106,7 +106,7 @@ internal class AndroidMainRuntimeEnvironment(
     }
 
     override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
-        return runCatching { Bridge.nativePatchSelector(groupName, nodeName) }.getOrDefault(false)
+        return MihomoCoreManager.patchSelector(groupName, nodeName)
     }
 
     override suspend fun queryLiveProxies() = MihomoControllerClient.getProxies()

@@ -36,13 +36,11 @@
     <string name="cd_proxy_group_test_delay">测试策略组 %1$s 延迟</string>
     <string name="cd_proxy_group_expand">展开策略组 %1$s</string>
     <string name="cd_proxy_group_collapse">折叠策略组 %1$s</string>
-    <string name="cd_node_selected">当前已选中</string>
     <string name="cd_proxy_node_select">选择节点 %1$s</string>
     <string name="cd_proxy_node_more_options">节点 %1$s 更多选项</string>
     <string name="cd_proxy_node_test_delay">测试节点 %1$s 延迟</string>
 
     <!-- 订阅配置与编辑器 -->
-    <string name="cd_profile_active">配置 %1$s 当前已启用</string>
     <string name="cd_profile_select">选择配置 %1$s</string>
     <string name="cd_profile_update">更新配置 %1$s</string>
     <string name="cd_profile_more_options">配置 %1$s 更多选项</string>

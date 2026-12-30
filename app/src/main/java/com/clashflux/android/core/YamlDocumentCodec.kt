@@ -51,14 +51,13 @@ internal object YamlDocumentCodec {
         val lines: List<String>
     )
 
-    fun createSafeYaml(): Yaml {
-        val loaderOptions = LoaderOptions().apply {
-            maxAliasesForCollections = MAX_YAML_ALIASES
-            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
-            codePointLimit = MAX_YAML_CODE_POINTS
-        }
-        return Yaml(SafeConstructor(loaderOptions))
+    private fun createLoaderOptions(): LoaderOptions = LoaderOptions().apply {
+        maxAliasesForCollections = MAX_YAML_ALIASES
+        nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+        codePointLimit = MAX_YAML_CODE_POINTS
     }
+
+    fun createSafeYaml(): Yaml = Yaml(SafeConstructor(createLoaderOptions()))
 
     private fun createDumperYaml(): Yaml {
         val dumperOptions = DumperOptions().apply {
@@ -70,12 +69,7 @@ internal object YamlDocumentCodec {
             splitLines = false
             width = 4096
         }
-        val loaderOptions = LoaderOptions().apply {
-            maxAliasesForCollections = MAX_YAML_ALIASES
-            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
-            codePointLimit = MAX_YAML_CODE_POINTS
-        }
-        return Yaml(SafeConstructor(loaderOptions), Representer(dumperOptions), dumperOptions)
+        return Yaml(SafeConstructor(createLoaderOptions()), Representer(dumperOptions), dumperOptions)
     }
 
     fun sanitizeYaml(yamlContent: String): String {
@@ -142,10 +136,6 @@ internal object YamlDocumentCodec {
                         }
                     }
 
-                    is MappingEndEvent -> {
-                        depth = (depth - 1).coerceAtLeast(0)
-                    }
-
                     is SequenceStartEvent -> {
                         if (!rootEventChecked) {
                             rootEventChecked = true
@@ -159,7 +149,7 @@ internal object YamlDocumentCodec {
                         }
                     }
 
-                    is SequenceEndEvent -> {
+                    is MappingEndEvent, is SequenceEndEvent -> {
                         depth = (depth - 1).coerceAtLeast(0)
                     }
 
@@ -209,13 +199,11 @@ internal object YamlDocumentCodec {
         return null
     }
 
-    fun dumpYamlSection(sectionKey: String, value: Any): String {
-        return createDumperYaml().dump(linkedMapOf(sectionKey to value)).trimEnd()
-    }
+    fun dumpYamlSection(sectionKey: String, value: Any): String =
+        createDumperYaml().dump(linkedMapOf(sectionKey to value)).trimEnd()
 
-    fun dumpYamlMap(root: Map<String, Any?>): String {
-        return createDumperYaml().dump(root).trimEnd()
-    }
+    fun dumpYamlMap(root: Map<String, Any?>): String =
+        createDumperYaml().dump(root).trimEnd()
 
     fun stripLeadingYamlNodeProperties(text: String): String {
         var rest = text.trimStart()
@@ -257,9 +245,7 @@ internal object YamlDocumentCodec {
         return sanitizedYaml.lineSequence().any { extractTopLevelKey(it) != null }
     }
 
-    fun extractTopLevelKey(line: String): String? {
-        return extractTopLevelKeyAndRest(line)?.first
-    }
+    fun extractTopLevelKey(line: String): String? = extractTopLevelKeyAndRest(line)?.first
 
     fun extractTopLevelKeyAndRest(line: String): Pair<String, String>? {
         if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') return null
