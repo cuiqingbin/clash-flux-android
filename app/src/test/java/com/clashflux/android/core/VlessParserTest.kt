@@ -228,4 +228,35 @@ class VlessParserTest {
         assertEquals(1088, socksPlain["port"])
         assertFalse(socksPlain.containsKey("username"))
     }
+
+    @Test
+    fun `isNodeUri and isClashYaml handle large yaml leading comments and misleading node remarks`() {
+        val largeYaml = buildString(100_000) {
+            appendLine("mixed-port: 7892")
+            appendLine("proxies:")
+            appendLine("  - name: Node1")
+            appendLine("    type: ss")
+            appendLine("    server: 1.1.1.1")
+            appendLine("    port: 443")
+            appendLine("    cipher: aes-128-gcm")
+            appendLine("    password: pwd")
+            appendLine("rules:")
+            repeat(5_000) { appendLine("  - DOMAIN-SUFFIX,site$it.example.com,DIRECT") }
+        }
+        assertFalse(VlessParser.isNodeUri(largeYaml))
+        assertTrue(VlessParser.isClashYaml(largeYaml))
+
+        val commentedNodeList = """
+            # subscription header
+            
+            vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#Node1
+        """.trimIndent()
+        assertTrue(VlessParser.isNodeUri(commentedNodeList))
+        assertFalse(VlessParser.isClashYaml(commentedNodeList))
+
+        val misleadingRemarkUri =
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#proxies:server:port"
+        assertTrue(VlessParser.isNodeUri(misleadingRemarkUri))
+        assertFalse(VlessParser.isClashYaml(misleadingRemarkUri))
+    }
 }

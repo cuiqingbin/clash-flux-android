@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.LiveStreamPauseButton
@@ -37,13 +39,56 @@ import com.clashflux.android.ui.components.TrafficProportionBar
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
 import com.clashflux.android.ui.components.WarningBanner
+import com.clashflux.android.ui.components.calculatePeakSpeedBytes
 import com.clashflux.android.ui.components.semanticHeading
+import com.clashflux.android.ui.main.TelemetrySnapshot
 import java.util.Locale
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.clashflux.android.R
+import kotlinx.coroutines.flow.StateFlow
+
+@Composable
+internal fun TrafficTelemetryCard(
+    currentSpeedFlow: StateFlow<TrafficStats>,
+    sessionTrafficFlow: StateFlow<TrafficStats>,
+    totalTrafficFlow: StateFlow<TrafficStats>,
+    speedHistoryFlow: StateFlow<List<TrafficStats>>,
+    isTelemetryPaused: Boolean = false,
+    pausedTelemetrySnapshot: TelemetrySnapshot? = null,
+    onToggleTelemetryPaused: (() -> Unit)? = null
+) {
+    val displayedSpeed = if (isTelemetryPaused && pausedTelemetrySnapshot != null) {
+        pausedTelemetrySnapshot.currentSpeed
+    } else {
+        currentSpeedFlow.collectAsStateWithLifecycle().value
+    }
+    val displayedSessionTraffic = if (isTelemetryPaused && pausedTelemetrySnapshot != null) {
+        pausedTelemetrySnapshot.sessionTraffic
+    } else {
+        sessionTrafficFlow.collectAsStateWithLifecycle().value
+    }
+    val displayedTotalTraffic = if (isTelemetryPaused && pausedTelemetrySnapshot != null) {
+        pausedTelemetrySnapshot.totalTraffic
+    } else {
+        totalTrafficFlow.collectAsStateWithLifecycle().value
+    }
+    val displayedSpeedHistory = if (isTelemetryPaused && pausedTelemetrySnapshot != null) {
+        pausedTelemetrySnapshot.speedHistory
+    } else {
+        speedHistoryFlow.collectAsStateWithLifecycle().value
+    }
+    TrafficTelemetryCard(
+        currentSpeed = displayedSpeed,
+        sessionTraffic = displayedSessionTraffic,
+        totalTraffic = displayedTotalTraffic,
+        speedHistory = displayedSpeedHistory,
+        isTelemetryPaused = isTelemetryPaused,
+        onToggleTelemetryPaused = onToggleTelemetryPaused
+    )
+}
 
 @Composable
 internal fun TrafficTelemetryCard(
@@ -54,7 +99,7 @@ internal fun TrafficTelemetryCard(
     isTelemetryPaused: Boolean = false,
     onToggleTelemetryPaused: (() -> Unit)? = null
 ) {
-    val peakSpeed = (speedHistory.maxOfOrNull { maxOf(it.down, it.up) } ?: 0L)
+    val peakSpeed = remember(speedHistory) { calculatePeakSpeedBytes(speedHistory) }
     val sessionTotal = sessionTraffic.totalBytes()
     val historicalTotal = maxOf(totalTraffic.totalBytes(), sessionTotal)
     val extendedColors = ClashFluxTheme.colors
@@ -187,7 +232,8 @@ internal fun TrafficTelemetryCard(
 
         VergeWaveSpeedChart(
             history = speedHistory,
-            height = 56.dp
+            height = 56.dp,
+            peakSpeedBytes = peakSpeed
         )
 
         Spacer(modifier = Modifier.height(10.dp))

@@ -352,25 +352,58 @@ class ProfileRepository @JvmOverloads internal constructor(
     }
 
     override suspend fun restoreProfileBackup(profileId: String): Result<Profile> = withContext(Dispatchers.IO) {
-        storageMutex.withLock {
-            runSuspendCatching {
-                val profile = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                    .find { it.id == profileId }
-                    ?: throw IllegalStateException("未找到该配置")
-                val target = File(profile.filePath)
-                val bak = backupFileFor(target)
-                if (!bak.exists() || bak.length() == 0L) {
-                    throw IllegalStateException("暂无可恢复的备份文件")
+        runSuspendCatching {
+            var attempt = 0
+            while (true) {
+                // 阶段一：短持有 storageMutex，定位备份并记录快照指纹
+                val (bak, expectedFingerprint) = storageMutex.withLock {
+                    val profile = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                        .find { it.id == profileId }
+                        ?: throw IllegalStateException("未找到该配置")
+                    val target = File(profile.filePath)
+                    val backupFile = backupFileFor(target)
+                    if (!backupFile.exists() || backupFile.length() == 0L) {
+                        throw IllegalStateException("暂无可恢复的备份文件")
+                    }
+                    backupFile to (backupFile.lastModified() to backupFile.length())
                 }
+
+                // 阶段二：锁外读取、净化并流式校验备份内容，避免阻塞并发配置读写
                 val backupYaml = ClashConfigEditor.sanitizeYaml(bak.readText())
                 val syntaxErr = ClashConfigEditor.validateYamlSyntax(backupYaml)
                 if (syntaxErr != null) {
                     throw IllegalStateException("备份文件校验失败: $syntaxErr")
                 }
-                writeTextAtomic(target, backupYaml)
-                runSuspendCatching { bak.delete() }
-                profile
+
+                // 阶段三：再次短持有 storageMutex，校验指纹未变化后原子恢复并清理备份
+                val committed = storageMutex.withLock {
+                    val latestProfile = readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                        .find { it.id == profileId }
+                        ?: throw IllegalStateException("未找到该配置")
+                    val latestTarget = File(latestProfile.filePath)
+                    val latestBak = backupFileFor(latestTarget)
+                    if (!latestBak.exists() || latestBak.length() == 0L) {
+                        throw IllegalStateException("暂无可恢复的备份文件")
+                    }
+                    val currentFingerprint = latestBak.lastModified() to latestBak.length()
+                    if (latestBak.absolutePath != bak.absolutePath || currentFingerprint != expectedFingerprint) {
+                        null
+                    } else {
+                        writeTextAtomic(latestTarget, backupYaml)
+                        runSuspendCatching { latestBak.delete() }
+                        latestProfile
+                    }
+                }
+                if (committed != null) {
+                    return@runSuspendCatching committed
+                }
+                if (attempt >= 1) {
+                    throw IllegalStateException("备份文件在校验期间被并发修改，请重试")
+                }
+                attempt++
             }
+            @Suppress("UNREACHABLE_CODE")
+            error("Unreachable")
         }
     }
 
@@ -812,13 +845,13 @@ class ProfileRepository @JvmOverloads internal constructor(
             httpPort: Int = SettingsRepository.DEFAULT_HTTP_PORT,
             socksPort: Int = SettingsRepository.DEFAULT_SOCKS_PORT
         ): String {
-            val mobileCompatible = ClashConfigEditor.ensureMobileRuntimeDefaults(
-                yamlContent = rawProfileYaml,
+            return ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = rawProfileYaml,
+                bypassLan = bypassLan,
                 mixedPort = mixedPort,
                 httpPort = httpPort,
                 socksPort = socksPort
             )
-            return ClashConfigEditor.prepareRuntimeRules(mobileCompatible, bypassLan = bypassLan)
         }
     }
 }

@@ -38,9 +38,69 @@ import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.semanticHeading
+import com.clashflux.android.ui.main.TelemetrySnapshot
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.painterResource
 import com.clashflux.android.R
+import kotlinx.coroutines.flow.StateFlow
+
+@Composable
+fun DashboardScreen(
+    status: ConnectionStatus,
+    currentSpeedFlow: StateFlow<TrafficStats>,
+    speedHistoryFlow: StateFlow<List<TrafficStats>>,
+    sessionTrafficFlow: StateFlow<TrafficStats>,
+    totalTrafficFlow: StateFlow<TrafficStats>,
+    connectedDurationSecondsFlow: StateFlow<Long>,
+    selectedMode: ProxyMode,
+    currentProfileName: String,
+    currentNodeName: String,
+    onToggleConnection: () -> Unit,
+    onModeSelected: (ProxyMode) -> Unit,
+    onNavigateToProxies: () -> Unit,
+    onNavigateToProfiles: () -> Unit,
+    modifier: Modifier = Modifier,
+    currentNodeDelay: Int = -1,
+    isTelemetryPaused: Boolean = false,
+    pausedTelemetrySnapshot: TelemetrySnapshot? = null,
+    onToggleTelemetryPaused: (() -> Unit)? = null
+) {
+    DashboardScreenLayout(
+        status = status,
+        selectedMode = selectedMode,
+        currentProfileName = currentProfileName,
+        currentNodeName = currentNodeName,
+        onToggleConnection = onToggleConnection,
+        onModeSelected = onModeSelected,
+        onNavigateToProxies = onNavigateToProxies,
+        onNavigateToProfiles = onNavigateToProfiles,
+        modifier = modifier,
+        currentNodeDelay = currentNodeDelay,
+        heroCard = { isConnected, isConnecting ->
+            HeroConnectionCard(
+                status = status,
+                isConnected = isConnected,
+                isConnecting = isConnecting,
+                currentProfileName = currentProfileName,
+                currentNodeName = currentNodeName,
+                onToggleConnection = onToggleConnection,
+                onNavigateToProxies = onNavigateToProxies,
+                connectedDurationSecondsFlow = connectedDurationSecondsFlow
+            )
+        },
+        telemetryCard = {
+            TrafficTelemetryCard(
+                currentSpeedFlow = currentSpeedFlow,
+                sessionTrafficFlow = sessionTrafficFlow,
+                totalTrafficFlow = totalTrafficFlow,
+                speedHistoryFlow = speedHistoryFlow,
+                isTelemetryPaused = isTelemetryPaused,
+                pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                onToggleTelemetryPaused = onToggleTelemetryPaused
+            )
+        }
+    )
+}
 
 @Composable
 fun DashboardScreen(
@@ -62,6 +122,57 @@ fun DashboardScreen(
     isTelemetryPaused: Boolean = false,
     onToggleTelemetryPaused: (() -> Unit)? = null
 ) {
+    DashboardScreenLayout(
+        status = status,
+        selectedMode = selectedMode,
+        currentProfileName = currentProfileName,
+        currentNodeName = currentNodeName,
+        onToggleConnection = onToggleConnection,
+        onModeSelected = onModeSelected,
+        onNavigateToProxies = onNavigateToProxies,
+        onNavigateToProfiles = onNavigateToProfiles,
+        modifier = modifier,
+        currentNodeDelay = currentNodeDelay,
+        heroCard = { isConnected, isConnecting ->
+            HeroConnectionCard(
+                status = status,
+                isConnected = isConnected,
+                isConnecting = isConnecting,
+                currentProfileName = currentProfileName,
+                currentNodeName = currentNodeName,
+                connectedDurationSeconds = connectedDurationSeconds,
+                onToggleConnection = onToggleConnection,
+                onNavigateToProxies = onNavigateToProxies
+            )
+        },
+        telemetryCard = {
+            TrafficTelemetryCard(
+                currentSpeed = currentSpeed,
+                sessionTraffic = sessionTraffic,
+                totalTraffic = totalTraffic,
+                speedHistory = speedHistory,
+                isTelemetryPaused = isTelemetryPaused,
+                onToggleTelemetryPaused = onToggleTelemetryPaused
+            )
+        }
+    )
+}
+
+@Composable
+private fun DashboardScreenLayout(
+    status: ConnectionStatus,
+    selectedMode: ProxyMode,
+    currentProfileName: String,
+    currentNodeName: String,
+    onToggleConnection: () -> Unit,
+    onModeSelected: (ProxyMode) -> Unit,
+    onNavigateToProxies: () -> Unit,
+    onNavigateToProfiles: () -> Unit,
+    modifier: Modifier,
+    currentNodeDelay: Int,
+    heroCard: @Composable (isConnected: Boolean, isConnecting: Boolean) -> Unit,
+    telemetryCard: @Composable () -> Unit
+) {
     val scrollState = rememberScrollState()
     val isConnected = status == ConnectionStatus.Connected
     val isConnecting = status == ConnectionStatus.Connecting || status == ConnectionStatus.Disconnecting
@@ -75,16 +186,7 @@ fun DashboardScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        HeroConnectionCard(
-            status = status,
-            isConnected = isConnected,
-            isConnecting = isConnecting,
-            currentProfileName = currentProfileName,
-            currentNodeName = currentNodeName,
-            connectedDurationSeconds = connectedDurationSeconds,
-            onToggleConnection = onToggleConnection,
-            onNavigateToProxies = onNavigateToProxies
-        )
+        heroCard(isConnected, isConnecting)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val isLargeFont = LocalDensity.current.fontScale >= 1.5f
@@ -145,14 +247,7 @@ fun DashboardScreen(
             )
         }
 
-        TrafficTelemetryCard(
-            currentSpeed = currentSpeed,
-            sessionTraffic = sessionTraffic,
-            totalTraffic = totalTraffic,
-            speedHistory = speedHistory,
-            isTelemetryPaused = isTelemetryPaused,
-            onToggleTelemetryPaused = onToggleTelemetryPaused
-        )
+        telemetryCard()
 
         val stackShortcuts = LocalDensity.current.fontScale >= 1.5f
         val profileShortcut: @Composable (Modifier) -> Unit = { cardModifier ->

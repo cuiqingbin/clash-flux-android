@@ -32,15 +32,48 @@ import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.ValidatedTextField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
+
+private const val RULE_FILTER_DEBOUNCE_MS = 150L
+
+internal fun filterRules(rules: List<ClashRule>, filterText: String): List<ClashRule> {
+    if (filterText.isBlank()) return rules
+    val query = filterText.trim()
+    return rules.filter {
+        it.payload.contains(query, ignoreCase = true) ||
+            it.type.contains(query, ignoreCase = true) ||
+            it.policy.contains(query, ignoreCase = true)
+    }
+}
+
+internal fun sanitizeAdvancedEditorText(rawText: String): String {
+    var hasDisallowedControl = false
+    for (i in 0 until rawText.length) {
+        val ch = rawText[i]
+        if (ch < ' ' && ch != '\n' && ch != '\r' && ch != '\t') {
+            hasDisallowedControl = true
+            break
+        }
+    }
+    if (!hasDisallowedControl) return rawText
+    val sb = StringBuilder(rawText.length)
+    for (i in 0 until rawText.length) {
+        val ch = rawText[i]
+        if (ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t') {
+            sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
 
 internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
     rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
 
 internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> =
-    rawText.lines().mapNotNull { ClashRule.fromLine(it) }
+    sanitizeAdvancedEditorText(rawText).lineSequence().mapNotNull { ClashRule.fromLine(it) }.toList()
 
 private val RULE_TYPES = listOf(
     "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
@@ -92,14 +125,22 @@ fun EditRulesDialog(
     val isCompactHeightOrLargeFont = with(density) { containerSize.height.toDp() < 640.dp } ||
         density.fontScale >= 1.5f
 
-    val filteredRules = remember(rules, filterText) {
-        if (filterText.isBlank()) rules
-        else {
-            val query = filterText.trim().lowercase()
-            rules.filter {
-                it.payload.lowercase().contains(query) ||
-                it.type.lowercase().contains(query) ||
-                it.policy.lowercase().contains(query)
+    var lastFilteredRulesRef by remember { mutableStateOf(rules) }
+    val filteredRules by produceState(
+        initialValue = rules,
+        key1 = rules,
+        key2 = filterText
+    ) {
+        val rulesChanged = lastFilteredRulesRef !== rules
+        lastFilteredRulesRef = rules
+        if (filterText.isBlank()) {
+            value = rules
+        } else {
+            if (!rulesChanged) {
+                delay(RULE_FILTER_DEBOUNCE_MS)
+            }
+            value = withContext(Dispatchers.Default) {
+                filterRules(rules, filterText)
             }
         }
     }
@@ -175,7 +216,7 @@ fun EditRulesDialog(
                             OutlinedTextField(
                                 value = rawTextRules,
                                 onValueChange = { input ->
-                                    rawTextRules = input.filter { ch -> ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t' }
+                                    rawTextRules = input
                                 },
                                 label = { Text("高级规则文本") },
                                 modifier = Modifier

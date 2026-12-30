@@ -86,6 +86,7 @@ internal class MainViewModelDelegate(
     }
 
     fun setConnectionsMonitoringActive(active: Boolean) = coordinator.setConnectionsMonitoringActive(active)
+    fun setLogsMonitoringActive(active: Boolean) = coordinator.setLogsMonitoringActive(active)
     fun setConnectionsPaused(paused: Boolean) = coordinator.setConnectionsPaused(paused)
     fun toggleConnectionsPaused() = coordinator.toggleConnectionsPaused()
     fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) =
@@ -348,6 +349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hasPendingVpnRestart = delegate.hasPendingVpnRestart
 
     fun setConnectionsMonitoringActive(active: Boolean) = delegate.setConnectionsMonitoringActive(active)
+    fun setLogsMonitoringActive(active: Boolean) = delegate.setLogsMonitoringActive(active)
     fun setConnectionsPaused(paused: Boolean) = delegate.setConnectionsPaused(paused)
     fun toggleConnectionsPaused() = delegate.toggleConnectionsPaused()
     fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) =

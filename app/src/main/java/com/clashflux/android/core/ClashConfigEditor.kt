@@ -1,6 +1,7 @@
 package com.clashflux.android.core
 
 import com.clashflux.android.model.ClashRule
+import java.io.StringReader
 import java.net.InetAddress
 import java.net.URI
 import java.security.MessageDigest
@@ -12,6 +13,13 @@ import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.events.AliasEvent
+import org.yaml.snakeyaml.events.DocumentStartEvent
+import org.yaml.snakeyaml.events.MappingEndEvent
+import org.yaml.snakeyaml.events.MappingStartEvent
+import org.yaml.snakeyaml.events.ScalarEvent
+import org.yaml.snakeyaml.events.SequenceEndEvent
+import org.yaml.snakeyaml.events.SequenceStartEvent
 import org.yaml.snakeyaml.representer.Representer
 
 object ClashConfigEditor {
@@ -114,24 +122,158 @@ object ClashConfigEditor {
         return Yaml(SafeConstructor(loaderOptions), Representer(dumperOptions), dumperOptions)
     }
 
+    private val safeYamlTags = setOf(
+        "!",
+        "tag:yaml.org,2002:str",
+        "tag:yaml.org,2002:int",
+        "tag:yaml.org,2002:float",
+        "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:null",
+        "tag:yaml.org,2002:seq",
+        "tag:yaml.org,2002:map",
+        "tag:yaml.org,2002:set",
+        "tag:yaml.org,2002:omap",
+        "tag:yaml.org,2002:pairs",
+        "tag:yaml.org,2002:binary",
+        "tag:yaml.org,2002:timestamp",
+        "tag:yaml.org,2002:merge"
+    )
+
     fun sanitizeYaml(yamlContent: String): String {
-        return yamlContent.filter { ch -> ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t' }
+        var hasDisallowedControl = false
+        for (i in 0 until yamlContent.length) {
+            val ch = yamlContent[i]
+            if (ch < ' ' && ch != '\n' && ch != '\r' && ch != '\t') {
+                hasDisallowedControl = true
+                break
+            }
+        }
+        if (!hasDisallowedControl) return yamlContent
+        val sb = StringBuilder(yamlContent.length)
+        for (i in 0 until yamlContent.length) {
+            val ch = yamlContent[i]
+            if (ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t') {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     /**
-     * Validates that [yamlContent] parses into a non-empty YAML mapping using SnakeYAML's [SafeConstructor].
+     * Validates that [yamlContent] is a single-document YAML mapping using SnakeYAML's streaming
+     * [Yaml.parse] event iterator with equivalent safety limits (nesting depth, alias count,
+     * defined aliases, and standard YAML safe tag allowlist) without constructing a full JVM AST.
      * Returns `null` when valid, or a descriptive error message otherwise.
      */
     fun validateYamlSyntax(yamlContent: String): String? {
         val sanitized = sanitizeYaml(yamlContent).trim()
         if (sanitized.isEmpty()) return "配置内容不能为空"
+        return validateYamlEvents(sanitized)
+    }
+
+    internal fun validateYamlSectionSyntax(sectionYaml: String): String? {
+        val trimmed = sectionYaml.trim()
+        if (trimmed.isEmpty()) return "配置内容不能为空"
+        return validateYamlEvents(trimmed)
+    }
+
+    private fun validateYamlEvents(sanitized: String): String? {
         return try {
-            fullDocumentParseCount.incrementAndGet()
-            val loaded = createSafeYaml().load<Any>(sanitized)
-            if (loaded is Map<*, *>) null else "根节点必须为 YAML 键值映射"
+            val events = createSafeYaml().parse(StringReader(sanitized))
+            var documentCount = 0
+            var rootEventChecked = false
+            var rootIsMapping = false
+            var depth = 0
+            var aliasCount = 0
+            val definedAnchors = hashSetOf<String>()
+
+            for (event in events) {
+                when (event) {
+                    is DocumentStartEvent -> {
+                        documentCount++
+                        if (documentCount > 1) {
+                            return "YAML 语法错误: 不支持多文档 YAML"
+                        }
+                    }
+
+                    is MappingStartEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = true
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                        depth++
+                        if (depth > MAX_YAML_NESTING_DEPTH) {
+                            return "YAML 语法错误: 嵌套深度超过限制 ($MAX_YAML_NESTING_DEPTH)"
+                        }
+                    }
+
+                    is MappingEndEvent -> {
+                        depth = (depth - 1).coerceAtLeast(0)
+                    }
+
+                    is SequenceStartEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                        depth++
+                        if (depth > MAX_YAML_NESTING_DEPTH) {
+                            return "YAML 语法错误: 嵌套深度超过限制 ($MAX_YAML_NESTING_DEPTH)"
+                        }
+                    }
+
+                    is SequenceEndEvent -> {
+                        depth = (depth - 1).coerceAtLeast(0)
+                    }
+
+                    is ScalarEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                    }
+
+                    is AliasEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        aliasCount++
+                        if (aliasCount > MAX_YAML_ALIASES) {
+                            return "YAML 语法错误: 别名引用数量超过限制 ($MAX_YAML_ALIASES)"
+                        }
+                        val aliasName = event.anchor
+                        if (aliasName == null || aliasName !in definedAnchors) {
+                            return "YAML 语法错误: 存在未定义的别名引用 *${aliasName.orEmpty()}"
+                        }
+                    }
+                }
+            }
+
+            if (documentCount == 0 || !rootEventChecked) {
+                return "配置内容不能为空"
+            }
+            if (!rootIsMapping) {
+                return "根节点必须为 YAML 键值映射"
+            }
+            null
         } catch (e: Exception) {
             "YAML 语法错误: ${e.message ?: "格式无效"}"
         }
+    }
+
+    private fun validateEventTag(tag: String?): String? {
+        if (tag.isNullOrEmpty()) return null
+        if (tag !in safeYamlTags) {
+            return "YAML 语法错误: 不允许使用非标准标签 $tag"
+        }
+        return null
     }
 
     /**
@@ -272,24 +414,62 @@ object ClashConfigEditor {
     ): String {
         val sanitized = sanitizeYaml(yamlContent)
         if (sanitized.isBlank()) return sanitized
+        return prepareRuntimeYamlSanitized(
+            sanitized = sanitized,
+            bypassLan = false,
+            applyRuntimeRules = false,
+            mixedPort = mixedPort,
+            httpPort = httpPort,
+            socksPort = socksPort
+        )
+    }
 
+    internal fun prepareRuntimeYaml(
+        rawProfileYaml: String,
+        bypassLan: Boolean,
+        mixedPort: Int = 7892,
+        httpPort: Int = 7890,
+        socksPort: Int = 7891
+    ): String {
+        val sanitized = sanitizeYaml(rawProfileYaml)
+        if (sanitized.isBlank()) return sanitized
+        return prepareRuntimeYamlSanitized(
+            sanitized = sanitized,
+            bypassLan = bypassLan,
+            applyRuntimeRules = true,
+            mixedPort = mixedPort,
+            httpPort = httpPort,
+            socksPort = socksPort
+        )
+    }
+
+    private fun prepareRuntimeYamlSanitized(
+        sanitized: String,
+        bypassLan: Boolean,
+        applyRuntimeRules: Boolean,
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int
+    ): String {
         if (needsFullAstRewrite(sanitized)) {
-            return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+            val rewritten = ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+            return if (applyRuntimeRules) prepareRuntimeRulesSanitized(rewritten, bypassLan) else rewritten
         }
 
-        val lines = sanitized.lines()
         val leadingLines = mutableListOf<String>()
         val sections = mutableListOf<TopLevelSection>()
         var currentKey: String? = null
         var currentLines = mutableListOf<String>()
+        var rulesSectionCount = 0
 
-        for (line in lines) {
+        for (line in sanitized.lineSequence()) {
             val key = extractTopLevelKey(line)
             if (key != null) {
                 if (currentKey != null) {
                     sections.add(TopLevelSection(currentKey, currentLines))
                 }
                 currentKey = key
+                if (key == "rules") rulesSectionCount++
                 currentLines = mutableListOf(line)
             } else if (currentKey == null) {
                 leadingLines.add(line)
@@ -301,6 +481,7 @@ object ClashConfigEditor {
             sections.add(TopLevelSection(currentKey, currentLines))
         }
 
+        val inlineRulesRewrite = applyRuntimeRules && rulesSectionCount == 1
         val outputChunks = mutableListOf<String>()
         val leadingText = leadingLines.joinToString("\n").trimEnd()
         if (leadingText.isNotBlank()) {
@@ -314,11 +495,25 @@ object ClashConfigEditor {
                 continue
             }
 
+            if (inlineRulesRewrite && section.key == "rules") {
+                val parsedRules = parseRulesFromSectionLines(section.lines, generateIds = false)
+                val (transformedRules, changed) = transformRuntimeRules(parsedRules, bypassLan)
+                if (changed) {
+                    outputChunks.add(renderRulesSection(transformedRules))
+                } else {
+                    outputChunks.add(section.lines.joinToString("\n").trimEnd())
+                }
+                presentKeys.add(lowerKey)
+                continue
+            }
+
             val rawSection = section.lines.joinToString("\n").trimEnd()
             when (lowerKey) {
                 "dns" -> {
                     val parsedDns = parseSingleSectionValue(rawSection, "dns")
-                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                        ?: return fallbackFullAstAndOptionalRules(
+                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
+                        )
                     val dnsMap = parsedDns as? Map<*, *>
                     when {
                         shouldUpgradeLegacyClashFluxDns(dnsMap) -> {
@@ -335,7 +530,9 @@ object ClashConfigEditor {
 
                 "sniffer" -> {
                     val parsedSniffer = parseSingleSectionValue(rawSection, "sniffer")
-                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                        ?: return fallbackFullAstAndOptionalRules(
+                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
+                        )
                     val snifferMap = parsedSniffer as? Map<*, *>
                     if (isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
                         outputChunks.add(buildDefaultMobileSnifferSection())
@@ -347,7 +544,9 @@ object ClashConfigEditor {
 
                 "proxy-providers", "rule-providers" -> {
                     val parsedProviders = parseSingleSectionValue(rawSection, lowerKey)
-                        ?: return ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+                        ?: return fallbackFullAstAndOptionalRules(
+                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
+                        )
                     val sanitizedProviders = sanitizeProvidersMap(lowerKey, parsedProviders)
                     if (!sanitizedProviders.isNullOrEmpty()) {
                         outputChunks.add(dumpYamlSection(lowerKey, sanitizedProviders))
@@ -372,11 +571,29 @@ object ClashConfigEditor {
             if ("sniffer" !in presentKeys) appendLine(buildDefaultMobileSnifferSection())
         }.trimEnd()
 
-        return when {
+        val assembled = when {
             missingHeader.isEmpty() -> working
             working.isEmpty() -> missingHeader
             else -> "$missingHeader\n$working"
         }
+
+        return if (applyRuntimeRules && rulesSectionCount > 1) {
+            prepareRuntimeRulesSanitized(assembled, bypassLan)
+        } else {
+            assembled
+        }
+    }
+
+    private fun fallbackFullAstAndOptionalRules(
+        sanitized: String,
+        bypassLan: Boolean,
+        applyRuntimeRules: Boolean,
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int
+    ): String {
+        val rewritten = ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
+        return if (applyRuntimeRules) prepareRuntimeRulesSanitized(rewritten, bypassLan) else rewritten
     }
 
     private fun ensureMobileRuntimeDefaultsViaFullAst(
@@ -697,7 +914,7 @@ object ClashConfigEditor {
     }
 
     internal fun isFlowStyleRoot(yamlContent: String): Boolean {
-        for (line in yamlContent.lines()) {
+        for (line in yamlContent.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) continue
             val rest = stripLeadingYamlNodeProperties(trimmed)
@@ -707,16 +924,30 @@ object ClashConfigEditor {
         return false
     }
 
+    internal fun isBlockStyleTopLevelMapping(sanitizedYaml: String): Boolean {
+        if (sanitizedYaml.isBlank() || isFlowStyleRoot(sanitizedYaml)) return false
+        return sanitizedYaml.lineSequence().any { extractTopLevelKey(it) != null }
+    }
+
     private fun needsFullAstRewrite(yamlContent: String): Boolean {
-        if (isFlowStyleRoot(yamlContent)) return true
         val seenSpecial = hashSetOf<String>()
+        var checkedRootStyle = false
         var seenDocStart = false
         var seenDocEnd = false
         var seenContent = false
-        for (line in yamlContent.lines()) {
-            if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') continue
+        for (line in yamlContent.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+
+            if (!checkedRootStyle && !trimmed.startsWith("%")) {
+                val rest = stripLeadingYamlNodeProperties(trimmed)
+                if (rest.isNotEmpty() && !rest.startsWith("#")) {
+                    checkedRootStyle = true
+                    if (rest.startsWith("{")) return true
+                }
+            }
+
+            if (line[0] == ' ' || line[0] == '\t') continue
 
             // 文档结束标记 `...` 之后若仍有内容，属于多文档流，强制走全量 AST 校验
             if (seenDocEnd) return true
@@ -866,7 +1097,7 @@ object ClashConfigEditor {
         var latestSection: MutableList<String>? = null
         var currentSection: MutableList<String>? = null
 
-        for (line in sanitized.lines()) {
+        for (line in sanitized.lineSequence()) {
             val key = extractTopLevelKey(line)
             if (key != null) {
                 if (key == sectionKey) {
@@ -921,17 +1152,16 @@ object ClashConfigEditor {
             return dumpYamlMap(root)
         }
 
-        val lines = sanitized.lines()
         val result = mutableListOf<String>()
         var inTargetSection = false
         var sectionWritten = false
 
-        for (line in lines) {
+        for (line in sanitized.lineSequence()) {
             val key = extractTopLevelKey(line)
             if (key != null && key == sectionKey) {
                 inTargetSection = true
                 if (!sectionWritten && renderedSection.isNotBlank()) {
-                    result.addAll(renderedSection.lines())
+                    renderedSection.lineSequence().forEach { result.add(it) }
                     sectionWritten = true
                 }
                 continue
@@ -952,7 +1182,7 @@ object ClashConfigEditor {
             if (result.isNotEmpty() && result.last().isNotBlank()) {
                 result.add("")
             }
-            result.addAll(renderedSection.lines())
+            renderedSection.lineSequence().forEach { result.add(it) }
         }
 
         return result.joinToString("\n")
@@ -965,10 +1195,18 @@ object ClashConfigEditor {
     internal fun prepareRuntimeRules(rawYaml: String, bypassLan: Boolean): String {
         val sanitized = sanitizeYaml(rawYaml)
         if (sanitized.isBlank()) return sanitized
+        return prepareRuntimeRulesSanitized(sanitized, bypassLan)
+    }
 
-        val rules = parseRules(sanitized, generateIds = false)
+    private fun prepareRuntimeRulesSanitized(sanitized: String, bypassLan: Boolean): String {
+        val rules = parseRulesSanitized(sanitized, generateIds = false)
         if (rules.isEmpty()) return sanitized
+        val (finalRules, changed) = transformRuntimeRules(rules, bypassLan)
+        return if (changed) saveRules(sanitized, finalRules) else sanitized
+    }
 
+    private fun transformRuntimeRules(rules: List<ClashRule>, bypassLan: Boolean): Pair<List<ClashRule>, Boolean> {
+        if (rules.isEmpty()) return rules to false
         val normalized = deduplicateRedundantGoogleRules(rules)
         var finalRules = normalized
         var changed = normalized !== rules
@@ -988,8 +1226,28 @@ object ClashConfigEditor {
                 changed = true
             }
         }
+        return finalRules to changed
+    }
 
-        return if (changed) saveRules(sanitized, finalRules) else sanitized
+    private fun parseRulesFromSectionLines(sectionLines: List<String>, generateIds: Boolean): List<ClashRule> {
+        rulesParseCount.incrementAndGet()
+        if (sectionLines.isEmpty()) return emptyList()
+        val firstLine = sectionLines.first()
+        val keyAndRest = extractTopLevelKeyAndRest(firstLine)
+        if (keyAndRest != null && keyAndRest.first == "rules") {
+            val inlineRest = keyAndRest.second
+            if (inlineRest.startsWith("[") && inlineRest.endsWith("]")) {
+                return parseInlineRulesList(inlineRest, generateIds)
+            }
+        }
+        val rules = mutableListOf<ClashRule>()
+        for (i in 1 until sectionLines.size) {
+            val trimmed = sectionLines[i].trim()
+            if (trimmed.startsWith("-")) {
+                ClashRule.fromLine(trimmed, generateId = generateIds)?.let { rules.add(it) }
+            }
+        }
+        return rules
     }
 
     private fun deduplicateRedundantGoogleRules(rules: List<ClashRule>): List<ClashRule> {
@@ -1007,8 +1265,16 @@ object ClashConfigEditor {
     }
 
     fun parseRules(yamlContent: String, generateIds: Boolean = true): List<ClashRule> {
-        rulesParseCount.incrementAndGet()
         val sanitized = sanitizeYaml(yamlContent)
+        if (sanitized.isBlank()) {
+            rulesParseCount.incrementAndGet()
+            return emptyList()
+        }
+        return parseRulesSanitized(sanitized, generateIds)
+    }
+
+    private fun parseRulesSanitized(sanitized: String, generateIds: Boolean): List<ClashRule> {
+        rulesParseCount.incrementAndGet()
         if (sanitized.isBlank()) return emptyList()
 
         if (isFlowStyleRoot(sanitized)) {
@@ -1022,7 +1288,7 @@ object ClashConfigEditor {
         val rules = mutableListOf<ClashRule>()
         var inRulesSection = false
 
-        for (line in sanitized.lines()) {
+        for (line in sanitized.lineSequence()) {
             val keyAndRest = extractTopLevelKeyAndRest(line)
             if (keyAndRest != null) {
                 if (keyAndRest.first == "rules") {
@@ -1058,14 +1324,20 @@ object ClashConfigEditor {
         }
     }
 
+    internal fun renderRulesSection(newRules: List<ClashRule>): String = buildString {
+        appendLine("rules:")
+        for (rule in newRules) {
+            appendLine(rule.toRuleLine())
+        }
+    }.trimEnd()
+
+    internal fun saveRulesWithSection(yamlContent: String, newRules: List<ClashRule>): Pair<String, String> {
+        val rendered = renderRulesSection(newRules)
+        return replaceTopLevelSection(yamlContent, "rules", rendered) to rendered
+    }
+
     fun saveRules(yamlContent: String, newRules: List<ClashRule>): String {
-        val rendered = buildString {
-            appendLine("rules:")
-            for (rule in newRules) {
-                appendLine(rule.toRuleLine())
-            }
-        }.trimEnd()
-        return replaceTopLevelSection(yamlContent, "rules", rendered)
+        return saveRulesWithSection(yamlContent, newRules).first
     }
 
     fun extractAvailablePolicies(yamlContent: String): List<String> {
@@ -1121,25 +1393,37 @@ object ClashConfigEditor {
      * Saves updated proxies back into the YAML text using structured SnakeYAML serialization
      * and reconciles `proxy-groups` references for renamed, removed, or newly added nodes.
      */
-    fun saveProxies(yamlContent: String, newProxies: List<Map<String, Any>>): String {
+    internal fun saveProxiesWithSections(
+        yamlContent: String,
+        newProxies: List<Map<String, Any>>
+    ): Pair<String, List<String>> {
         val sanitized = sanitizeYaml(yamlContent)
         val oldProxies = extractProxies(sanitized)
         val cleanedProxies = newProxies.mapNotNull { normalizeYamlMap(it) }
 
         val proxiesSection = dumpYamlSection("proxies", cleanedProxies)
-        var updatedYaml = replaceTopLevelSection(sanitized, "proxies", proxiesSection)
-        updatedYaml = reconcileProxyGroups(updatedYaml, oldProxies, cleanedProxies)
-        return updatedYaml
+        val updatedWithProxies = replaceTopLevelSection(sanitized, "proxies", proxiesSection)
+        val (finalYaml, groupsSection) = reconcileProxyGroupsWithSection(updatedWithProxies, oldProxies, cleanedProxies)
+        val renderedSections = if (groupsSection != null) {
+            listOf(proxiesSection, groupsSection)
+        } else {
+            listOf(proxiesSection)
+        }
+        return finalYaml to renderedSections
     }
 
-    private fun reconcileProxyGroups(
+    fun saveProxies(yamlContent: String, newProxies: List<Map<String, Any>>): String {
+        return saveProxiesWithSections(yamlContent, newProxies).first
+    }
+
+    private fun reconcileProxyGroupsWithSection(
         yamlContent: String,
         oldProxies: List<Map<String, Any>>,
         newProxies: List<Map<String, Any>>
-    ): String {
+    ): Pair<String, String?> {
         val oldNames = oldProxies.mapNotNull { it["name"]?.toString()?.takeIf { n -> n.isNotBlank() } }
         val newNames = newProxies.mapNotNull { it["name"]?.toString()?.takeIf { n -> n.isNotBlank() } }
-        if (oldNames == newNames) return yamlContent
+        if (oldNames == newNames) return yamlContent to null
 
         val oldSet = oldNames.toSet()
         val newSet = newNames.toSet()
@@ -1156,11 +1440,11 @@ object ClashConfigEditor {
 
         val removedNames = oldSet - newSet - renameMap.keys
         val addedNames = newNames.filter { it !in oldSet && it !in renameMap.values }
-        if (renameMap.isEmpty() && removedNames.isEmpty() && addedNames.isEmpty()) return yamlContent
+        if (renameMap.isEmpty() && removedNames.isEmpty() && addedNames.isEmpty()) return yamlContent to null
 
-        val rawGroups = parseListSectionWithFallback(yamlContent, "proxy-groups") ?: return yamlContent
+        val rawGroups = parseListSectionWithFallback(yamlContent, "proxy-groups") ?: return yamlContent to null
         val normalizedGroups = rawGroups.mapNotNull { normalizeYamlMap(it)?.toMutableMap() }
-        if (normalizedGroups.isEmpty()) return yamlContent
+        if (normalizedGroups.isEmpty()) return yamlContent to null
 
         val groupNames = normalizedGroups.mapNotNull { it["name"]?.toString() }.toSet()
         var anyModified = false
@@ -1209,9 +1493,9 @@ object ClashConfigEditor {
             }
         }
 
-        if (!anyModified) return yamlContent
+        if (!anyModified) return yamlContent to null
         val groupsSection = dumpYamlSection("proxy-groups", normalizedGroups)
-        return replaceTopLevelSection(yamlContent, "proxy-groups", groupsSection)
+        return replaceTopLevelSection(yamlContent, "proxy-groups", groupsSection) to groupsSection
     }
 
     internal fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? {

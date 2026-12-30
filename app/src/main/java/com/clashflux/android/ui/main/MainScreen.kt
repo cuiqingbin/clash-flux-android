@@ -98,6 +98,16 @@ internal fun shouldMonitorConnections(
     currentTab == VergeTab.Connections &&
     connectionsSubTab == CONNECTIONS_SUB_TAB_RECORDS
 
+internal fun shouldMonitorLogs(
+    isLifecycleStarted: Boolean,
+    inPerAppProxyScreen: Boolean,
+    currentTab: VergeTab,
+    connectionsSubTab: Int
+): Boolean = isLifecycleStarted &&
+    !inPerAppProxyScreen &&
+    currentTab == VergeTab.Connections &&
+    connectionsSubTab == CONNECTIONS_SUB_TAB_LOGS
+
 @Composable
 fun MainScreen(
     modifier: Modifier = Modifier,
@@ -120,16 +130,24 @@ fun MainScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.setConnectionsMonitoringActive(false)
+            viewModel.setLogsMonitoringActive(false)
         }
     }
     LaunchedEffect(isLifecycleStarted, currentTab, inPerAppProxyScreen, connectionsSubTab) {
-        val active = shouldMonitorConnections(
+        val connectionsActive = shouldMonitorConnections(
             isLifecycleStarted = isLifecycleStarted,
             inPerAppProxyScreen = inPerAppProxyScreen,
             currentTab = currentTab,
             connectionsSubTab = connectionsSubTab
         )
-        viewModel.setConnectionsMonitoringActive(active)
+        val logsActive = shouldMonitorLogs(
+            isLifecycleStarted = isLifecycleStarted,
+            inPerAppProxyScreen = inPerAppProxyScreen,
+            currentTab = currentTab,
+            connectionsSubTab = connectionsSubTab
+        )
+        viewModel.setConnectionsMonitoringActive(connectionsActive)
+        viewModel.setLogsMonitoringActive(logsActive)
     }
     var pendingVpnAction by remember { mutableStateOf<PendingVpnPermissionAction?>(null) }
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
@@ -285,33 +303,11 @@ private fun DashboardRoute(
     onNavigateToProfiles: () -> Unit
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
-    val speed by viewModel.currentSpeed.collectAsStateWithLifecycle()
-    val sessionTraffic by viewModel.sessionTraffic.collectAsStateWithLifecycle()
-    val totalTraffic by viewModel.totalTraffic.collectAsStateWithLifecycle()
-    val connectedDurationSeconds by viewModel.connectedDurationSeconds.collectAsStateWithLifecycle()
-    val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
     val isTelemetryPaused by viewModel.isTelemetryPaused.collectAsStateWithLifecycle()
     val pausedTelemetrySnapshot by viewModel.pausedTelemetrySnapshot.collectAsStateWithLifecycle()
     val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
-
-    val displayedSpeed = if (isTelemetryPaused) pausedTelemetrySnapshot?.currentSpeed ?: speed else speed
-    val displayedSessionTraffic = if (isTelemetryPaused) {
-        pausedTelemetrySnapshot?.sessionTraffic ?: sessionTraffic
-    } else {
-        sessionTraffic
-    }
-    val displayedTotalTraffic = if (isTelemetryPaused) {
-        pausedTelemetrySnapshot?.totalTraffic ?: totalTraffic
-    } else {
-        totalTraffic
-    }
-    val displayedSpeedHistory = if (isTelemetryPaused) {
-        pausedTelemetrySnapshot?.speedHistory ?: speedHistory
-    } else {
-        speedHistory
-    }
 
     val currentProfileName = remember(profiles) {
         profiles.find { it.isSelected }?.name ?: ""
@@ -328,8 +324,8 @@ private fun DashboardRoute(
 
     DashboardScreen(
         status = status,
-        currentSpeed = displayedSpeed,
-        speedHistory = displayedSpeedHistory,
+        currentSpeedFlow = viewModel.currentSpeed,
+        speedHistoryFlow = viewModel.speedHistory,
         selectedMode = mode,
         currentProfileName = currentProfileName,
         currentNodeName = currentNodeName,
@@ -337,18 +333,19 @@ private fun DashboardRoute(
         onModeSelected = { viewModel.setProxyMode(it) },
         onNavigateToProxies = onNavigateToProxies,
         onNavigateToProfiles = onNavigateToProfiles,
-        sessionTraffic = displayedSessionTraffic,
-        totalTraffic = displayedTotalTraffic,
-        connectedDurationSeconds = connectedDurationSeconds,
+        sessionTrafficFlow = viewModel.sessionTraffic,
+        totalTrafficFlow = viewModel.totalTraffic,
+        connectedDurationSecondsFlow = viewModel.connectedDurationSeconds,
         currentNodeDelay = currentNodeDelay,
         isTelemetryPaused = isTelemetryPaused,
+        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
         onToggleTelemetryPaused = {
             viewModel.toggleTelemetryPaused(
                 TelemetrySnapshot(
-                    currentSpeed = speed,
-                    sessionTraffic = sessionTraffic,
-                    totalTraffic = totalTraffic,
-                    speedHistory = speedHistory
+                    currentSpeed = viewModel.currentSpeed.value,
+                    sessionTraffic = viewModel.sessionTraffic.value,
+                    totalTraffic = viewModel.totalTraffic.value,
+                    speedHistory = viewModel.speedHistory.value
                 )
             )
         }
@@ -418,16 +415,14 @@ private fun ConnectionsRoute(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val connections by viewModel.connections.collectAsStateWithLifecycle()
     val isConnectionsPaused by viewModel.isConnectionsPaused.collectAsStateWithLifecycle()
-    val logs by viewModel.logs.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
 
     ConnectionsScreen(
-        connections = connections,
+        connectionsFlow = viewModel.connections,
+        logsFlow = viewModel.logs,
         onCloseAll = { viewModel.closeAllConnections() },
         onCloseConnection = { viewModel.closeConnection(it) },
-        logs = logs,
         currentLogLevel = settings.logLevel,
         onLogLevelChange = { viewModel.setLogLevel(it) },
         onClearLogs = { viewModel.clearLogs() },
