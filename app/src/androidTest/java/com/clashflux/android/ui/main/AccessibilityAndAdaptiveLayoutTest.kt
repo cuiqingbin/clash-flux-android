@@ -3,8 +3,14 @@ package com.clashflux.android.ui.main
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +26,17 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.clashflux.android.model.ClashRule
+import com.clashflux.android.model.ConnectionItem
+import com.clashflux.android.model.ConnectionMetadata
+import com.clashflux.android.model.ConnectionStatus
+import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.ProxyNode
@@ -33,13 +45,17 @@ import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
 import com.clashflux.android.ui.components.AccessibleDialogHeader
 import com.clashflux.android.ui.components.AccessibleFilterChip
+import com.clashflux.android.ui.components.AccessibleSwitchRow
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LatencyBadge
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.LiveStreamPauseButton
 import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.ResponsiveKeyValueRow
+import com.clashflux.android.ui.components.ScrollableActionSheet
+import com.clashflux.android.ui.components.ScrollableDialogShell
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.StatusBanner
@@ -49,8 +65,17 @@ import com.clashflux.android.ui.components.TrafficProportionBar
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
+import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
+import com.clashflux.android.ui.connections.ConnectionItemRow
+import com.clashflux.android.ui.connections.ConnectionsScreen
+import com.clashflux.android.ui.dashboard.HeroConnectionCard
+import com.clashflux.android.ui.dashboard.TrafficTelemetryCard
 import com.clashflux.android.ui.profiles.EditRulesDialog
+import com.clashflux.android.ui.profiles.FullScreenEditorDialog
+import com.clashflux.android.ui.profiles.ProfileCardItem
 import com.clashflux.android.ui.proxies.ProxiesScreen
+import com.clashflux.android.ui.proxies.ProxyNodeItem
+import com.clashflux.android.ui.settings.EditProxyPortsDialog
 import com.clashflux.android.ui.settings.SettingInfoItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -165,7 +190,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithContentDescription("节点 HK-01 更多选项")
             .assertIsDisplayed()
             .performClick()
-        composeTestRule.onNodeWithText("测速此节点").assertIsDisplayed()
+        composeTestRule.onNodeWithText("测试此节点延迟").assertIsDisplayed()
     }
 
     @Test
@@ -346,5 +371,292 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithText("右列内容").assertIsDisplayed()
         composeTestRule.onNodeWithText("已用: 1.2 GB").assertIsDisplayed()
         composeTestRule.onNodeWithText("总量: 100 GB").assertIsDisplayed()
+    }
+
+    @Test
+    fun cardActionsAndSelectableCards_exposeRolesAndIndependentButtons() {
+        val profile = Profile(
+            id = "p1",
+            name = "主订阅",
+            url = "https://example.com/sub.yaml",
+            isSelected = true
+        )
+        val node = ProxyNode(name = "JP-01", type = "vless", delay = 36)
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                Column {
+                    Box(
+                        modifier = Modifier.accessibleCardClickAndLongPress(
+                            onClickLabel = "打开默认卡片",
+                            onLongClickLabel = "更多卡片操作",
+                            onClick = {},
+                            onLongClick = {}
+                        )
+                    ) {
+                        Text("默认按钮卡片")
+                    }
+                    ProxyNodeItem(
+                        node = node,
+                        isSelected = true,
+                        onClick = {},
+                        onLongClick = {},
+                        onTestDelay = {}
+                    )
+                    ProfileCardItem(
+                        profile = profile,
+                        onSelect = {},
+                        onUpdate = {},
+                        onDelete = {},
+                        onShowMenu = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("默认按钮卡片")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+        composeTestRule.onNodeWithText("JP-01")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已选中"))
+        composeTestRule.onNodeWithContentDescription("节点 JP-01 更多选项")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+        composeTestRule.onNodeWithText("主订阅")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已选中"))
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun scrollableActionSheet_exposesHeadingAndPaneTitle() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ScrollableActionSheet(
+                    onDismissRequest = {},
+                    title = "SG-01",
+                    subtitle = "策略组: Proxy  |  类型: VLESS",
+                    paneTitle = "SG-01"
+                ) {
+                    Text("测试此节点延迟")
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("SG-01")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "SG-01")
+        ).assertExists()
+    }
+
+    @Test
+    fun dashboardTelemetryAndHeroDuration_mergeSemanticsProperly() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                Column {
+                    HeroConnectionCard(
+                        status = ConnectionStatus.Connected,
+                        isConnected = true,
+                        isConnecting = false,
+                        currentProfileName = "主订阅",
+                        currentNodeName = "HK-01",
+                        connectedDurationSeconds = 754L,
+                        onToggleConnection = {},
+                        onNavigateToProxies = {},
+                        reducedMotion = true
+                    )
+                    TrafficTelemetryCard(
+                        currentSpeed = TrafficStats(up = 2048L, down = 4096L),
+                        sessionTraffic = TrafficStats(up = 1024L * 1024L, down = 2048L * 1024L),
+                        totalTraffic = TrafficStats(up = 2048L * 1024L, down = 4096L * 1024L),
+                        speedHistory = listOf(TrafficStats(up = 1024L, down = 2048L))
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("已连接时长 00:12:34").assertIsDisplayed()
+        composeTestRule.onNodeWithText("本次总消耗", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("下行已用", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("上行已用", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("下行速率", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("上行速率", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun editRulesDialog_mergesRuleInfoColumnAndKeepsDeleteButtonIndependent() {
+        val sampleRule = ClashRule(
+            type = "DOMAIN-SUFFIX",
+            payload = "example.com",
+            policy = "DIRECT",
+            noResolve = true,
+            isCustom = true
+        )
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditRulesDialog(
+                    profileName = "测试配置",
+                    initialRules = listOf(sampleRule),
+                    availablePolicies = listOf("DIRECT", "REJECT"),
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("example.com", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("删除规则 example.com")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+    }
+
+    @Test
+    fun narrowViewportAnd200PercentFontScale_reflowsSwitchHeaderLogsAndConnectionCard() {
+        var switchChecked by mutableStateOf(false)
+        var selectedLevel by mutableStateOf("info")
+
+        val sampleConnection = ConnectionItem(
+            id = "conn-1",
+            metadata = ConnectionMetadata(
+                network = "tcp",
+                host = "api.very-long-example-domain.test",
+                destinationPort = "443",
+                sourceIP = "198.18.0.1",
+                sourcePort = "54321"
+            ),
+            upload = 1024L * 16L,
+            download = 1024L * 128L,
+            start = "12:00:00",
+            chains = listOf("HK-01", "Proxy"),
+            rule = "DOMAIN-SUFFIX"
+        )
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Column(modifier = Modifier.width(320.dp)) {
+                        ResponsiveHeaderRow(
+                            leading = {
+                                AccessibleSwitchRow(
+                                    checked = switchChecked,
+                                    onCheckedChange = { switchChecked = it }
+                                ) {
+                                    Text("跳过证书验证 (insecure)")
+                                }
+                            },
+                            trailing = {
+                                TextButton(onClick = {}) { Text("全选当前") }
+                                TextButton(onClick = {}) { Text("清空已选") }
+                            }
+                        )
+                        ConnectionItemRow(
+                            item = sampleConnection,
+                            processLabel = "DemoApp",
+                            onLongClick = {},
+                            onClose = {}
+                        )
+                        ConnectionsScreen(
+                            connections = emptyList(),
+                            onCloseAll = {},
+                            onCloseConnection = {},
+                            selectedTab = 1,
+                            currentLogLevel = selectedLevel,
+                            onLogLevelChange = { selectedLevel = it }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("跳过证书验证 (insecure)")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .performClick()
+        assertTrue(switchChecked)
+
+        composeTestRule.onNodeWithText("全选当前").assertIsDisplayed()
+        composeTestRule.onNodeWithText("清空已选").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("复制连接 api.very-long-example-domain.test:443 信息")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("关闭连接 api.very-long-example-domain.test:443")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("全部").assertIsDisplayed().assertIsSelected()
+        composeTestRule.onAllNodesWithText("DEBUG")[0].performClick()
+        assertEquals("debug", selectedLevel)
+    }
+
+    @Test
+    fun inputDialogs_keepFieldsAndActionsVisibleAt200PercentFontScaleAndCompactHeight() {
+        var textInput by mutableStateOf("test")
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Box(modifier = Modifier.width(320.dp).height(420.dp)) {
+                        ScrollableDialogShell(
+                            paneTitle = "编辑配置信息",
+                            header = { AccessibleDialogHeader(title = "编辑配置信息") },
+                            actions = {
+                                OutlinedButton(onClick = {}) { Text("取消") }
+                                Button(onClick = {}) { Text("保存") }
+                            }
+                        ) {
+                            OutlinedTextField(
+                                value = textInput,
+                                onValueChange = { textInput = it },
+                                label = { Text("配置名称") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("配置名称").assertIsDisplayed()
+        composeTestRule.onNodeWithText("取消").assertIsDisplayed()
+        composeTestRule.onNodeWithText("保存").assertIsDisplayed()
+    }
+
+    @Test
+    fun editProxyPortsDialog_andFullScreenEditorDialog_renderAt200PercentFontScale() {
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    EditProxyPortsDialog(
+                        initialMixed = 7890,
+                        initialHttp = 7891,
+                        initialSocks = 7892,
+                        onDismiss = {},
+                        onSave = { _, _, _ -> }
+                    )
+                    FullScreenEditorDialog(
+                        title = "编辑文件",
+                        subtitle = "测试配置",
+                        onDismiss = {}
+                    ) {
+                        Text("编辑器内容")
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("保存并应用").assertIsDisplayed()
+        composeTestRule.onNodeWithText("编辑器内容").assertIsDisplayed()
     }
 }

@@ -41,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
@@ -318,26 +317,15 @@ fun ProfilesScreen(
             val targetProfile = menuProfile
             ScrollableActionSheet(
                 onDismissRequest = { menuProfileId = null },
+                title = targetProfile.name,
+                subtitle = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
+                titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                subtitleStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                subtitleColor = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText,
                 paneTitle = targetProfile.name,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 contentSpacing = 0.dp
             ) {
-                Text(
-                    text = targetProfile.name,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
-                    fontSize = 12.sp,
-                    color = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
                 if (!targetProfile.isSelected) {
                     ContextMenuItem(
                         icon = R.drawable.ic_check_circle,

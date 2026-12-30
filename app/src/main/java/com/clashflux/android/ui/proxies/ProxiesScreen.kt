@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -432,26 +431,12 @@ fun ProxiesScreen(
             val (groupName, node) = selectedNodeMenu!!
             ScrollableActionSheet(
                 onDismissRequest = { selectedNodeMenu = null },
+                title = node.name,
+                subtitle = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
                 paneTitle = node.name,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 contentSpacing = 0.dp
             ) {
-                Text(
-                    text = node.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ClashFluxTheme.colors.mutedText
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
                 // 1. 为此节点创建分流规则
                 ContextMenuItem(
                     icon = R.drawable.ic_alt_route,
@@ -625,7 +610,8 @@ private fun ProxyGroupHeaderRow(
                                 )
                             }
                         },
-                        spacing = 6.dp
+                        spacing = 6.dp,
+                        stackThreshold = 240.dp
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -784,13 +770,12 @@ internal fun ProxyNodeItem(
             modifier = Modifier
                 .weight(1f)
                 .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-                .semantics {
-                    selected = isSelected
-                    stateDescription = if (isSelected) "已选中" else "未选中"
-                }
                 .accessibleCardClickAndLongPress(
                     onClickLabel = selectLabel,
                     onLongClickLabel = moreOptionsLabel,
+                    role = Role.RadioButton,
+                    selected = isSelected,
+                    stateDescription = if (isSelected) "已选中" else "未选中",
                     onClick = onClick,
                     onLongClick = onLongClick
                 )

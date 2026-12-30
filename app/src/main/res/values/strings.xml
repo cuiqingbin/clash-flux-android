@@ -15,6 +15,7 @@
     <string name="cd_vpn_disconnecting">正在断开 VPN</string>
     <string name="cd_pause_telemetry">暂停速率与流量刷新</string>
     <string name="cd_resume_telemetry">恢复速率与流量刷新</string>
+    <string name="cd_connected_duration">已连接时长 %1$s</string>
 
     <!-- 连接与日志页 -->
     <string name="cd_close_all_connections">关闭所有活动连接</string>

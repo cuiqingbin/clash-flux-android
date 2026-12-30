@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -279,6 +280,7 @@ internal fun HeroConnectionCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.Black.copy(alpha = 0.22f))
+                                .semantics(mergeDescendants = true) {}
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -415,10 +417,15 @@ private fun HeroDurationText(
     } else {
         fallbackDurationSeconds
     }
+    val formattedDuration = formatDuration(durationSeconds)
+    val durationDescription = stringResource(R.string.cd_connected_duration, formattedDuration)
     Text(
-        text = formatDuration(durationSeconds),
+        text = formattedDuration,
         style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
         fontWeight = FontWeight.Bold,
-        color = color
+        color = color,
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = durationDescription
+        }
     )
 }

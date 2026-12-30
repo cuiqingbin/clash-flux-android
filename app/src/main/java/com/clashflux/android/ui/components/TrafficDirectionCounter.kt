@@ -49,11 +49,16 @@ fun TrafficDirectionCounter(
     ),
     iconSize: Dp = 13.dp,
     maxLines: Int = 1,
-    spokenDescription: String? = null
+    spokenDescription: String? = null,
+    mergeSemantics: Boolean = true
 ) {
-    val resolvedSpokenDescription = spokenDescription ?: when (direction) {
-        TrafficDirection.DOWNLOAD -> stringResource(R.string.cd_traffic_download, valueText)
-        TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
+    val resolvedSpokenDescription = if (mergeSemantics) {
+        spokenDescription ?: when (direction) {
+            TrafficDirection.DOWNLOAD -> stringResource(R.string.cd_traffic_download, valueText)
+            TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
+        }
+    } else {
+        null
     }
     val icon = when (direction) {
         TrafficDirection.DOWNLOAD -> R.drawable.ic_arrow_downward
@@ -62,9 +67,15 @@ fun TrafficDirectionCounter(
     val visibleText = if (labelPrefix.isNullOrBlank()) valueText else "$labelPrefix $valueText"
 
     Row(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = resolvedSpokenDescription
-        },
+        modifier = modifier.then(
+            if (resolvedSpokenDescription != null) {
+                Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = resolvedSpokenDescription
+                }
+            } else {
+                Modifier
+            }
+        ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

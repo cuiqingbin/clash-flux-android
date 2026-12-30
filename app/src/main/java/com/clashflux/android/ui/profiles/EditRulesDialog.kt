@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.ValidatedTextField
 import kotlinx.coroutines.Dispatchers
@@ -387,16 +389,11 @@ fun EditRulesDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Bottom Footer Buttons: 取消 / 保存
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                ResponsiveDialogActionBar {
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(end = 12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("取消")
                     }
@@ -685,7 +682,11 @@ private fun RuleItemCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {}
+            ) {
                 // Rule Payload (e.g. challenges.cloudflare.com)
                 Text(
                     text = if (rule.type == "MATCH") "所有未匹配流量 (MATCH)" else rule.payload,
