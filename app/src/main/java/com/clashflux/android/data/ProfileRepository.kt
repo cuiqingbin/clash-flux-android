@@ -131,12 +131,10 @@ class ProfileRepository @JvmOverloads internal constructor(
             }
 
             val cleanName = stripSingleLineControl(nameInput).ifBlank { "本地导入配置" }
-            val resolvedYaml = VlessParser.parseToClashYaml(sanitized, cleanName).ifBlank {
-                val syntaxError = ClashConfigEditor.validateYamlSyntax(sanitized)
-                if (syntaxError != null) {
-                    return@withContext Result.failure(IllegalArgumentException(syntaxError))
-                }
-                sanitized
+            val resolvedYaml = VlessParser.parseToClashYaml(sanitized, cleanName).ifBlank { sanitized }
+            val syntaxError = ClashConfigEditor.validateYamlSyntax(resolvedYaml)
+            if (syntaxError != null) {
+                return@withContext Result.failure(IllegalArgumentException(syntaxError))
             }
 
             storageMutex.withLock {
@@ -404,8 +402,24 @@ class ProfileRepository @JvmOverloads internal constructor(
             return fetchRemoteSubscription(initialUrl, defaultName)
         }
 
+        val resolvedYaml = VlessParser.parseToClashYaml(input, defaultName)
+        if (resolvedYaml.isBlank()) {
+            return ResolvedConfigPayload(
+                yamlContent = "",
+                inferredName = null,
+                errorMessage = "未能解析出有效代理节点，请检查链接或 YAML 格式"
+            )
+        }
+        val syntaxError = ClashConfigEditor.validateYamlSyntax(resolvedYaml)
+        if (syntaxError != null) {
+            return ResolvedConfigPayload(
+                yamlContent = "",
+                inferredName = null,
+                errorMessage = syntaxError
+            )
+        }
         return ResolvedConfigPayload(
-            yamlContent = VlessParser.parseToClashYaml(input, defaultName),
+            yamlContent = resolvedYaml,
             inferredName = null
         )
     }
@@ -486,6 +500,21 @@ class ProfileRepository @JvmOverloads internal constructor(
                         )
                     }
                     val yaml = VlessParser.parseToClashYaml(body, defaultName)
+                    if (yaml.isBlank()) {
+                        return@use ResolvedConfigPayload(
+                            yamlContent = "",
+                            inferredName = null,
+                            errorMessage = "订阅内容不包含有效的节点或 Clash 配置"
+                        )
+                    }
+                    val syntaxError = ClashConfigEditor.validateYamlSyntax(yaml)
+                    if (syntaxError != null) {
+                        return@use ResolvedConfigPayload(
+                            yamlContent = "",
+                            inferredName = null,
+                            errorMessage = syntaxError
+                        )
+                    }
 
                     val userInfo = parseSubscriptionUserInfo(response.header("Subscription-Userinfo"))
                     val headerName = parseContentDispositionName(response.header("Content-Disposition"))
@@ -493,7 +522,7 @@ class ProfileRepository @JvmOverloads internal constructor(
                         yamlContent = yaml,
                         inferredName = headerName,
                         userInfo = userInfo,
-                        errorMessage = if (yaml.isBlank()) "订阅内容不包含有效的节点或 Clash 配置" else null
+                        errorMessage = null
                     )
                 }
 
