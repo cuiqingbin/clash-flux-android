@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
 import com.clashflux.android.core.ClashConfigEditor
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.TrafficStats
@@ -474,39 +475,53 @@ internal fun AddProfileDialog(
     )
 }
 
-internal suspend fun writeExportedYaml(context: Context, uri: Uri, content: String): Result<Unit> =
+internal suspend fun <T> runProfileFileIo(block: () -> T): Result<T> =
     withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(content.toByteArray(Charsets.UTF_8))
-            } ?: throw IllegalStateException("无法写入目标文件")
-        }
+        runSuspendCatching(block)
+    }
+
+internal suspend fun writeExportedYaml(context: Context, uri: Uri, content: String): Result<Unit> =
+    runProfileFileIo {
+        context.contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(content.toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("无法写入目标文件")
     }
 
 private suspend fun readPickedConfigFile(context: Context, uri: Uri): Result<Pair<String, String>> =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            var displayName = "本地导入配置"
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) {
-                        cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { raw ->
-                            displayName = raw.substringBeforeLast('.').ifBlank { raw }
-                        }
+    runProfileFileIo {
+        var displayName = "本地导入配置"
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { raw ->
+                        displayName = raw.substringBeforeLast('.').ifBlank { raw }
                     }
                 }
             }
-            val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-                ProfileRepository.readBoundedUtf8Stream(
-                    stream = stream,
-                    maxBytes = ProfileRepository.MAX_SUBSCRIPTION_BYTES,
-                    errorLabel = "配置文件"
-                )
-            } ?: throw IllegalStateException("无法打开所选文件")
-            displayName to text
         }
+        val text = context.contentResolver.openInputStream(uri)?.use { stream ->
+            ProfileRepository.readBoundedUtf8Stream(
+                stream = stream,
+                maxBytes = ProfileRepository.MAX_SUBSCRIPTION_BYTES,
+                errorLabel = "配置文件"
+            )
+        } ?: throw IllegalStateException("无法打开所选文件")
+        displayName to text
     }
+
+internal suspend fun <T> loadProfileEditorData(loadData: suspend () -> T): Result<T> =
+    runSuspendCatching { loadData() }
+
+internal suspend fun <R> saveProfileEditorData(
+    onSave: suspend (R) -> Boolean,
+    updatedData: R,
+    onFinally: () -> Unit
+): Boolean = try {
+    runSuspendCatching { onSave(updatedData) }.getOrDefault(false)
+} finally {
+    onFinally()
+}
 
 @Composable
 internal fun <T, R> ProfileAsyncEditorHost(
@@ -535,7 +550,7 @@ internal fun <T, R> ProfileAsyncEditorHost(
     LaunchedEffect(loadKey) {
         loadedData = null
         loadError = null
-        runCatching { loadData() }
+        loadProfileEditorData(loadData)
             .onSuccess { loadedData = it }
             .onFailure { loadError = it.message ?: "配置加载失败" }
     }
@@ -584,8 +599,11 @@ internal fun <T, R> ProfileAsyncEditorHost(
         isSaving = true
         saveError = null
         scope.launch {
-            val ok = runCatching { onSave(updatedData) }.getOrDefault(false)
-            isSaving = false
+            val ok = saveProfileEditorData(
+                onSave = onSave,
+                updatedData = updatedData,
+                onFinally = { isSaving = false }
+            )
             Toast.makeText(
                 context,
                 if (ok) successMessage else failureMessage,

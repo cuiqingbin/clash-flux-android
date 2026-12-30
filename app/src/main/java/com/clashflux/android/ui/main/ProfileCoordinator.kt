@@ -89,7 +89,10 @@ internal class ProfileCoordinator(
         val nextJob = scope.launch(ioDispatcher) {
             previousJob?.cancelAndJoin()
             if (requestSeq != selectProfileRequestSeq.get()) return@launch
-            val (updatedList, selected) = profileStore.selectProfile(profileId)
+            val (updatedList, selected) = profileStore.selectProfile(profileId).getOrElse { err ->
+                feedbackEnv.showToast(err.message ?: "切换配置失败", long = true)
+                return@launch
+            }
             _profiles.value = updatedList
             if (requestSeq != selectProfileRequestSeq.get()) return@launch
             if (selected != null && fileExists(selected.filePath)) {
@@ -143,7 +146,14 @@ internal class ProfileCoordinator(
 
     fun editProfileInfo(profileId: String, name: String, url: String) {
         scope.launch(ioDispatcher) {
-            _profiles.value = profileStore.editProfileInfo(profileId, name, url)
+            profileStore.editProfileInfo(profileId, name, url)
+                .onSuccess { updatedList ->
+                    _profiles.value = updatedList
+                    feedbackEnv.showToast("配置信息已更新")
+                }
+                .onFailure { err ->
+                    feedbackEnv.showToast(err.message ?: "更新配置信息失败", long = true)
+                }
         }
     }
 
@@ -159,7 +169,10 @@ internal class ProfileCoordinator(
         selectProfileJob = null
         scope.launch(ioDispatcher) {
             activeSwitchJob?.cancelAndJoin()
-            val (updatedList, active) = profileStore.deleteProfile(profileId)
+            val (updatedList, active) = profileStore.deleteProfile(profileId).getOrElse { err ->
+                feedbackEnv.showToast(err.message ?: "删除配置失败", long = true)
+                return@launch
+            }
             _profiles.value = updatedList
             if (active != null && fileExists(active.filePath)) {
                 applyActiveProfilePath(active.filePath, profileId = active.id)
@@ -291,22 +304,38 @@ internal class ProfileCoordinator(
                     feedbackEnv.showToast(successToast(createdProfile))
                     Result.success(Unit)
                 } else {
-                    val (afterDelete, fallbackActive) = profileStore.deleteProfile(createdProfile.id)
-                    val restoredList = if (
-                        previousSelectedId != null &&
-                        afterDelete.any { it.id == previousSelectedId } &&
-                        fallbackActive?.id != previousSelectedId
-                    ) {
-                        profileStore.selectProfile(previousSelectedId).first
-                    } else {
-                        afterDelete
-                    }
-                    _profiles.value = restoredList
+                    val rollbackErrors = mutableListOf<String>()
+                    profileStore.deleteProfile(createdProfile.id)
+                        .onSuccess { (afterDelete, fallbackActive) ->
+                            val restoredList = if (
+                                previousSelectedId != null &&
+                                afterDelete.any { it.id == previousSelectedId } &&
+                                fallbackActive?.id != previousSelectedId
+                            ) {
+                                profileStore.selectProfile(previousSelectedId)
+                                    .map { it.first }
+                                    .getOrElse { err ->
+                                        rollbackErrors.add(err.message ?: "恢复原配置选中状态失败")
+                                        afterDelete
+                                    }
+                            } else {
+                                afterDelete
+                            }
+                            _profiles.value = restoredList
+                        }
+                        .onFailure { err ->
+                            rollbackErrors.add(err.message ?: "清理临时配置失败")
+                        }
                     val detail = coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
-                    val msg = if (detail != null) {
+                    val baseMsg = if (detail != null) {
                         "内核加载配置失败，未导入列表：$detail"
                     } else {
                         "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
+                    }
+                    val msg = if (rollbackErrors.isNotEmpty()) {
+                        "$baseMsg（回滚失败：${rollbackErrors.joinToString("；")}）"
+                    } else {
+                        baseMsg
                     }
                     feedbackEnv.showToast(msg, long = true)
                     Result.failure(IllegalStateException(msg))
@@ -417,7 +446,10 @@ internal class ProfileCoordinator(
     }
 
     private suspend fun persistAndApplyProfileYaml(profileId: String, sanitizedYaml: String): Boolean {
-        val savedProfile = profileStore.writeProfileYaml(profileId, sanitizedYaml) ?: return false
+        val savedProfile = profileStore.writeProfileYaml(profileId, sanitizedYaml).getOrElse { err ->
+            feedbackEnv.showToast(err.message ?: "配置文件保存失败", long = true)
+            return false
+        } ?: return false
         if (!savedProfile.isSelected) {
             return true
         }

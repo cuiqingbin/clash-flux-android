@@ -475,7 +475,6 @@ fun ProfilesScreen(
                 onSave = { newName, newUrl ->
                     onEditProfileInfo(p.id, newName, newUrl)
                     editInfoProfileId = null
-                    Toast.makeText(context, "配置信息已更新", Toast.LENGTH_SHORT).show()
                 }
             )
         }

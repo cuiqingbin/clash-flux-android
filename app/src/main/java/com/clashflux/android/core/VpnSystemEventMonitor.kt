@@ -21,27 +21,49 @@ import kotlinx.coroutines.launch
  */
 internal class VpnSystemEventMonitor(
     private val contextProvider: () -> Context,
-    private val serviceScope: CoroutineScope
+    private val serviceScope: CoroutineScope,
+    private val readScreenInteractive: () -> Boolean = {
+        contextProvider().getSystemService(PowerManager::class.java)?.isInteractive ?: true
+    },
+    private val registerPowerReceiver: (BroadcastReceiver) -> Unit = { receiver ->
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        }
+        ContextCompat.registerReceiver(contextProvider(), receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    },
+    private val registerPackageReceiver: (BroadcastReceiver) -> Unit = { receiver ->
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(contextProvider(), receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    },
+    private val unregisterReceiver: (BroadcastReceiver) -> Unit = { receiver ->
+        contextProvider().unregisterReceiver(receiver)
+    }
 ) {
 
     private val _isScreenInteractiveFlow = MutableStateFlow(true)
     val isScreenInteractiveFlow: StateFlow<Boolean> = _isScreenInteractiveFlow.asStateFlow()
 
-    private val packageSyncLock = Any()
+    private val stateLock = Any()
+    private var closed: Boolean = false
     private var packageSyncJob: Job? = null
     private var packageChangeReceiver: BroadcastReceiver? = null
     private var powerStateReceiver: BroadcastReceiver? = null
 
     fun initScreenInteractiveState() {
-        _isScreenInteractiveFlow.value =
-            contextProvider().getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        _isScreenInteractiveFlow.value = readScreenInteractive()
     }
 
     fun registerPowerStateReceiver() {
-        if (powerStateReceiver != null) return
-        val context = contextProvider()
-        val pm = context.getSystemService(PowerManager::class.java)
-        _isScreenInteractiveFlow.value = pm?.isInteractive ?: true
+        synchronized(stateLock) {
+            if (closed || powerStateReceiver != null) return
+        }
+        _isScreenInteractiveFlow.value = readScreenInteractive()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(recvContext: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -50,7 +72,7 @@ internal class VpnSystemEventMonitor(
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         _isScreenInteractiveFlow.value = true
-                        val isIdle = context.getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+                        val isIdle = contextProvider().getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
                         if (!isIdle && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
                             MihomoCoreManager.suspendCore(false)
                         }
@@ -61,23 +83,31 @@ internal class VpnSystemEventMonitor(
                 }
             }
         }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
-        }
         runCatching {
-            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-            powerStateReceiver = receiver
+            registerPowerReceiver(receiver)
+            val shouldUnregister = synchronized(stateLock) {
+                if (closed || powerStateReceiver != null) {
+                    true
+                } else {
+                    powerStateReceiver = receiver
+                    false
+                }
+            }
+            if (shouldUnregister) {
+                runCatching { unregisterReceiver(receiver) }
+            }
         }.onFailure { e ->
             Log.w(TAG, "registerPowerStateReceiver failed: ${e.message}")
         }
     }
 
     fun unregisterPowerStateReceiver() {
-        val receiver = powerStateReceiver ?: return
-        powerStateReceiver = null
-        runCatching { contextProvider().unregisterReceiver(receiver) }
+        val receiver = synchronized(stateLock) {
+            val existing = powerStateReceiver
+            powerStateReceiver = null
+            existing
+        } ?: return
+        runCatching { unregisterReceiver(receiver) }
     }
 
     fun syncCoreSuspendWithPowerManager() {
@@ -90,7 +120,8 @@ internal class VpnSystemEventMonitor(
     }
 
     fun scheduleInstalledAppsSync(delayMs: Long = 0L) {
-        synchronized(packageSyncLock) {
+        synchronized(stateLock) {
+            if (closed) return
             packageSyncJob = schedulePackageSync(
                 scope = serviceScope,
                 previousJob = packageSyncJob,
@@ -102,8 +133,9 @@ internal class VpnSystemEventMonitor(
     }
 
     fun registerPackageChangeReceiver() {
-        if (packageChangeReceiver != null) return
-        val context = contextProvider()
+        synchronized(stateLock) {
+            if (closed || packageChangeReceiver != null) return
+        }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(recvContext: Context?, intent: Intent?) {
                 val action = intent?.action ?: return
@@ -111,27 +143,52 @@ internal class VpnSystemEventMonitor(
                 scheduleInstalledAppsSync(delayMs = PACKAGE_CHANGE_SYNC_DEBOUNCE_MS)
             }
         }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addDataScheme("package")
-        }
         runCatching {
-            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-            packageChangeReceiver = receiver
+            registerPackageReceiver(receiver)
+            val shouldUnregister = synchronized(stateLock) {
+                if (closed || packageChangeReceiver != null) {
+                    true
+                } else {
+                    packageChangeReceiver = receiver
+                    false
+                }
+            }
+            if (shouldUnregister) {
+                runCatching { unregisterReceiver(receiver) }
+            }
         }.onFailure { e ->
             Log.w(TAG, "registerPackageChangeReceiver failed: ${e.message}")
         }
     }
 
     fun unregisterPackageChangeReceiver() {
-        synchronized(packageSyncLock) {
+        val receiver = synchronized(stateLock) {
             packageSyncJob?.cancel()
             packageSyncJob = null
+            val existing = packageChangeReceiver
+            packageChangeReceiver = null
+            existing
+        } ?: return
+        runCatching { unregisterReceiver(receiver) }
+    }
+
+    fun close() {
+        val (pkgReceiver, pwrReceiver) = synchronized(stateLock) {
+            closed = true
+            packageSyncJob?.cancel()
+            packageSyncJob = null
+            val pkg = packageChangeReceiver
+            packageChangeReceiver = null
+            val pwr = powerStateReceiver
+            powerStateReceiver = null
+            pkg to pwr
         }
-        val receiver = packageChangeReceiver ?: return
-        packageChangeReceiver = null
-        runCatching { contextProvider().unregisterReceiver(receiver) }
+        if (pkgReceiver != null) {
+            runCatching { unregisterReceiver(pkgReceiver) }
+        }
+        if (pwrReceiver != null) {
+            runCatching { unregisterReceiver(pwrReceiver) }
+        }
     }
 
     companion object {

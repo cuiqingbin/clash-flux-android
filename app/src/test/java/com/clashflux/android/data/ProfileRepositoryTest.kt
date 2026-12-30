@@ -57,15 +57,15 @@ class ProfileRepositoryTest {
         assertEquals(2, second.first.size)
         assertTrue(second.second.isSelected)
 
-        val (reselected, activeAfterSelect) = repo.selectProfile(firstProfile.id)
+        val (reselected, activeAfterSelect) = repo.selectProfile(firstProfile.id).getOrThrow()
         assertEquals(firstProfile.id, activeAfterSelect?.id)
         assertFalse(reselected.first { it.id == second.second.id }.isSelected)
 
-        val (afterDelete, nextActive) = repo.deleteProfile(firstProfile.id)
+        val (afterDelete, nextActive) = repo.deleteProfile(firstProfile.id).getOrThrow()
         assertEquals(1, afterDelete.size)
         assertEquals(second.second.id, nextActive?.id)
         assertFalse(File(firstProfile.filePath).exists())
-        assertNull(repo.writeProfileYaml("missing-id", yaml))
+        assertNull(repo.writeProfileYaml("missing-id", yaml).getOrThrow())
     }
 
     @Test
@@ -119,7 +119,7 @@ class ProfileRepositoryTest {
                 listOf(ClashRule(type = "DOMAIN-SUFFIX", payload = "internal.corp", policy = "DIRECT", isCustom = true)) +
                     ClashConfigEditor.parseRules(initialYaml)
             )
-            repo.writeProfileYaml(initial.id, withCustom)
+            repo.writeProfileYaml(initial.id, withCustom).getOrThrow()
 
             currentBody = """
                 mode: rule
@@ -445,7 +445,7 @@ class ProfileRepositoryTest {
         val (_, p2) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
 
         // editProfileInfo updates target profile name and url
-        val edited = repo.editProfileInfo(p1.id, "Renamed First", "https://sub.example.com/new.yaml")
+        val edited = repo.editProfileInfo(p1.id, "Renamed First", "https://sub.example.com/new.yaml").getOrThrow()
         val updatedP1 = edited.first { it.id == p1.id }
         assertEquals("Renamed First", updatedP1.name)
         assertEquals("https://sub.example.com/new.yaml", updatedP1.url)
@@ -462,8 +462,11 @@ class ProfileRepositoryTest {
         File(dir, "profiles.json.bak").delete()
         val emptyLoaded = repo.loadProfiles()
         assertTrue(emptyLoaded.isEmpty())
-        val writeBlocked = runCatching { repo.selectProfile(p2.id) }
+        val writeBlocked = repo.selectProfile(p2.id)
         assertTrue(writeBlocked.isFailure)
+        assertTrue(repo.editProfileInfo(p2.id, "Blocked", "").isFailure)
+        assertTrue(repo.deleteProfile(p2.id).isFailure)
+        assertTrue(repo.writeProfileYaml(p2.id, yaml).isFailure)
     }
 
     @Test
