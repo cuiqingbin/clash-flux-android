@@ -24,16 +24,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -64,22 +66,31 @@ internal const val HERO_STATIC_SCALE = 1.0f
 internal const val HERO_STATIC_CONNECTED_ALPHA = 0.24f
 internal const val HERO_STATIC_IDLE_ALPHA = 0.14f
 
+@Immutable
+internal class HeroPulseState(
+    val scale: State<Float>,
+    val alpha: State<Float>
+)
+
 @Composable
 internal fun rememberHeroPulse(
     isConnected: Boolean,
     isConnecting: Boolean,
     reducedMotion: Boolean
-): Pair<Float, Float> {
+): HeroPulseState {
     val staticAlpha = if (isConnected) HERO_STATIC_CONNECTED_ALPHA else HERO_STATIC_IDLE_ALPHA
     val active = isConnected || isConnecting
-    if (reducedMotion || !active) {
-        return HERO_STATIC_SCALE to staticAlpha
-    }
 
     val pulseScale = remember { Animatable(HERO_STATIC_SCALE) }
     val pulseAlpha = remember { Animatable(staticAlpha) }
 
     LaunchedEffect(isConnected, isConnecting, reducedMotion) {
+        if (reducedMotion || !active) {
+            pulseScale.snapTo(HERO_STATIC_SCALE)
+            pulseAlpha.snapTo(staticAlpha)
+            return@LaunchedEffect
+        }
+
         pulseScale.snapTo(HERO_STATIC_SCALE)
         pulseAlpha.snapTo(0.32f)
 
@@ -125,7 +136,12 @@ internal fun rememberHeroPulse(
         pulseAlpha.snapTo(staticAlpha)
     }
 
-    return pulseScale.value to pulseAlpha.value
+    return remember(pulseScale, pulseAlpha) {
+        HeroPulseState(
+            scale = pulseScale.asState(),
+            alpha = pulseAlpha.asState()
+        )
+    }
 }
 
 @Composable
@@ -141,7 +157,7 @@ internal fun HeroConnectionCard(
     reducedMotion: Boolean = rememberReducedMotionEnabled(),
     connectedDurationSecondsFlow: StateFlow<Long>? = null
 ) {
-    val (pulseScale, pulseAlpha) = rememberHeroPulse(
+    val heroPulse = rememberHeroPulse(
         isConnected = isConnected,
         isConnecting = isConnecting,
         reducedMotion = reducedMotion
@@ -327,15 +343,19 @@ internal fun HeroConnectionCard(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(86.dp)
             ) {
+                val pulseBaseColor = (if (isConnected) extendedColors.onBrandGradient else primaryColor)
+                    .copy(alpha = 1f)
                 Box(
                     modifier = Modifier
                         .size(76.dp)
-                        .scale(pulseScale)
+                        .graphicsLayer {
+                            val scale = heroPulse.scale.value
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = heroPulse.alpha.value
+                        }
                         .clip(CircleShape)
-                        .background(
-                            if (isConnected) extendedColors.onBrandGradient.copy(alpha = pulseAlpha)
-                            else primaryColor.copy(alpha = pulseAlpha)
-                        )
+                        .background(pulseBaseColor)
                 )
 
                 val powerButtonDescription = when (status) {

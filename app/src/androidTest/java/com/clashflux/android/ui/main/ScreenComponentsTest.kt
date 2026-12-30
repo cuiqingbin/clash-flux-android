@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.main
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -41,6 +42,7 @@ import com.clashflux.android.ui.dashboard.HERO_STATIC_CONNECTED_ALPHA
 import com.clashflux.android.ui.dashboard.HERO_STATIC_IDLE_ALPHA
 import com.clashflux.android.ui.dashboard.HERO_STATIC_SCALE
 import com.clashflux.android.ui.dashboard.HeroConnectionCard
+import com.clashflux.android.ui.dashboard.HeroPulseState
 import com.clashflux.android.ui.dashboard.rememberHeroPulse
 import com.clashflux.android.ui.profiles.EditProfileFileDialog
 import com.clashflux.android.ui.profiles.EditProfileInfoDialog
@@ -323,8 +325,8 @@ class ScreenComponentsTest {
     @Test
     fun heroConnectionCard_reducedMotionRendersStaticHaloAndHandlesPowerClick() {
         var toggleCount = 0
-        var connectedPulse: Pair<Float, Float>? = null
-        var connectingPulse: Pair<Float, Float>? = null
+        var connectedPulse: HeroPulseState? = null
+        var connectingPulse: HeroPulseState? = null
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -353,8 +355,12 @@ class ScreenComponentsTest {
         }
 
         composeTestRule.waitForIdle()
-        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_CONNECTED_ALPHA, connectedPulse)
-        assertEquals(HERO_STATIC_SCALE to HERO_STATIC_IDLE_ALPHA, connectingPulse)
+        val resolvedConnectedPulse = checkNotNull(connectedPulse)
+        val resolvedConnectingPulse = checkNotNull(connectingPulse)
+        assertEquals(HERO_STATIC_SCALE, resolvedConnectedPulse.scale.value, 0.001f)
+        assertEquals(HERO_STATIC_CONNECTED_ALPHA, resolvedConnectedPulse.alpha.value, 0.001f)
+        assertEquals(HERO_STATIC_SCALE, resolvedConnectingPulse.scale.value, 0.001f)
+        assertEquals(HERO_STATIC_IDLE_ALPHA, resolvedConnectingPulse.alpha.value, 0.001f)
         composeTestRule.onNodeWithText("已连接").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
         assertEquals(1, toggleCount)
@@ -363,7 +369,7 @@ class ScreenComponentsTest {
     @Test
     fun heroConnectionCard_pulseSettlesWithinFiveSecondsAndHandlesPowerClick() {
         var toggleCount = 0
-        var latestPulse: Pair<Float, Float>? = null
+        var latestPulse: HeroPulseState? = null
 
         composeTestRule.mainClock.autoAdvance = false
         composeTestRule.setContent {
@@ -390,10 +396,55 @@ class ScreenComponentsTest {
         composeTestRule.mainClock.advanceTimeBy(5000L)
         composeTestRule.waitForIdle()
         val settledPulse = checkNotNull(latestPulse)
-        assertEquals(HERO_STATIC_SCALE, settledPulse.first, 0.001f)
-        assertEquals(HERO_STATIC_CONNECTED_ALPHA, settledPulse.second, 0.001f)
+        assertEquals(HERO_STATIC_SCALE, settledPulse.scale.value, 0.001f)
+        assertEquals(HERO_STATIC_CONNECTED_ALPHA, settledPulse.alpha.value, 0.001f)
         composeTestRule.onNodeWithContentDescription("断开 VPN 连接").performClick()
         assertEquals(1, toggleCount)
+    }
+
+    @Test
+    fun heroConnectionCard_pulseAnimationDoesNotRecomposeCardAndSettlesToStaticValues() {
+        var compositionCount = 0
+        var latestPulse: HeroPulseState? = null
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                SideEffect { compositionCount++ }
+                latestPulse = rememberHeroPulse(
+                    isConnected = true,
+                    isConnecting = false,
+                    reducedMotion = false
+                )
+                HeroConnectionCard(
+                    status = ConnectionStatus.Connected,
+                    isConnected = true,
+                    isConnecting = false,
+                    currentProfileName = "Default",
+                    currentNodeName = "HK-01",
+                    connectedDurationSeconds = 12L,
+                    onToggleConnection = {},
+                    onNavigateToProxies = {},
+                    reducedMotion = false
+                )
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(400L)
+        composeTestRule.waitForIdle()
+        val midPulse = checkNotNull(latestPulse)
+        assertTrue(midPulse.scale.value > HERO_STATIC_SCALE)
+        assertEquals(1, compositionCount)
+
+        composeTestRule.mainClock.advanceTimeBy(1200L)
+        composeTestRule.waitForIdle()
+        assertEquals(1, compositionCount)
+
+        composeTestRule.mainClock.advanceTimeBy(3600L)
+        composeTestRule.waitForIdle()
+        assertEquals(1, compositionCount)
+        assertEquals(HERO_STATIC_SCALE, midPulse.scale.value, 0.001f)
+        assertEquals(HERO_STATIC_CONNECTED_ALPHA, midPulse.alpha.value, 0.001f)
     }
 
     @Test
