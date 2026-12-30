@@ -172,4 +172,54 @@ class YamlConfigPerformanceRegressionTest {
         assertEquals("ss", proxies.first()["type"])
         assertEquals("shared-password", proxies.first()["password"])
     }
+
+    @Test
+    fun prepareRuntimeYaml_zeroIndentTenThousandRulesStaysOnFastPathWithZeroFullParses() {
+        val zeroIndentYaml = buildString(10_000 * 40) {
+            appendLine("port: 7890")
+            appendLine("socks-port: 7891")
+            appendLine("mixed-port: 7892")
+            appendLine("mode: rule")
+            appendLine("proxies: # zero-indent proxies")
+            appendLine("- name: HK-01")
+            appendLine("  type: ss")
+            appendLine("  server: 198.51.100.10")
+            appendLine("  port: 8388")
+            appendLine("  cipher: aes-128-gcm")
+            appendLine("  password: secret")
+            appendLine("- name: JP-01")
+            appendLine("  type: trojan")
+            appendLine("  server: 198.51.100.20")
+            appendLine("  port: 443")
+            appendLine("  password: secret")
+            appendLine("proxy-groups:")
+            appendLine("- name: Proxy")
+            appendLine("  type: select")
+            appendLine("  proxies:")
+            appendLine("  - HK-01")
+            appendLine("  - JP-01")
+            appendLine("  - DIRECT")
+            appendLine("rules:")
+            for (i in 0 until 10_000) {
+                appendLine("- DOMAIN-SUFFIX,zero$i.example.com,Proxy")
+            }
+            appendLine("- MATCH,Proxy")
+        }
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val runtimeYaml = ProfileRepository.prepareRuntimeYaml(zeroIndentYaml, bypassLan = true)
+
+        assertEquals(
+            "Zero-indent 10k-rule subscription must stay on fast path with 0 full parses",
+            0,
+            ClashConfigEditor.fullDocumentParseCount.get()
+        )
+        assertEquals(
+            "Zero-indent 10k-rule subscription must parse rules exactly once",
+            1,
+            ClashConfigEditor.rulesParseCount.get()
+        )
+        assertTrue(runtimeYaml.contains("192.168.0.0/16"))
+        assertTrue(runtimeYaml.contains("DOMAIN-SUFFIX,zero9999.example.com,Proxy"))
+    }
 }

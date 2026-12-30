@@ -8,6 +8,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.clashflux.android.model.ConnectionStatus
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,6 +25,12 @@ internal class VpnSystemEventMonitor(
     private val serviceScope: CoroutineScope,
     private val readScreenInteractive: () -> Boolean = {
         contextProvider().getSystemService(PowerManager::class.java)?.isInteractive ?: true
+    },
+    private val readDeviceIdleMode: () -> Boolean = {
+        contextProvider().getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+    },
+    private val suspendCore: (Boolean) -> Unit = { suspend ->
+        MihomoCoreManager.suspendCore(suspend)
     },
     private val registerPowerReceiver: (BroadcastReceiver) -> Unit = { receiver ->
         val filter = IntentFilter().apply {
@@ -50,8 +57,10 @@ internal class VpnSystemEventMonitor(
     val isScreenInteractiveFlow: StateFlow<Boolean> = _isScreenInteractiveFlow.asStateFlow()
 
     private val stateLock = Any()
+    private val powerSyncSeq = AtomicLong(0L)
     private var closed: Boolean = false
     private var packageSyncJob: Job? = null
+    private var powerSyncJob: Job? = null
     private var packageChangeReceiver: BroadcastReceiver? = null
     private var powerStateReceiver: BroadcastReceiver? = null
 
@@ -66,21 +75,7 @@ internal class VpnSystemEventMonitor(
         _isScreenInteractiveFlow.value = readScreenInteractive()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(recvContext: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        _isScreenInteractiveFlow.value = false
-                    }
-                    Intent.ACTION_SCREEN_ON -> {
-                        _isScreenInteractiveFlow.value = true
-                        val isIdle = contextProvider().getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
-                        if (!isIdle && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
-                            MihomoCoreManager.suspendCore(false)
-                        }
-                    }
-                    PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
-                        syncCoreSuspendWithPowerManager()
-                    }
-                }
+                onPowerStateAction(intent?.action)
             }
         }
         runCatching {
@@ -101,8 +96,46 @@ internal class VpnSystemEventMonitor(
         }
     }
 
+    internal fun onPowerStateAction(action: String?) {
+        when (action) {
+            Intent.ACTION_SCREEN_OFF -> {
+                _isScreenInteractiveFlow.value = false
+            }
+            Intent.ACTION_SCREEN_ON -> {
+                _isScreenInteractiveFlow.value = true
+                schedulePowerStateSync(onlyWhenConnected = true)
+            }
+            PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                schedulePowerStateSync(onlyWhenConnected = false)
+            }
+        }
+    }
+
+    private fun schedulePowerStateSync(onlyWhenConnected: Boolean) {
+        synchronized(stateLock) {
+            if (closed) return
+            val seq = powerSyncSeq.incrementAndGet()
+            powerSyncJob?.cancel()
+            powerSyncJob = serviceScope.launch {
+                if (closed || seq != powerSyncSeq.get()) return@launch
+                val isConnected = VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected
+                if (onlyWhenConnected && !isConnected) return@launch
+                val isIdle = runCatching { readDeviceIdleMode() }.getOrDefault(false)
+                if (closed || seq != powerSyncSeq.get()) return@launch
+                val shouldSuspend = shouldSuspendCoreForPowerState(
+                    isVpnConnected = VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected,
+                    isDeviceIdleMode = isIdle
+                )
+                suspendCore(shouldSuspend)
+            }
+        }
+    }
+
     fun unregisterPowerStateReceiver() {
         val receiver = synchronized(stateLock) {
+            powerSyncSeq.incrementAndGet()
+            powerSyncJob?.cancel()
+            powerSyncJob = null
             val existing = powerStateReceiver
             powerStateReceiver = null
             existing
@@ -111,12 +144,12 @@ internal class VpnSystemEventMonitor(
     }
 
     fun syncCoreSuspendWithPowerManager() {
-        val isIdle = contextProvider().getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+        val isIdle = runCatching { readDeviceIdleMode() }.getOrDefault(false)
         val shouldSuspend = shouldSuspendCoreForPowerState(
             isVpnConnected = VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected,
             isDeviceIdleMode = isIdle
         )
-        MihomoCoreManager.suspendCore(shouldSuspend)
+        suspendCore(shouldSuspend)
     }
 
     fun scheduleInstalledAppsSync(delayMs: Long = 0L) {
@@ -175,6 +208,9 @@ internal class VpnSystemEventMonitor(
     fun close() {
         val (pkgReceiver, pwrReceiver) = synchronized(stateLock) {
             closed = true
+            powerSyncSeq.incrementAndGet()
+            powerSyncJob?.cancel()
+            powerSyncJob = null
             packageSyncJob?.cancel()
             packageSyncJob = null
             val pkg = packageChangeReceiver

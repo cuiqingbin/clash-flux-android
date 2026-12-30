@@ -474,4 +474,193 @@ class MihomoControllerClientTest {
         assertEquals("invalid-time-str", MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").take(16))
         assertEquals(19, MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").length)
     }
+
+    @Test
+    fun `controlClient probeClient and baseClient use distinct Dispatchers and isolate control plane under probe saturation`() = runBlocking {
+        val controlDispatcher = MihomoControllerClient.controlClient.dispatcher
+        val probeDispatcher = MihomoControllerClient.probeClient.dispatcher
+        val geoDispatcher = MihomoControllerClient.geoClient.dispatcher
+        val baseDispatcher = NetworkClients.baseClient.dispatcher
+
+        assertTrue(controlDispatcher !== probeDispatcher)
+        assertTrue(controlDispatcher !== baseDispatcher)
+        assertTrue(probeDispatcher !== baseDispatcher)
+        assertTrue(geoDispatcher === probeDispatcher)
+        assertTrue(controlDispatcher.maxRequestsPerHost >= 16)
+        assertTrue(controlDispatcher.maxRequests >= 32)
+        assertTrue(probeDispatcher.maxRequestsPerHost >= 12)
+        assertTrue(probeDispatcher.maxRequests >= 24)
+        assertEquals(45_000, MihomoControllerClient.geoClient.readTimeoutMillis)
+
+        // Verify Authorization Bearer header is injected on both control and probe/geo clients
+        val seenAuthHeaders = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        fun stubResponse(req: Request, body: String = "{}"): Response = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+        val probeSaturated = CountDownLatch(probeDispatcher.maxRequestsPerHost)
+        val releaseProbes = CountDownLatch(1)
+        val probeTestClient = MihomoControllerClient.probeClient.newBuilder()
+            .addInterceptor { chain ->
+                seenAuthHeaders.add(chain.request().header("Authorization"))
+                probeSaturated.countDown()
+                releaseProbes.await(5, TimeUnit.SECONDS)
+                stubResponse(chain.request(), """{"delay":55}""")
+            }
+            .build()
+
+        val controlTestClient = MihomoControllerClient.controlClient.newBuilder()
+            .addInterceptor { chain ->
+                seenAuthHeaders.add(chain.request().header("Authorization"))
+                val body = when (chain.request().url.encodedPath) {
+                    "/connections" -> """{"connections":[]}"""
+                    else -> "{}"
+                }
+                stubResponse(chain.request(), body)
+            }
+            .build()
+
+        val probeJobs = List(probeDispatcher.maxRequestsPerHost) { idx ->
+            launch(Dispatchers.IO) {
+                val req = Request.Builder()
+                    .url("${MihomoControllerClient.BASE_URL}/proxies/Node-$idx/delay?timeout=5000")
+                    .get()
+                    .build()
+                MihomoControllerClient.executeProxyDelayRequest(req, httpClient = probeTestClient)
+            }
+        }
+        assertTrue("Probe pool must saturate all per-host slots", probeSaturated.await(3, TimeUnit.SECONDS))
+
+        try {
+            // Control-plane calls must succeed immediately without waiting for blocked probes
+            assertTrue(MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", httpClient = controlTestClient))
+            assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = controlTestClient))
+            assertTrue(MihomoControllerClient.closeAllConnectionsInternal(httpClient = controlTestClient))
+            assertEquals(emptyList<Any>(), MihomoControllerClient.getConnectionsInternal(httpClient = controlTestClient))
+            assertTrue(
+                seenAuthHeaders.all { it == "Bearer ${MihomoControllerClient.sessionSecret}" }
+            )
+        } finally {
+            releaseProbes.countDown()
+            probeJobs.forEach { it.join() }
+        }
+    }
+
+    @Test
+    fun `streaming DTO parsers handle explicit nulls unknown nested fields fallbacks and invalid JSON`() = runBlocking {
+        val connectionsPayload = """
+            {
+              "downloadTotal": 100,
+              "unknownNested": { "a": [1, 2, { "b": true }] },
+              "connections": [
+                null,
+                { "id": "" },
+                { "id": null },
+                {
+                  "id": "c-dest",
+                  "metadata": {
+                    "network": "",
+                    "type": null,
+                    "destinationIP": "1.1.1.1",
+                    "remoteDestination": "9.9.9.9",
+                    "uid": null,
+                    "extraField": "ignored"
+                  },
+                  "chains": ["Proxy", null, "HK-01"],
+                  "upload": null,
+                  "download": 42
+                },
+                {
+                  "id": "c-null-meta",
+                  "metadata": null,
+                  "chains": null
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsedConns = MihomoControllerClient.parseConnectionsStream(
+            connectionsPayload.byteInputStream(),
+            java.time.ZoneId.of("UTC")
+        )
+        assertEquals(2, parsedConns.size)
+        assertEquals("c-dest", parsedConns[0].id)
+        assertEquals("tcp", parsedConns[0].metadata.network)
+        assertEquals("Unknown", parsedConns[0].metadata.type)
+        assertEquals("1.1.1.1", parsedConns[0].metadata.destinationIP)
+        assertEquals(0, parsedConns[0].metadata.uid)
+        assertEquals(0L, parsedConns[0].upload)
+        assertEquals(42L, parsedConns[0].download)
+        assertEquals(listOf("Proxy", "HK-01"), parsedConns[0].chains)
+
+        assertEquals("c-null-meta", parsedConns[1].id)
+        assertEquals("tcp", parsedConns[1].metadata.network)
+        assertEquals("Unknown", parsedConns[1].metadata.type)
+        assertEquals(emptyList<String>(), parsedConns[1].chains)
+
+        assertEquals(
+            emptyList<Any>(),
+            MihomoControllerClient.parseConnectionsStream("""{"connections": null}""".byteInputStream())
+        )
+
+        val proxiesPayload = """
+            {
+              "unknownTop": [1, 2, 3],
+              "proxies": {
+                "NullEntry": null,
+                "Selector": {
+                  "type": "",
+                  "now": "HK-01",
+                  "all": ["HK-01", null, "DIRECT"],
+                  "history": null,
+                  "extra": { "nested": 123 }
+                },
+                "InvalidDelayHigh": {
+                  "type": "Vless",
+                  "history": [{ "delay": 100 }, { "delay": 65535 }]
+                },
+                "InvalidDelayZero": {
+                  "type": "Trojan",
+                  "history": [{ "delay": 0 }]
+                },
+                "ValidDelay": {
+                  "type": "Shadowsocks",
+                  "history": [{ "delay": 0 }, { "delay": 77 }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsedProxies = MihomoControllerClient.parseProxiesStream(proxiesPayload.byteInputStream())
+        assertEquals(4, parsedProxies.size)
+        assertEquals("Unknown", parsedProxies["Selector"]?.type)
+        assertEquals(listOf("HK-01", "DIRECT"), parsedProxies["Selector"]?.all)
+        assertEquals(-1, parsedProxies["Selector"]?.delay)
+        assertEquals(-1, parsedProxies["InvalidDelayHigh"]?.delay)
+        assertEquals(-1, parsedProxies["InvalidDelayZero"]?.delay)
+        assertEquals(77, parsedProxies["ValidDelay"]?.delay)
+        assertEquals(
+            emptyMap<String, MihomoControllerClient.LiveProxyInfo>(),
+            MihomoControllerClient.parseProxiesStream("""{"proxies": null}""".byteInputStream())
+        )
+
+        // Malformed JSON via streaming request executors returns null cleanly
+        val brokenJsonClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{broken-json".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        assertEquals(null, MihomoControllerClient.getConnectionsInternal(httpClient = brokenJsonClient))
+        assertEquals(null, MihomoControllerClient.getProxiesInternal(httpClient = brokenJsonClient))
+    }
 }

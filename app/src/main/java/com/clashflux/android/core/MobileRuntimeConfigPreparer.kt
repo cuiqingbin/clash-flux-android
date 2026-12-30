@@ -319,6 +319,12 @@ internal object MobileRuntimeConfigPreparer {
         return YamlDocumentCodec.dumpYamlMap(finalRoot)
     }
 
+    private fun isZeroIndentSequenceItem(line: String): Boolean {
+        return line.isNotEmpty() &&
+            line[0] == '-' &&
+            (line.length == 1 || line[1] == ' ' || line[1] == '\t')
+    }
+
     internal fun needsFullAstRewrite(yamlContent: String): Boolean {
         for (i in 0 until yamlContent.length) {
             if (YamlDocumentCodec.isUnicodeLineBreak(yamlContent[i])) {
@@ -330,6 +336,7 @@ internal object MobileRuntimeConfigPreparer {
         var seenDocStart = false
         var seenDocEnd = false
         var seenContent = false
+        var allowZeroIndentSequence = false
         for (line in yamlContent.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
@@ -352,10 +359,12 @@ internal object MobileRuntimeConfigPreparer {
                 if (!YamlDocumentCodec.isPlainDocumentMarker(trimmed, "---")) return true
                 if (seenContent || seenDocStart) return true
                 seenDocStart = true
+                allowZeroIndentSequence = false
                 continue
             }
             if (YamlDocumentCodec.isPlainDocumentMarker(trimmed, "...")) {
                 seenDocEnd = true
+                allowZeroIndentSequence = false
                 continue
             }
 
@@ -376,10 +385,18 @@ internal object MobileRuntimeConfigPreparer {
                 return true
             }
 
+            // 顶层映射键（无内联值或仅含注释）之后的合法零缩进 YAML 序列项允许留在快速路径
+            if (isZeroIndentSequenceItem(line)) {
+                if (!allowZeroIndentSequence) return true
+                seenContent = true
+                continue
+            }
+
             seenContent = true
             // 未知顶层语法行（无法解析出顶层键）强制回退全量 AST，防止快速路径静默透传
-            val key = YamlDocumentCodec.extractTopLevelKey(line) ?: return true
+            val (key, rest) = YamlDocumentCodec.extractTopLevelKeyAndRest(line) ?: return true
             if (key == "<<") return true
+            allowZeroIndentSequence = rest.isEmpty() || rest.startsWith("#")
             val lower = key.lowercase(Locale.ROOT)
             if (lower in specialRuntimeSections && !seenSpecial.add(lower)) {
                 return true

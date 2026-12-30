@@ -5,26 +5,30 @@ import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ProxyMode
 import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,7 +61,89 @@ object MihomoControllerClient {
     const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    @Serializable
+    private data class ConnectionsResponseDto(
+        val connections: List<ConnectionEntryDto?>? = null
+    )
+
+    @Serializable
+    private data class ConnectionEntryDto(
+        val id: String? = null,
+        val metadata: ConnectionMetadataDto? = null,
+        val upload: Long? = null,
+        val download: Long? = null,
+        val start: String? = null,
+        val rule: String? = null,
+        val rulePayload: String? = null,
+        val chains: List<String?>? = null
+    )
+
+    @Serializable
+    private data class ConnectionMetadataDto(
+        val network: String? = null,
+        val type: String? = null,
+        val sourceIP: String? = null,
+        val sourcePort: String? = null,
+        val host: String? = null,
+        val destinationIP: String? = null,
+        val remoteDestination: String? = null,
+        val destinationPort: String? = null,
+        val process: String? = null,
+        val processPath: String? = null,
+        val uid: Int? = null
+    )
+
+    @Serializable
+    private data class ProxiesResponseDto(
+        val proxies: Map<String, ProxyEntryDto?>? = null
+    )
+
+    @Serializable
+    private data class ProxyEntryDto(
+        val type: String? = null,
+        val now: String? = null,
+        val all: List<String?>? = null,
+        val history: List<ProxyHistoryEntryDto?>? = null
+    )
+
+    @Serializable
+    private data class ProxyHistoryEntryDto(
+        val delay: Int? = null
+    )
+
+    private const val CONTROL_MAX_REQUESTS = 32
+    private const val CONTROL_MAX_REQUESTS_PER_HOST = 16
+    private const val PROBE_MAX_REQUESTS = 24
+    private const val PROBE_MAX_REQUESTS_PER_HOST = 12
+
+    private fun createLocalDispatcher(
+        namePrefix: String,
+        maxRequests: Int,
+        maxRequestsPerHost: Int
+    ): Dispatcher {
+        val threadId = AtomicInteger(1)
+        val executor = ThreadPoolExecutor(
+            0,
+            maxRequests,
+            30L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            ThreadFactory { runnable ->
+                Thread(runnable, "$namePrefix-${threadId.getAndIncrement()}").apply {
+                    isDaemon = true
+                }
+            }
+        )
+        return Dispatcher(executor).apply {
+            this.maxRequests = maxRequests
+            this.maxRequestsPerHost = maxRequestsPerHost
+        }
+    }
 
     val sessionSecret: String = UUID.randomUUID().toString().replace("-", "")
 
@@ -70,15 +156,36 @@ object MihomoControllerClient {
         }
         .build()
 
-    private val client: OkHttpClient = NetworkClients.baseClient.newBuilder()
+    internal val controlClient: OkHttpClient = NetworkClients.baseClient.newBuilder()
+        .dispatcher(
+            createLocalDispatcher(
+                namePrefix = "mihomo-ctrl",
+                maxRequests = CONTROL_MAX_REQUESTS,
+                maxRequestsPerHost = CONTROL_MAX_REQUESTS_PER_HOST
+            )
+        )
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
         .withSessionAuth()
 
-    private val geoClient: OkHttpClient by lazy {
-        client.newBuilder()
+    internal val probeClient: OkHttpClient = NetworkClients.baseClient.newBuilder()
+        .dispatcher(
+            createLocalDispatcher(
+                namePrefix = "mihomo-probe",
+                maxRequests = PROBE_MAX_REQUESTS,
+                maxRequestsPerHost = PROBE_MAX_REQUESTS_PER_HOST
+            )
+        )
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
+        .withSessionAuth()
+
+    internal val geoClient: OkHttpClient by lazy {
+        probeClient.newBuilder()
             .readTimeout(45, TimeUnit.SECONDS)
             .build()
     }
@@ -135,7 +242,7 @@ object MihomoControllerClient {
         mixedPort: Int? = null,
         port: Int? = null,
         socksPort: Int? = null,
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): Boolean = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
@@ -174,7 +281,7 @@ object MihomoControllerClient {
     suspend fun getProxies(): Map<String, LiveProxyInfo>? = getProxiesInternal()
 
     internal suspend fun getProxiesInternal(
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): Map<String, LiveProxyInfo>? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -187,13 +294,15 @@ object MihomoControllerClient {
 
     internal suspend fun executeGetProxiesRequest(
         request: Request,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = controlClient
     ): Map<String, LiveProxyInfo>? {
         return try {
             httpClient.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                parseProxiesJson(body)
+                val body = response.body ?: return null
+                body.byteStream().use { stream ->
+                    parseProxiesStream(stream)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -208,7 +317,7 @@ object MihomoControllerClient {
     internal suspend fun selectProxyInternal(
         groupName: String,
         proxyName: String,
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): Boolean = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("name", proxyName) }.toString()
@@ -232,12 +341,12 @@ object MihomoControllerClient {
             .get()
             .build()
 
-        executeProxyDelayRequest(request)
+        executeProxyDelayRequest(request, httpClient = probeClient)
     }
 
     internal suspend fun executeProxyDelayRequest(
         request: Request,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = probeClient
     ): ProxyDelayResult {
         return try {
             httpClient.newCall(request).awaitResponse().use { response ->
@@ -282,7 +391,7 @@ object MihomoControllerClient {
         groupName: String,
         testUrl: String = DEFAULT_TEST_URL,
         timeoutMs: Int = 5000,
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = probeClient,
         baseUrl: String = BASE_URL
     ): Map<String, Int>? = withContext(Dispatchers.IO) {
         val encodedGroup = encodePathSegment(groupName)
@@ -297,7 +406,7 @@ object MihomoControllerClient {
 
     internal suspend fun executeGroupDelayRequest(
         request: Request,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = probeClient
     ): Map<String, Int>? {
         return try {
             httpClient.newCall(request).awaitResponse().use { response ->
@@ -323,7 +432,7 @@ object MihomoControllerClient {
     suspend fun getConnections(): List<ConnectionItem>? = getConnectionsInternal()
 
     internal suspend fun getConnectionsInternal(
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): List<ConnectionItem>? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -336,13 +445,15 @@ object MihomoControllerClient {
 
     internal suspend fun executeGetConnectionsRequest(
         request: Request,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = controlClient
     ): List<ConnectionItem>? {
         return try {
             httpClient.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                parseConnectionsJson(body)
+                val body = response.body ?: return null
+                body.byteStream().use { stream ->
+                    parseConnectionsStream(stream)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -356,7 +467,7 @@ object MihomoControllerClient {
 
     internal suspend fun closeConnectionInternal(
         connectionId: String,
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -370,7 +481,7 @@ object MihomoControllerClient {
     suspend fun closeAllConnections(): Boolean = closeAllConnectionsInternal()
 
     internal suspend fun closeAllConnectionsInternal(
-        httpClient: OkHttpClient = client,
+        httpClient: OkHttpClient = controlClient,
         baseUrl: String = BASE_URL
     ): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -383,7 +494,7 @@ object MihomoControllerClient {
 
     internal suspend fun executeSuccess(
         request: Request,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = controlClient
     ): Boolean {
         return try {
             httpClient.newCall(request).awaitResponse().use { it.isSuccessful }
@@ -394,59 +505,82 @@ object MihomoControllerClient {
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
+    internal fun parseConnectionsStream(
+        inputStream: InputStream,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<ConnectionItem> {
+        val dto = json.decodeFromStream<ConnectionsResponseDto>(inputStream)
+        return mapConnectionsDto(dto, zoneId)
+    }
+
     internal fun parseConnectionsJson(
         jsonStr: String,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): List<ConnectionItem> {
-        val root = json.parseToJsonElement(jsonStr).jsonObject
-        val array = root["connections"] as? JsonArray ?: return emptyList()
-        return array.mapNotNull { elem ->
-            val obj = elem as? JsonObject ?: return@mapNotNull null
-            val id = obj.str("id").ifEmpty { return@mapNotNull null }
-            val metaObj = obj["metadata"] as? JsonObject
+        val dto = json.decodeFromString<ConnectionsResponseDto>(jsonStr)
+        return mapConnectionsDto(dto, zoneId)
+    }
+
+    private fun mapConnectionsDto(
+        dto: ConnectionsResponseDto,
+        zoneId: ZoneId
+    ): List<ConnectionItem> {
+        val entries = dto.connections ?: return emptyList()
+        return entries.mapNotNull { entry ->
+            if (entry == null) return@mapNotNull null
+            val id = entry.id.orEmpty().ifEmpty { return@mapNotNull null }
+            val meta = entry.metadata
             val metadata = ConnectionMetadata(
-                network = metaObj?.str("network")?.ifEmpty { "tcp" } ?: "tcp",
-                type = metaObj?.str("type")?.ifEmpty { "Unknown" } ?: "Unknown",
-                sourceIP = metaObj?.str("sourceIP").orEmpty(),
-                sourcePort = metaObj?.str("sourcePort").orEmpty(),
-                host = metaObj?.str("host").orEmpty(),
-                destinationIP = metaObj?.str("destinationIP")?.ifEmpty { metaObj.str("remoteDestination") }.orEmpty(),
-                destinationPort = metaObj?.str("destinationPort").orEmpty(),
-                process = metaObj?.str("process").orEmpty(),
-                processPath = metaObj?.str("processPath").orEmpty(),
-                uid = metaObj?.get("uid")?.jsonPrimitive?.intOrNull ?: 0
+                network = meta?.network?.ifEmpty { "tcp" } ?: "tcp",
+                type = meta?.type?.ifEmpty { "Unknown" } ?: "Unknown",
+                sourceIP = meta?.sourceIP.orEmpty(),
+                sourcePort = meta?.sourcePort.orEmpty(),
+                host = meta?.host.orEmpty(),
+                destinationIP = meta?.destinationIP?.takeIf { it.isNotEmpty() }
+                    ?: meta?.remoteDestination.orEmpty(),
+                destinationPort = meta?.destinationPort.orEmpty(),
+                process = meta?.process.orEmpty(),
+                processPath = meta?.processPath.orEmpty(),
+                uid = meta?.uid ?: 0
             )
-            val chains = (obj["chains"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                ?: emptyList()
+            val chains = entry.chains?.filterNotNull() ?: emptyList()
 
             ConnectionItem(
                 id = id,
                 metadata = metadata,
-                upload = obj["upload"]?.jsonPrimitive?.longOrNull ?: 0L,
-                download = obj["download"]?.jsonPrimitive?.longOrNull ?: 0L,
-                start = formatStartTime(obj.str("start"), zoneId),
-                rule = obj.str("rule"),
-                rulePayload = obj.str("rulePayload"),
+                upload = entry.upload ?: 0L,
+                download = entry.download ?: 0L,
+                start = formatStartTime(entry.start.orEmpty(), zoneId),
+                rule = entry.rule.orEmpty(),
+                rulePayload = entry.rulePayload.orEmpty(),
                 chains = chains
             )
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
+    internal fun parseProxiesStream(inputStream: InputStream): Map<String, LiveProxyInfo> {
+        val dto = json.decodeFromStream<ProxiesResponseDto>(inputStream)
+        return mapProxiesDto(dto)
+    }
+
     internal fun parseProxiesJson(jsonStr: String): Map<String, LiveProxyInfo> {
-        val root = json.parseToJsonElement(jsonStr).jsonObject
-        val proxiesObj = root["proxies"] as? JsonObject ?: return emptyMap()
-        return buildMap {
-            proxiesObj.forEach { (name, elem) ->
-                val obj = elem as? JsonObject ?: return@forEach
-                val type = obj.str("type").ifEmpty { "Unknown" }
-                val now = obj.str("now")
-                val all = (obj["all"] as? JsonArray)
-                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                    ?: emptyList()
-                val latestDelay = (obj["history"] as? JsonArray)
+        val dto = json.decodeFromString<ProxiesResponseDto>(jsonStr)
+        return mapProxiesDto(dto)
+    }
+
+    private fun mapProxiesDto(dto: ProxiesResponseDto): Map<String, LiveProxyInfo> {
+        val proxiesMap = dto.proxies ?: return emptyMap()
+        return buildMap(proxiesMap.size) {
+            proxiesMap.forEach { (name, entry) ->
+                if (entry == null) return@forEach
+                val type = entry.type?.ifEmpty { "Unknown" } ?: "Unknown"
+                val now = entry.now.orEmpty()
+                val all = entry.all?.filterNotNull() ?: emptyList()
+                val latestDelay = entry.history
                     ?.lastOrNull()
-                    ?.let { (it as? JsonObject)?.get("delay")?.jsonPrimitive?.intOrNull }
+                    ?.delay
                     ?.takeIf { it in 1..65534 }
                     ?: -1
                 put(
@@ -461,10 +595,6 @@ object MihomoControllerClient {
                 )
             }
         }
-    }
-
-    private fun JsonObject.str(key: String): String {
-        return (this[key] as? JsonPrimitive)?.contentOrNull ?: ""
     }
 
     internal fun formatStartTime(

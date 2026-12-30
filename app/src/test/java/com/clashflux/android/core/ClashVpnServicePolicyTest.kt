@@ -519,4 +519,26 @@ class ClashVpnServicePolicyTest {
         runCurrent()
         assertEquals(2, syncRuns)
     }
+
+    @Test
+    fun shouldSyncTrafficOnDestroy_onlySyncsWhenActiveAndNotSupersededByNewInstance() {
+        assertTrue(
+            ClashVpnService.shouldSyncTrafficOnDestroy(
+                wasActiveOnDestroy = true,
+                hasNewActiveServiceInstance = false
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSyncTrafficOnDestroy(
+                wasActiveOnDestroy = true,
+                hasNewActiveServiceInstance = true
+            )
+        )
+        assertFalse(
+            ClashVpnService.shouldSyncTrafficOnDestroy(
+                wasActiveOnDestroy = false,
+                hasNewActiveServiceInstance = false
+            )
+        )
+    }
 }

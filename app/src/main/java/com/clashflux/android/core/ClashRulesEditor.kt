@@ -20,7 +20,7 @@ internal object ClashRulesEditor {
     fun mergeCustomRules(newYaml: String, customRules: List<ClashRule>): String {
         if (customRules.isEmpty()) return newYaml
         val sanitized = YamlDocumentCodec.sanitizeYaml(newYaml)
-        val incoming = parseRules(sanitized)
+        val incoming = parseRules(sanitized, generateIds = false)
         val incomingKeys = incoming.map { "${it.type.uppercase()}|${it.payload.trim()}|${it.policy}" }.toSet()
         val dedupedCustom = customRules.filter { rule ->
             "${rule.type.uppercase()}|${rule.payload.trim()}|${rule.policy}" !in incomingKeys
