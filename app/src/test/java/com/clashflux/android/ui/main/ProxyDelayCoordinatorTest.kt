@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -316,5 +318,87 @@ class ProxyDelayCoordinatorTest {
         assertEquals(0, syncCalls)
         val nodes = groups.value.single().all
         assertTrue(nodes.all { it.delay == -1 && !it.isTesting })
+    }
+
+    @Test
+    fun `testGroupDelay preserves unchanged group references while updating target and shared groups`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val mainBefore = ProxyGroup(
+            name = "Main",
+            type = "select",
+            now = "HK-01",
+            all = listOf(
+                ProxyNode("HK-01", "vless"),
+                ProxyNode("US-01", "vmess")
+            )
+        )
+        val sharedBefore = ProxyGroup(
+            name = "Shared",
+            type = "select",
+            now = "HK-01",
+            all = listOf(ProxyNode("HK-01", "vless"))
+        )
+        val unrelatedBefore = ProxyGroup(
+            name = "Unrelated",
+            type = "select",
+            now = "JP-01",
+            all = listOf(ProxyNode("JP-01", "trojan", delay = 55, isTesting = false))
+        )
+        val groups = MutableStateFlow(listOf(mainBefore, sharedBefore, unrelatedBefore))
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            controllerGroupDelayHandler = { mapOf("HK-01" to 42) }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
+
+        coordinator.testGroupDelay("Main") {}
+        advanceUntilIdle()
+
+        val mainAfter = groups.value.first { it.name == "Main" }
+        val sharedAfter = groups.value.first { it.name == "Shared" }
+        val unrelatedAfter = groups.value.first { it.name == "Unrelated" }
+
+        assertNotSame(mainBefore, mainAfter)
+        assertNotSame(sharedBefore, sharedAfter)
+        assertSame(unrelatedBefore, unrelatedAfter)
+        assertEquals(42, mainAfter.all.first { it.name == "HK-01" }.delay)
+        assertEquals(-1, mainAfter.all.first { it.name == "US-01" }.delay)
+        assertTrue(mainAfter.all.none { it.isTesting })
+        assertEquals(42, sharedAfter.all.first { it.name == "HK-01" }.delay)
+        assertFalse(sharedAfter.all.first { it.name == "HK-01" }.isTesting)
+    }
+
+    @Test
+    fun `warmUpPrimaryGroupDelays reuses unchanged groups and original list when no delays change`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val primaryBefore = ProxyGroup(
+            name = "Proxy",
+            type = "select",
+            now = "HK-01",
+            all = listOf(ProxyNode("HK-01", "vless", delay = null, isTesting = false))
+        )
+        val unrelatedBefore = ProxyGroup(
+            name = "Unrelated",
+            type = "select",
+            now = "JP-01",
+            all = listOf(ProxyNode("JP-01", "trojan", delay = 80, isTesting = false))
+        )
+        val groups = MutableStateFlow(listOf(primaryBefore, unrelatedBefore))
+        val env = StubDelayEnv().apply {
+            controllerGroupDelayHandler = { mapOf("HK-01" to 45) }
+        }
+        val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+        coordinator.warmUpPrimaryGroupDelays()
+
+        val afterFirstWarmup = groups.value
+        assertNotSame(primaryBefore, afterFirstWarmup.first { it.name == "Proxy" })
+        assertEquals(45, afterFirstWarmup.first { it.name == "Proxy" }.all.single().delay)
+        assertSame(unrelatedBefore, afterFirstWarmup.first { it.name == "Unrelated" })
+
+        coordinator.resetForConfigChange()
+        coordinator.warmUpPrimaryGroupDelays()
+
+        assertSame(afterFirstWarmup, groups.value)
     }
 }

@@ -14,7 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -56,6 +56,18 @@ import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+internal const val PROXY_FILTER_DEBOUNCE_MS = 150L
+
+@Immutable
+internal data class ProxyListDisplayState(
+    val displayGroups: List<ProxyGroup>,
+    val flatRows: List<ProxyListRow>,
+    val appliedQuery: String
+)
 
 internal sealed interface ProxyListRow {
     val key: String
@@ -163,6 +175,21 @@ internal fun buildProxyListRows(
     return rows
 }
 
+internal fun computeProxyListDisplayState(
+    groups: List<ProxyGroup>,
+    expandedSnapshot: Map<String, Boolean>,
+    searchQuery: String,
+    sortByDelay: Boolean
+): ProxyListDisplayState {
+    val displayGroups = filterAndSortProxyGroups(groups, searchQuery, sortByDelay)
+    val flatRows = buildProxyListRows(displayGroups, expandedSnapshot, searchQuery)
+    return ProxyListDisplayState(
+        displayGroups = displayGroups,
+        flatRows = flatRows,
+        appliedQuery = searchQuery
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(
@@ -199,14 +226,39 @@ fun ProxiesScreen(
     var selectedNodeMenu by remember { mutableStateOf<Pair<String, ProxyNode>?>(null) }
     var ruleCreationTargetNode by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val displayGroups = remember(groups, searchQuery, sortByDelay) {
-        filterAndSortProxyGroups(groups, searchQuery, sortByDelay)
-    }
-    val flatRows by remember(displayGroups, searchQuery, expandedMap) {
-        derivedStateOf {
-            buildProxyListRows(displayGroups, expandedMap, searchQuery)
+    val expandedSnapshot = expandedMap.toMap()
+    var lastQuery by remember { mutableStateOf(searchQuery) }
+    val listDisplayState by produceState(
+        initialValue = remember {
+            computeProxyListDisplayState(
+                groups = groups,
+                expandedSnapshot = expandedSnapshot,
+                searchQuery = searchQuery,
+                sortByDelay = sortByDelay
+            )
+        },
+        groups,
+        searchQuery,
+        sortByDelay,
+        expandedSnapshot
+    ) {
+        val queryChanged = lastQuery != searchQuery
+        lastQuery = searchQuery
+        if (queryChanged && searchQuery.isNotBlank()) {
+            delay(PROXY_FILTER_DEBOUNCE_MS)
+        }
+        value = withContext(Dispatchers.Default) {
+            computeProxyListDisplayState(
+                groups = groups,
+                expandedSnapshot = expandedSnapshot,
+                searchQuery = searchQuery,
+                sortByDelay = sortByDelay
+            )
         }
     }
+    val displayGroups = listDisplayState.displayGroups
+    val flatRows = listDisplayState.flatRows
+    val appliedQuery = listDisplayState.appliedQuery
     val bulkTestingGroups = remember(displayGroups) {
         displayGroups
             .filter { group -> group.all.count { it.isTesting } > 1 }
@@ -300,7 +352,7 @@ fun ProxiesScreen(
                         )
                     }
                 }
-            } else if (displayGroups.isEmpty()) {
+            } else if (displayGroups.isEmpty() && appliedQuery.isNotBlank()) {
                 item(key = "proxies_search_empty", contentType = "proxies_empty") {
                     Box(
                         modifier = Modifier
@@ -310,7 +362,7 @@ fun ProxiesScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         LiveStatusText(
-                            text = "未匹配到符合「$searchQuery」的策略组或节点",
+                            text = "未匹配到符合「$appliedQuery」的策略组或节点",
                             mode = LiveRegionMode.Polite,
                             color = ClashFluxTheme.colors.mutedText,
                             style = MaterialTheme.typography.bodyMedium
@@ -635,8 +687,7 @@ private fun Modifier.proxyCardSectionBorder(
     drawTop: Boolean,
     drawBottom: Boolean,
     strokeWidth: Dp = 1.dp
-): Modifier = drawWithContent {
-    drawContent()
+): Modifier = drawWithCache {
     val strokePx = strokeWidth.toPx()
     val halfStroke = strokePx / 2f
     val left = halfStroke
@@ -644,9 +695,10 @@ private fun Modifier.proxyCardSectionBorder(
     val right = size.width - halfStroke
     val bottom = size.height - halfStroke
     val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+    val stroke = Stroke(width = strokePx)
 
-    if (drawTop && roundTop) {
-        val path = Path().apply {
+    val cachedPath = when {
+        drawTop && roundTop -> Path().apply {
             moveTo(left, size.height)
             lineTo(left, top + r)
             arcTo(
@@ -664,9 +716,8 @@ private fun Modifier.proxyCardSectionBorder(
             )
             lineTo(right, size.height)
         }
-        drawPath(path = path, color = color, style = Stroke(width = strokePx))
-    } else if (drawBottom && roundBottom) {
-        val path = Path().apply {
+
+        drawBottom && roundBottom -> Path().apply {
             moveTo(left, 0f)
             lineTo(left, bottom - r)
             arcTo(
@@ -684,10 +735,23 @@ private fun Modifier.proxyCardSectionBorder(
             )
             lineTo(right, 0f)
         }
-        drawPath(path = path, color = color, style = Stroke(width = strokePx))
-    } else {
-        drawLine(color = color, start = Offset(left, 0f), end = Offset(left, size.height), strokeWidth = strokePx)
-        drawLine(color = color, start = Offset(right, 0f), end = Offset(right, size.height), strokeWidth = strokePx)
+
+        else -> null
+    }
+
+    val leftStart = Offset(left, 0f)
+    val leftEnd = Offset(left, size.height)
+    val rightStart = Offset(right, 0f)
+    val rightEnd = Offset(right, size.height)
+
+    onDrawWithContent {
+        drawContent()
+        if (cachedPath != null) {
+            drawPath(path = cachedPath, color = color, style = stroke)
+        } else {
+            drawLine(color = color, start = leftStart, end = leftEnd, strokeWidth = strokePx)
+            drawLine(color = color, start = rightStart, end = rightEnd, strokeWidth = strokePx)
+        }
     }
 }
 @Composable

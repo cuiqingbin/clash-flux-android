@@ -108,14 +108,7 @@ internal class ProxyDelayCoordinator(
             }
             if (delayMap.isNotEmpty() && epoch == profileEpoch.get()) {
                 proxyGroups.update { groups ->
-                    groups.map { group ->
-                        group.copy(
-                            all = group.all.map { node ->
-                                val d = delayMap[node.name]
-                                if (d != null && d > 0) node.copy(delay = d, isTesting = false) else node
-                            }
-                        )
-                    }
+                    updateGroupsWithDelays(groups = groups, delayMap = delayMap)
                 }
             }
             if (epoch == profileEpoch.get()) {
@@ -274,6 +267,9 @@ internal class ProxyDelayCoordinator(
 
     private fun clearGroupTestingFlag(groupName: String) {
         proxyGroups.update { groups ->
+            if (groups.none { it.name == groupName && it.all.any { node -> node.isTesting } }) {
+                return@update groups
+            }
             groups.map { group ->
                 if (group.name == groupName && group.all.any { it.isTesting }) {
                     group.copy(all = group.all.map { if (it.isTesting) it.copy(isTesting = false) else it })
@@ -348,30 +344,52 @@ internal class ProxyDelayCoordinator(
 
     private fun applyGroupDelayResults(targetGroupName: String, delayMap: Map<String, Int>) {
         proxyGroups.update { groups ->
-            groups.map { group ->
-                if (group.name == targetGroupName) {
-                    group.copy(
-                        all = group.all.map { node ->
-                            val realDelay = delayMap[node.name]
-                            node.copy(
-                                delay = if (realDelay != null && realDelay > 0) realDelay else -1,
-                                isTesting = false
-                            )
-                        }
-                    )
+            updateGroupsWithDelays(
+                groups = groups,
+                delayMap = delayMap,
+                targetGroupName = targetGroupName
+            )
+        }
+    }
+
+    private fun updateGroupsWithDelays(
+        groups: List<ProxyGroup>,
+        delayMap: Map<String, Int>,
+        targetGroupName: String? = null
+    ): List<ProxyGroup> {
+        var anyGroupChanged = false
+        val updatedGroups = ArrayList<ProxyGroup>(groups.size)
+        for (group in groups) {
+            val isTargetGroup = targetGroupName != null && group.name == targetGroupName
+            var groupChanged = false
+            val updatedNodes = ArrayList<ProxyNode>(group.all.size)
+            for (node in group.all) {
+                val realDelay = delayMap[node.name]
+                val updatedNode = if (isTargetGroup) {
+                    val nextDelay = if (realDelay != null && realDelay > 0) realDelay else -1
+                    if (node.delay != nextDelay || node.isTesting) {
+                        groupChanged = true
+                        node.copy(delay = nextDelay, isTesting = false)
+                    } else {
+                        node
+                    }
                 } else {
-                    group.copy(
-                        all = group.all.map { node ->
-                            val realDelay = delayMap[node.name]
-                            if (realDelay != null && realDelay > 0) {
-                                node.copy(delay = realDelay, isTesting = false)
-                            } else {
-                                node
-                            }
-                        }
-                    )
+                    if (realDelay != null && realDelay > 0 && (node.delay != realDelay || node.isTesting)) {
+                        groupChanged = true
+                        node.copy(delay = realDelay, isTesting = false)
+                    } else {
+                        node
+                    }
                 }
+                updatedNodes.add(updatedNode)
+            }
+            if (groupChanged) {
+                anyGroupChanged = true
+                updatedGroups.add(group.copy(all = updatedNodes))
+            } else {
+                updatedGroups.add(group)
             }
         }
+        return if (anyGroupChanged) updatedGroups else groups
     }
 }

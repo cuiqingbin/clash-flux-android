@@ -135,4 +135,52 @@ class ProxiesListFlatteningTest {
         assertEquals("node:DupGroup:SameNode#2", keys[2])
         assertEquals("node:DupGroup:SameNode#3", keys[3])
     }
+
+    @Test
+    fun computeProxyListDisplayState_combinesFilterSortExpansionAndAppliedQuery() {
+        val state = computeProxyListDisplayState(
+            groups = sampleGroups,
+            expandedSnapshot = mapOf("Proxy" to false, "Auto" to false, "EmptyGroup" to false),
+            searchQuery = "Proxy",
+            sortByDelay = true
+        )
+
+        assertEquals("Proxy", state.appliedQuery)
+        assertEquals(1, state.displayGroups.size)
+        assertEquals(listOf("HK-01", "JP-02", "US-03"), state.displayGroups.single().all.map { it.name })
+        // Non-blank search auto-expands matching group: 1 header + 3 sorted nodes
+        assertEquals(4, state.flatRows.size)
+        val header = state.flatRows[0] as ProxyListRow.GroupHeader
+        assertTrue(header.isExpanded)
+        assertTrue(header.hasVisibleNodes)
+        val firstNode = state.flatRows[1] as ProxyListRow.NodeRow
+        assertEquals("HK-01", firstNode.node.name)
+    }
+
+    @Test
+    fun computeProxyListDisplayState_preservesAppliedQueryForEmptyResultsAndRestoresOnClear() {
+        val emptyState = computeProxyListDisplayState(
+            groups = sampleGroups,
+            expandedSnapshot = mapOf("Proxy" to true, "Auto" to false, "EmptyGroup" to true),
+            searchQuery = "NoSuchNode",
+            sortByDelay = false
+        )
+
+        assertTrue(emptyState.displayGroups.isEmpty())
+        assertTrue(emptyState.flatRows.isEmpty())
+        assertEquals("NoSuchNode", emptyState.appliedQuery)
+
+        val clearedState = computeProxyListDisplayState(
+            groups = sampleGroups,
+            expandedSnapshot = mapOf("Proxy" to true, "Auto" to false, "EmptyGroup" to true),
+            searchQuery = "",
+            sortByDelay = false
+        )
+
+        assertEquals(3, clearedState.displayGroups.size)
+        assertEquals(6, clearedState.flatRows.size)
+        assertEquals("", clearedState.appliedQuery)
+        val autoHeader = clearedState.flatRows[4] as ProxyListRow.GroupHeader
+        assertFalse(autoHeader.isExpanded)
+    }
 }
