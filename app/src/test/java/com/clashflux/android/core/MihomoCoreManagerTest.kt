@@ -526,4 +526,44 @@ class MihomoCoreManagerTest {
         )
         assertEquals("updated-bytes", target.readText())
     }
+
+    @Test
+    fun loadConfigInternal_preservesExistingConfigAndReturnsFalseWhenRuntimeSanitizationFailsClosed() = runBlocking {
+        val homeDir = tempFolder.newFolder("clash_home_fail_closed")
+        val targetFile = File(homeDir, "config.yaml")
+        val existingSafeYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+        targetFile.writeText(existingSafeYaml)
+
+        val aliases = List(51) { "*m" }.joinToString(", ")
+        val maliciousProfile = tempFolder.newFile("alias_bomb.yaml").apply {
+            writeText(
+                """
+                {
+                  proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
+                  x-anchor: &m { k: v },
+                  x-pad: [$aliases],
+                  hosts: { marker.example: "127.0.0.1" }
+                }
+                """.trimIndent()
+            )
+        }
+
+        var nativeLoadCalls = 0
+        val loaded = MihomoCoreManager.loadConfigInternal(
+            configFile = maliciousProfile,
+            homeDir = homeDir,
+            settings = AppSettings(),
+            writeOverride = { _, _ -> },
+            nativeLoad = {
+                nativeLoadCalls++
+                true
+            }
+        )
+
+        assertFalse("当运行时净化 fail-closed 失败时 loadConfigInternal 必须返回 false", loaded)
+        assertEquals("fail-closed 拒绝后不得调用 nativeLoad", 0, nativeLoadCalls)
+        assertEquals("既有安全 config.yaml 必须保持原样不被覆盖", existingSafeYaml, targetFile.readText())
+        assertNotNull("lastLoadError 必须记录失败原因", MihomoCoreManager.lastLoadError)
+        assertTrue(MihomoCoreManager.lastLoadError.orEmpty().contains("安全解析"))
+    }
 }
