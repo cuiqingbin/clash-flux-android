@@ -34,7 +34,10 @@ fun EditProfileInfoDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         ScrollableDialogShell(
             paneTitle = "编辑配置信息",
@@ -46,8 +49,7 @@ fun EditProfileInfoDialog(
             actions = {
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.padding(end = 12.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("取消")
                 }

@@ -3,6 +3,7 @@ package com.clashflux.android.ui.profiles
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.AccessibleSwitchRow
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
@@ -134,6 +136,8 @@ internal fun ProxyDetailEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.imePadding(),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         title = {
             Text(
                 text = if (isNew) "添加代理节点" else "编辑代理节点",

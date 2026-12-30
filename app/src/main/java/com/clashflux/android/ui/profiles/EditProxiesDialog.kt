@@ -44,6 +44,7 @@ import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.SearchField
 import androidx.compose.ui.res.painterResource
 
@@ -257,16 +258,11 @@ fun EditProxiesDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                ResponsiveDialogActionBar {
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = !isSaving,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(end = 12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("取消")
                     }

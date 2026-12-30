@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +45,7 @@ internal fun FullScreenEditorDialog(
         onDismissRequest = { if (dismissEnabled) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = dismissEnabled,
             dismissOnClickOutside = dismissEnabled
         )
@@ -51,6 +53,7 @@ internal fun FullScreenEditorDialog(
         AccessibleDialogSurface(
             paneTitle = paneTitle,
             modifier = Modifier
+                .imePadding()
                 .fillMaxWidth(widthFraction)
                 .fillMaxHeight(0.92f)
         ) {

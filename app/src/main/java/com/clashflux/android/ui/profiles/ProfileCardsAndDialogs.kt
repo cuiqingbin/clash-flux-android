@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,12 +45,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
 import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.runSuspendCatching
@@ -115,6 +118,7 @@ internal fun ProfileCardItem(
             .accessibleCardClickAndLongPress(
                 onClickLabel = selectProfileLabel,
                 onLongClickLabel = moreOptionsDesc,
+                role = Role.RadioButton,
                 selected = profile.isSelected,
                 stateDescription = if (profile.isSelected) "已选中" else "未选中",
                 onClick = onSelect,
@@ -329,6 +333,8 @@ internal fun AddProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.imePadding(),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         title = { Text(text = "添加订阅配置", fontWeight = FontWeight.Bold) },
         text = {
             Column(

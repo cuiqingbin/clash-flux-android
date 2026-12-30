@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -27,21 +28,56 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.clashflux.android.theme.ClashFluxTheme
+
+internal fun shouldStackResponsiveHeader(
+    availableWidth: Dp,
+    stackThreshold: Dp,
+    fontScale: Float,
+    fontScaleStackThreshold: Float
+): Boolean = availableWidth < stackThreshold || fontScale >= fontScaleStackThreshold
+
+/**
+ * Shared right-aligned wrapping dialog footer action bar backed by [FlowRow] so action buttons
+ * wrap cleanly onto multiple lines under narrow viewports or 200% font scale without clipping.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ResponsiveDialogActionBar(
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 12.dp,
+    verticalSpacing: Dp = 8.dp,
+    content: @Composable FlowRowScope.() -> Unit
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
 
 /**
  * Shared modal dialog container that keeps the header and action buttons visible while
- * allowing the body content to scroll vertically at up to 200% font scale.
+ * allowing the body content to scroll vertically at up to 200% font scale and avoiding IME overlap.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScrollableDialogShell(
     header: @Composable () -> Unit,
@@ -59,6 +95,7 @@ fun ScrollableDialogShell(
 
     Surface(
         modifier = modifier
+            .imePadding()
             .fillMaxWidth(0.92f)
             .heightIn(max = maxDialogHeight)
             .then(
@@ -88,12 +125,7 @@ fun ScrollableDialogShell(
                 content = body
             )
             Spacer(modifier = Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions
-            )
+            ResponsiveDialogActionBar(content = actions)
         }
     }
 }
@@ -127,35 +159,71 @@ fun ResponsiveChipGroup(
 
 /**
  * Shared horizontal header/summary row that constrains the leading content with [Modifier.weight]
- * so trailing action buttons, badges, or metrics are never pushed off-screen at 200% font scale.
+ * in standard viewports and automatically stacks [trailing] below [leading] (with wrapping
+ * support via [FlowRow]) when the container width falls below [stackThreshold] or the system
+ * font scale reaches [fontScaleStackThreshold].
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResponsiveHeaderRow(
     leading: @Composable () -> Unit,
     trailing: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
     spacing: Dp = 8.dp,
-    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically
+    verticalSpacing: Dp = 6.dp,
+    trailingSpacing: Dp = 0.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    stackThreshold: Dp = 300.dp,
+    fontScaleStackThreshold: Float = 1.5f
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = verticalAlignment
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            leading()
-        }
-        Spacer(modifier = Modifier.width(spacing))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            content = trailing
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val shouldStack = shouldStackResponsiveHeader(
+            availableWidth = maxWidth,
+            stackThreshold = stackThreshold,
+            fontScale = fontScale,
+            fontScaleStackThreshold = fontScaleStackThreshold
         )
+        if (shouldStack) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    leading()
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
+                    verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    content = trailing
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = verticalAlignment
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    leading()
+                }
+                Spacer(modifier = Modifier.width(spacing))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = trailing
+                )
+            }
+        }
     }
 }
 
 /**
  * Shared modal bottom sheet wrapper that provides vertical scrolling, navigation bar inset
- * padding, and optional [paneTitle] semantics so action sheets remain accessible at 200% font scale.
+ * padding, optional [paneTitle] semantics, and an optional structured [title] marked with
+ * [semanticHeading] so action sheets remain accessible at 200% font scale.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,7 +231,13 @@ fun ScrollableActionSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    paneTitle: String? = null,
+    title: String? = null,
+    subtitle: String? = null,
+    titleStyle: TextStyle = MaterialTheme.typography.titleLarge,
+    subtitleStyle: TextStyle = MaterialTheme.typography.bodySmall,
+    subtitleColor: Color = ClashFluxTheme.colors.mutedText,
+    headerBottomSpacing: Dp = 16.dp,
+    paneTitle: String? = title,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     contentSpacing: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit
@@ -186,9 +260,31 @@ fun ScrollableActionSheet(
                         Modifier
                     }
                 ),
-            verticalArrangement = Arrangement.spacedBy(contentSpacing),
-            content = content
-        )
+            verticalArrangement = Arrangement.spacedBy(contentSpacing)
+        ) {
+            if (!title.isNullOrBlank()) {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semanticHeading()
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = subtitleStyle,
+                        color = subtitleColor
+                    )
+                }
+                if (headerBottomSpacing > 0.dp) {
+                    Spacer(modifier = Modifier.height(headerBottomSpacing))
+                }
+            }
+            content()
+        }
     }
 }
 

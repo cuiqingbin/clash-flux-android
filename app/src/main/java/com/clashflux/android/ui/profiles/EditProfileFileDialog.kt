@@ -19,6 +19,7 @@ import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
@@ -170,16 +171,11 @@ fun EditProfileFileDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Footer Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                ResponsiveDialogActionBar {
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = !isSaving,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(end = if (inReadOnlyPreview) 0.dp else 12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(if (inReadOnlyPreview) "关闭" else "取消")
                     }

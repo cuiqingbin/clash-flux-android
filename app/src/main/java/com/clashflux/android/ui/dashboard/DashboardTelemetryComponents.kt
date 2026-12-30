@@ -47,6 +47,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import com.clashflux.android.R
 import kotlinx.coroutines.flow.StateFlow
 
@@ -141,32 +142,28 @@ internal fun TrafficTelemetryCard(
                     )
                 }
             },
+            trailingSpacing = 4.dp,
             trailing = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "峰值 ${TrafficStats.formatBytes(peakSpeed)}/s",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            fontWeight = FontWeight.SemiBold,
-                            color = extendedColors.mutedText
-                        )
-                    }
-                    if (onToggleTelemetryPaused != null) {
-                        LiveStreamPauseButton(
-                            isPaused = isTelemetryPaused,
-                            pauseContentDescription = stringResource(R.string.cd_pause_telemetry),
-                            resumeContentDescription = stringResource(R.string.cd_resume_telemetry),
-                            onToggle = onToggleTelemetryPaused
-                        )
-                    }
+                    Text(
+                        text = "峰值 ${TrafficStats.formatBytes(peakSpeed)}/s",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        fontWeight = FontWeight.SemiBold,
+                        color = extendedColors.mutedText
+                    )
+                }
+                if (onToggleTelemetryPaused != null) {
+                    LiveStreamPauseButton(
+                        isPaused = isTelemetryPaused,
+                        pauseContentDescription = stringResource(R.string.cd_pause_telemetry),
+                        resumeContentDescription = stringResource(R.string.cd_resume_telemetry),
+                        onToggle = onToggleTelemetryPaused
+                    )
                 }
             }
         )
@@ -285,6 +282,7 @@ internal fun TrafficTelemetryCard(
                         modifier = tileModifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface)
+                            .semantics(mergeDescendants = true) {}
                             .padding(horizontal = 9.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -311,6 +309,7 @@ internal fun TrafficTelemetryCard(
                         modifier = tileModifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface)
+                            .semantics(mergeDescendants = true) {}
                             .padding(horizontal = 9.dp, vertical = 6.dp)
                     ) {
                         TrafficDirectionCounter(
@@ -320,7 +319,7 @@ internal fun TrafficTelemetryCard(
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
                             maxLines = 2,
-                            spokenDescription = "下行已用"
+                            mergeSemantics = false
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -339,6 +338,7 @@ internal fun TrafficTelemetryCard(
                         modifier = tileModifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface)
+                            .semantics(mergeDescendants = true) {}
                             .padding(horizontal = 9.dp, vertical = 6.dp)
                     ) {
                         TrafficDirectionCounter(
@@ -348,7 +348,7 @@ internal fun TrafficTelemetryCard(
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
                             maxLines = 2,
-                            spokenDescription = "上行已用"
+                            mergeSemantics = false
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -409,10 +409,12 @@ private fun TelemetryRateCard(
                 color = accentColor.copy(alpha = 0.25f),
                 shape = RoundedCornerShape(14.dp)
             )
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
         Column {
             ResponsiveHeaderRow(
+                stackThreshold = 130.dp,
                 leading = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(

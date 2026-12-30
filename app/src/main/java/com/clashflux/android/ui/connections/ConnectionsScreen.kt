@@ -1,8 +1,6 @@
 package com.clashflux.android.ui.connections
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,10 +49,11 @@ import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
-import com.clashflux.android.ui.components.AccessibleTouchTargetBox
+import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.LiveStreamPauseButton
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
+import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.TrafficDirection
@@ -198,51 +196,49 @@ fun ConnectionsScreen(
                 }
             },
             trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (activeTab == 0) {
-                        LiveStreamPauseButton(
-                            isPaused = effectiveConnectionsPaused,
-                            pauseContentDescription = stringResource(R.string.cd_pause_connections),
-                            resumeContentDescription = stringResource(R.string.cd_resume_connections),
-                            onToggle = toggleConnectionsPaused
-                        )
-                    } else {
-                        LiveStreamPauseButton(
-                            isPaused = isLogPaused,
-                            pauseContentDescription = stringResource(R.string.cd_pause_logs),
-                            resumeContentDescription = stringResource(R.string.cd_resume_logs),
-                            onToggle = {
-                                if (isLogPaused) {
-                                    isLogPaused = false
-                                } else {
-                                    pausedLogsSnapshot = logsFlow.value
-                                    isLogPaused = true
-                                }
-                            }
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (activeTab == 0) {
-                                onCloseAll()
-                                actionAnnouncement = closedAllMessage
-                                announcementNonce++
+                if (activeTab == 0) {
+                    LiveStreamPauseButton(
+                        isPaused = effectiveConnectionsPaused,
+                        pauseContentDescription = stringResource(R.string.cd_pause_connections),
+                        resumeContentDescription = stringResource(R.string.cd_resume_connections),
+                        onToggle = toggleConnectionsPaused
+                    )
+                } else {
+                    LiveStreamPauseButton(
+                        isPaused = isLogPaused,
+                        pauseContentDescription = stringResource(R.string.cd_pause_logs),
+                        resumeContentDescription = stringResource(R.string.cd_resume_logs),
+                        onToggle = {
+                            if (isLogPaused) {
+                                isLogPaused = false
                             } else {
-                                pausedLogsSnapshot = emptyList()
-                                onClearLogs()
-                                actionAnnouncement = clearedLogsMessage
-                                announcementNonce++
+                                pausedLogsSnapshot = logsFlow.value
+                                isLogPaused = true
                             }
                         }
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_delete_sweep),
-                            contentDescription = stringResource(
-                                if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
-                            ),
-                            tint = ClashFluxTheme.colors.danger
-                        )
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (activeTab == 0) {
+                            onCloseAll()
+                            actionAnnouncement = closedAllMessage
+                            announcementNonce++
+                        } else {
+                            pausedLogsSnapshot = emptyList()
+                            onClearLogs()
+                            actionAnnouncement = clearedLogsMessage
+                            announcementNonce++
+                        }
                     }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete_sweep),
+                        contentDescription = stringResource(
+                            if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
+                        ),
+                        tint = ClashFluxTheme.colors.danger
+                    )
                 }
             }
         )
@@ -283,102 +279,60 @@ fun ConnectionsScreen(
 
         if (activeTab == 1) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = "内核日志:",
                     style = MaterialTheme.typography.labelSmall,
                     color = ClashFluxTheme.colors.mutedText
                 )
-                Row(
-                    modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                ResponsiveChipGroup(
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 4.dp,
+                    selectableGroup = true
                 ) {
                     SettingsRepository.VALID_LOG_LEVELS.forEach { level ->
                         val active = currentLogLevel.equals(level, ignoreCase = true)
-                        AccessibleTouchTargetBox(
-                            modifier = Modifier.selectable(
-                                selected = active,
-                                role = Role.RadioButton,
-                                onClick = { onLogLevelChange(level) }
-                            )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
+                        AccessibleFilterChip(
+                            selected = active,
+                            onClick = { onLogLevelChange(level) },
+                            label = {
                                 Text(
                                     text = level.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
-                        }
+                        )
                     }
                 }
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val levels = listOf(
-                    "ALL" to "全部",
-                    "INFO" to "INFO",
-                    "DEBUG" to "DEBUG",
-                    "WARN" to "WARN",
-                    "ERROR" to "ERROR"
-                )
-                levels.forEach { (key, label) ->
-                    val active = selectedLogLevel == key
-                    AccessibleTouchTargetBox(
-                        modifier = Modifier.selectable(
+                ResponsiveChipGroup(
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 4.dp,
+                    selectableGroup = true
+                ) {
+                    val levels = listOf(
+                        "ALL" to "全部",
+                        "INFO" to "INFO",
+                        "DEBUG" to "DEBUG",
+                        "WARN" to "WARN",
+                        "ERROR" to "ERROR"
+                    )
+                    levels.forEach { (key, label) ->
+                        val active = selectedLogLevel == key
+                        AccessibleFilterChip(
                             selected = active,
-                            role = Role.Tab,
-                            onClick = { selectedLogLevel = key }
+                            onClick = { selectedLogLevel = key },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
                         )
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.primary else ClashFluxTheme.colors.mutedText
-                            )
-                        }
                     }
                 }
             }
@@ -601,17 +555,16 @@ private fun ColumnScope.ConnectionsTabContent(
                     color = ClashFluxTheme.colors.mutedText
                 )
             },
+            trailingSpacing = 10.dp,
             trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrafficDirectionCounter(
-                        direction = TrafficDirection.DOWNLOAD,
-                        valueText = TrafficStats.formatBytes(activeDown)
-                    )
-                    TrafficDirectionCounter(
-                        direction = TrafficDirection.UPLOAD,
-                        valueText = TrafficStats.formatBytes(activeUp)
-                    )
-                }
+                TrafficDirectionCounter(
+                    direction = TrafficDirection.DOWNLOAD,
+                    valueText = TrafficStats.formatBytes(activeDown)
+                )
+                TrafficDirectionCounter(
+                    direction = TrafficDirection.UPLOAD,
+                    valueText = TrafficStats.formatBytes(activeUp)
+                )
             }
         )
         Spacer(modifier = Modifier.height(8.dp))

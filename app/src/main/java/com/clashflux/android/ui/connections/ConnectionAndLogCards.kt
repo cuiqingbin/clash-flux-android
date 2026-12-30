@@ -4,7 +4,10 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +44,7 @@ import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardLongPressAction
 import androidx.compose.ui.res.painterResource
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionItemRow(
     item: ConnectionItem,
@@ -69,6 +74,7 @@ internal fun ConnectionItemRow(
     }
     val copyActionLabel = stringResource(R.string.cd_connection_copy, hostDisplay)
     val closeActionLabel = stringResource(R.string.cd_connection_close, hostDisplay)
+    val fontScale = LocalDensity.current.fontScale
 
     VergeCard(
         modifier = Modifier
@@ -80,15 +86,16 @@ internal fun ConnectionItemRow(
             ),
         contentPadding = PaddingValues(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        val infoColumn: @Composable (Modifier) -> Unit = { colModifier ->
+            Column(modifier = colModifier) {
                 ResponsiveHeaderRow(
+                    stackThreshold = 240.dp,
                     leading = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
@@ -102,8 +109,6 @@ internal fun ConnectionItemRow(
                                     color = netColor
                                 )
                             }
-
-                            Spacer(modifier = Modifier.width(6.dp))
 
                             Box(
                                 modifier = Modifier
@@ -122,8 +127,6 @@ internal fun ConnectionItemRow(
                                     color = chainColor
                                 )
                             }
-
-                            Spacer(modifier = Modifier.width(8.dp))
 
                             Text(
                                 text = hostDisplay,
@@ -169,6 +172,8 @@ internal fun ConnectionItemRow(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 ResponsiveHeaderRow(
+                    stackThreshold = 240.dp,
+                    trailingSpacing = 8.dp,
                     leading = {
                         val srcText = if (item.metadata.sourceIP.isNotEmpty()) {
                             "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
@@ -184,38 +189,65 @@ internal fun ConnectionItemRow(
                         )
                     },
                     trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TrafficDirectionCounter(
-                                direction = TrafficDirection.DOWNLOAD,
-                                valueText = TrafficStats.formatBytes(item.download)
-                            )
-                            TrafficDirectionCounter(
-                                direction = TrafficDirection.UPLOAD,
-                                valueText = TrafficStats.formatBytes(item.upload)
-                            )
-                        }
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.DOWNLOAD,
+                            valueText = TrafficStats.formatBytes(item.download)
+                        )
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.UPLOAD,
+                            valueText = TrafficStats.formatBytes(item.upload)
+                        )
                     }
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.width(4.dp))
+        val actionButtons: @Composable () -> Unit = {
+            IconButton(onClick = onLongClick) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_content_copy),
+                    contentDescription = copyActionLabel,
+                    tint = extendedColors.mutedIcon,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = closeActionLabel,
+                    tint = extendedColors.mutedIcon,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onLongClick) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_content_copy),
-                        contentDescription = copyActionLabel,
-                        tint = extendedColors.mutedIcon,
-                        modifier = Modifier.size(16.dp)
-                    )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackActions = maxWidth < 320.dp || fontScale >= 1.5f
+            if (stackActions) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    infoColumn(Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        actionButtons()
+                    }
                 }
-                IconButton(onClick = onClose) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = closeActionLabel,
-                        tint = extendedColors.mutedIcon,
-                        modifier = Modifier.size(16.dp)
-                    )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    infoColumn(Modifier.weight(1f))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        actionButtons()
+                    }
                 }
             }
         }
