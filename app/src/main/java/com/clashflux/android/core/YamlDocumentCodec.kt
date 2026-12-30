@@ -1,0 +1,502 @@
+package com.clashflux.android.core
+
+import java.io.StringReader
+import java.time.Instant
+import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
+import org.yaml.snakeyaml.DumperOptions
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.events.AliasEvent
+import org.yaml.snakeyaml.events.DocumentStartEvent
+import org.yaml.snakeyaml.events.MappingEndEvent
+import org.yaml.snakeyaml.events.MappingStartEvent
+import org.yaml.snakeyaml.events.ScalarEvent
+import org.yaml.snakeyaml.events.SequenceEndEvent
+import org.yaml.snakeyaml.events.SequenceStartEvent
+import org.yaml.snakeyaml.representer.Representer
+
+/**
+ * 负责 YAML 安全解析器构建、控制字符净化、流式语法安全校验、顶层分段切片与序列化。
+ */
+internal object YamlDocumentCodec {
+
+    private const val MAX_YAML_CODE_POINTS = 16 * 1024 * 1024
+    private const val MAX_YAML_ALIASES = 50
+    private const val MAX_YAML_NESTING_DEPTH = 50
+
+    val fullDocumentParseCount = AtomicInteger(0)
+    val sectionParseCount = AtomicInteger(0)
+
+    private val safeYamlTags = setOf(
+        "!",
+        "tag:yaml.org,2002:str",
+        "tag:yaml.org,2002:int",
+        "tag:yaml.org,2002:float",
+        "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:null",
+        "tag:yaml.org,2002:seq",
+        "tag:yaml.org,2002:map",
+        "tag:yaml.org,2002:set",
+        "tag:yaml.org,2002:omap",
+        "tag:yaml.org,2002:pairs",
+        "tag:yaml.org,2002:binary",
+        "tag:yaml.org,2002:timestamp",
+        "tag:yaml.org,2002:merge"
+    )
+
+    data class TopLevelSection(
+        val key: String,
+        val lines: List<String>
+    )
+
+    fun createSafeYaml(): Yaml {
+        val loaderOptions = LoaderOptions().apply {
+            maxAliasesForCollections = MAX_YAML_ALIASES
+            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+            codePointLimit = MAX_YAML_CODE_POINTS
+        }
+        return Yaml(SafeConstructor(loaderOptions))
+    }
+
+    private fun createDumperYaml(): Yaml {
+        val dumperOptions = DumperOptions().apply {
+            defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
+            indent = 4
+            indicatorIndent = 2
+            isPrettyFlow = true
+            isAllowUnicode = true
+            splitLines = false
+            width = 4096
+        }
+        val loaderOptions = LoaderOptions().apply {
+            maxAliasesForCollections = MAX_YAML_ALIASES
+            nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+            codePointLimit = MAX_YAML_CODE_POINTS
+        }
+        return Yaml(SafeConstructor(loaderOptions), Representer(dumperOptions), dumperOptions)
+    }
+
+    fun sanitizeYaml(yamlContent: String): String {
+        var hasDisallowedControl = false
+        for (i in 0 until yamlContent.length) {
+            val ch = yamlContent[i]
+            if (ch < ' ' && ch != '\n' && ch != '\r' && ch != '\t') {
+                hasDisallowedControl = true
+                break
+            }
+        }
+        if (!hasDisallowedControl) return yamlContent
+        val sb = StringBuilder(yamlContent.length)
+        for (i in 0 until yamlContent.length) {
+            val ch = yamlContent[i]
+            if (ch >= ' ' || ch == '\n' || ch == '\r' || ch == '\t') {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun validateYamlSyntax(yamlContent: String): String? {
+        val sanitized = sanitizeYaml(yamlContent).trim()
+        if (sanitized.isEmpty()) return "配置内容不能为空"
+        return validateYamlEvents(sanitized)
+    }
+
+    fun validateYamlSectionSyntax(sectionYaml: String): String? {
+        val trimmed = sectionYaml.trim()
+        if (trimmed.isEmpty()) return "配置内容不能为空"
+        return validateYamlEvents(trimmed)
+    }
+
+    private fun validateYamlEvents(sanitized: String): String? {
+        return try {
+            val events = createSafeYaml().parse(StringReader(sanitized))
+            var documentCount = 0
+            var rootEventChecked = false
+            var rootIsMapping = false
+            var depth = 0
+            var aliasCount = 0
+            val definedAnchors = hashSetOf<String>()
+
+            for (event in events) {
+                when (event) {
+                    is DocumentStartEvent -> {
+                        documentCount++
+                        if (documentCount > 1) {
+                            return "YAML 语法错误: 不支持多文档 YAML"
+                        }
+                    }
+
+                    is MappingStartEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = true
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                        depth++
+                        if (depth > MAX_YAML_NESTING_DEPTH) {
+                            return "YAML 语法错误: 嵌套深度超过限制 ($MAX_YAML_NESTING_DEPTH)"
+                        }
+                    }
+
+                    is MappingEndEvent -> {
+                        depth = (depth - 1).coerceAtLeast(0)
+                    }
+
+                    is SequenceStartEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                        depth++
+                        if (depth > MAX_YAML_NESTING_DEPTH) {
+                            return "YAML 语法错误: 嵌套深度超过限制 ($MAX_YAML_NESTING_DEPTH)"
+                        }
+                    }
+
+                    is SequenceEndEvent -> {
+                        depth = (depth - 1).coerceAtLeast(0)
+                    }
+
+                    is ScalarEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        validateEventTag(event.tag)?.let { return it }
+                        event.anchor?.let { definedAnchors.add(it) }
+                    }
+
+                    is AliasEvent -> {
+                        if (!rootEventChecked) {
+                            rootEventChecked = true
+                            rootIsMapping = false
+                        }
+                        aliasCount++
+                        if (aliasCount > MAX_YAML_ALIASES) {
+                            return "YAML 语法错误: 别名引用数量超过限制 ($MAX_YAML_ALIASES)"
+                        }
+                        val aliasName = event.anchor
+                        if (aliasName == null || aliasName !in definedAnchors) {
+                            return "YAML 语法错误: 存在未定义的别名引用 *${aliasName.orEmpty()}"
+                        }
+                    }
+                }
+            }
+
+            if (documentCount == 0 || !rootEventChecked) {
+                return "配置内容不能为空"
+            }
+            if (!rootIsMapping) {
+                return "根节点必须为 YAML 键值映射"
+            }
+            null
+        } catch (e: Exception) {
+            "YAML 语法错误: ${e.message ?: "格式无效"}"
+        }
+    }
+
+    private fun validateEventTag(tag: String?): String? {
+        if (tag.isNullOrEmpty()) return null
+        if (tag !in safeYamlTags) {
+            return "YAML 语法错误: 不允许使用非标准标签 $tag"
+        }
+        return null
+    }
+
+    fun dumpYamlSection(sectionKey: String, value: Any): String {
+        return createDumperYaml().dump(linkedMapOf(sectionKey to value)).trimEnd()
+    }
+
+    fun dumpYamlMap(root: Map<String, Any?>): String {
+        return createDumperYaml().dump(root).trimEnd()
+    }
+
+    fun stripLeadingYamlNodeProperties(text: String): String {
+        var rest = text.trimStart()
+        if (rest == "---" || (rest.startsWith("---") && rest.length > 3 && (rest[3] == ' ' || rest[3] == '\t'))) {
+            rest = rest.substring(3).trimStart()
+        }
+        while (rest.startsWith("!") || rest.startsWith("&")) {
+            var idx = 0
+            while (idx < rest.length && rest[idx] != ' ' && rest[idx] != '\t') {
+                idx++
+            }
+            rest = rest.substring(idx).trimStart()
+        }
+        return rest
+    }
+
+    fun isPlainDocumentMarker(trimmed: String, marker: String): Boolean {
+        if (trimmed == marker) return true
+        if (!trimmed.startsWith(marker) || trimmed.length <= marker.length) return false
+        val next = trimmed[marker.length]
+        if (next != ' ' && next != '\t') return false
+        val trailing = trimmed.substring(marker.length).trim()
+        return trailing.isEmpty() || trailing.startsWith("#")
+    }
+
+    fun isFlowStyleRoot(yamlContent: String): Boolean {
+        for (line in yamlContent.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) continue
+            val rest = stripLeadingYamlNodeProperties(trimmed)
+            if (rest.isEmpty() || rest.startsWith("#")) continue
+            return rest.startsWith("{")
+        }
+        return false
+    }
+
+    fun isBlockStyleTopLevelMapping(sanitizedYaml: String): Boolean {
+        if (sanitizedYaml.isBlank() || isFlowStyleRoot(sanitizedYaml)) return false
+        return sanitizedYaml.lineSequence().any { extractTopLevelKey(it) != null }
+    }
+
+    fun extractTopLevelKey(line: String): String? {
+        return extractTopLevelKeyAndRest(line)?.first
+    }
+
+    fun extractTopLevelKeyAndRest(line: String): Pair<String, String>? {
+        if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') return null
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() ||
+            trimmed.startsWith("#") ||
+            trimmed.startsWith("-") ||
+            trimmed.startsWith("?") ||
+            trimmed.startsWith("{") ||
+            trimmed.startsWith("[") ||
+            trimmed == "---" ||
+            trimmed == "..."
+        ) {
+            return null
+        }
+
+        return when (line[0]) {
+            '"' -> {
+                var i = 1
+                var escaped = false
+                var closeIdx = -1
+                while (i < line.length) {
+                    val c = line[i]
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        closeIdx = i
+                        break
+                    }
+                    i++
+                }
+                if (closeIdx <= 0) return null
+                var colonIdx = closeIdx + 1
+                while (colonIdx < line.length && (line[colonIdx] == ' ' || line[colonIdx] == '\t')) {
+                    colonIdx++
+                }
+                if (colonIdx >= line.length || line[colonIdx] != ':') return null
+                if (colonIdx + 1 < line.length && line[colonIdx + 1] != ' ' && line[colonIdx + 1] != '\t') return null
+                val rawScalar = line.substring(0, closeIdx + 1)
+                val decoded = runCatching { createSafeYaml().load<Any>(rawScalar)?.toString() }.getOrNull()
+                    ?: line.substring(1, closeIdx)
+                decoded to line.substring(colonIdx + 1).trim()
+            }
+
+            '\'' -> {
+                var i = 1
+                var closeIdx = -1
+                while (i < line.length) {
+                    if (line[i] == '\'') {
+                        if (i + 1 < line.length && line[i + 1] == '\'') {
+                            i += 2
+                            continue
+                        }
+                        closeIdx = i
+                        break
+                    }
+                    i++
+                }
+                if (closeIdx <= 0) return null
+                var colonIdx = closeIdx + 1
+                while (colonIdx < line.length && (line[colonIdx] == ' ' || line[colonIdx] == '\t')) {
+                    colonIdx++
+                }
+                if (colonIdx >= line.length || line[colonIdx] != ':') return null
+                if (colonIdx + 1 < line.length && line[colonIdx + 1] != ' ' && line[colonIdx + 1] != '\t') return null
+                val decoded = line.substring(1, closeIdx).replace("''", "'")
+                decoded to line.substring(colonIdx + 1).trim()
+            }
+
+            else -> {
+                var colonIdx = -1
+                for (i in line.indices) {
+                    if (line[i] == ':' && (i + 1 == line.length || line[i + 1] == ' ' || line[i + 1] == '\t')) {
+                        colonIdx = i
+                        break
+                    }
+                }
+                if (colonIdx <= 0) {
+                    colonIdx = line.indexOf(':')
+                }
+                if (colonIdx <= 0) return null
+                val key = line.substring(0, colonIdx).trim()
+                if (key.isEmpty()) return null
+                key to line.substring(colonIdx + 1).trim()
+            }
+        }
+    }
+
+    fun extractTopLevelSection(yamlContent: String, sectionKey: String): String? {
+        val sanitized = sanitizeYaml(yamlContent)
+        if (sanitized.isBlank() || isFlowStyleRoot(sanitized)) return null
+
+        var inTarget = false
+        var latestSection: MutableList<String>? = null
+        var currentSection: MutableList<String>? = null
+
+        for (line in sanitized.lineSequence()) {
+            val key = extractTopLevelKey(line)
+            if (key != null) {
+                if (key == sectionKey) {
+                    inTarget = true
+                    currentSection = mutableListOf(line)
+                    latestSection = currentSection
+                } else {
+                    inTarget = false
+                    currentSection = null
+                }
+            } else if (inTarget) {
+                currentSection?.add(line)
+            }
+        }
+
+        return latestSection?.joinToString("\n")?.trimEnd()?.takeIf { it.isNotBlank() }
+    }
+
+    fun parseSingleSectionValue(sectionYaml: String, expectedKey: String): Any? {
+        return try {
+            sectionParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(sectionYaml) as? Map<*, *> ?: return null
+            val entry = loaded.entries.firstOrNull { it.key?.toString()?.equals(expectedKey, ignoreCase = true) == true }
+                ?: return null
+            normalizeYamlValue(entry.value) ?: emptyMap<String, Any>()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun parseDefaultSectionMap(sectionYaml: String, sectionKey: String): Map<String, Any>? {
+        val loaded = runCatching { createSafeYaml().load<Any>(sectionYaml) }.getOrNull()
+        val root = normalizeYamlMap(loaded) ?: return null
+        return normalizeYamlMap(root[sectionKey])
+    }
+
+    fun replaceTopLevelSection(
+        yamlContent: String,
+        sectionKey: String,
+        renderedSection: String
+    ): String {
+        val sanitized = sanitizeYaml(yamlContent)
+        if (isFlowStyleRoot(sanitized)) {
+            val root = loadYamlMapFullDocument(sanitized)?.toMutableMap() ?: return sanitized
+            if (renderedSection.isBlank()) {
+                root.remove(sectionKey)
+            } else {
+                val parsedSection = runCatching { createSafeYaml().load<Any>(renderedSection) as? Map<*, *> }.getOrNull()
+                val sectionValue = parsedSection?.get(sectionKey)?.let { normalizeYamlValue(it) }
+                if (sectionValue != null) {
+                    root[sectionKey] = sectionValue
+                }
+            }
+            return dumpYamlMap(root)
+        }
+
+        val result = mutableListOf<String>()
+        var inTargetSection = false
+        var sectionWritten = false
+
+        for (line in sanitized.lineSequence()) {
+            val key = extractTopLevelKey(line)
+            if (key != null && key == sectionKey) {
+                inTargetSection = true
+                if (!sectionWritten && renderedSection.isNotBlank()) {
+                    renderedSection.lineSequence().forEach { result.add(it) }
+                    sectionWritten = true
+                }
+                continue
+            }
+
+            if (inTargetSection) {
+                if (key != null) {
+                    inTargetSection = false
+                    result.add(line)
+                }
+                continue
+            }
+
+            result.add(line)
+        }
+
+        if (!sectionWritten && renderedSection.isNotBlank()) {
+            if (result.isNotEmpty() && result.last().isNotBlank()) {
+                result.add("")
+            }
+            renderedSection.lineSequence().forEach { result.add(it) }
+        }
+
+        return result.joinToString("\n")
+    }
+
+    fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? {
+        if (sanitizedYaml.isBlank()) return null
+        if (!isFlowStyleRoot(sanitizedYaml)) {
+            val sectionText = extractTopLevelSection(sanitizedYaml, sectionKey)
+                ?: return null
+            val parsed = try {
+                sectionParseCount.incrementAndGet()
+                val loaded = createSafeYaml().load<Any>(sectionText) as? Map<*, *>
+                loaded?.get(sectionKey) as? List<*>
+            } catch (_: Exception) {
+                null
+            }
+            if (parsed != null) return parsed
+        }
+        val root = loadYamlMapFullDocument(sanitizedYaml) ?: return null
+        return root[sectionKey] as? List<*>
+    }
+
+    fun loadYamlMapFullDocument(yamlContent: String): Map<String, Any>? {
+        return try {
+            fullDocumentParseCount.incrementAndGet()
+            val loaded = createSafeYaml().load<Any>(sanitizeYaml(yamlContent))
+            normalizeYamlMap(loaded)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun normalizeYamlMap(value: Any?): Map<String, Any>? {
+        val map = value as? Map<*, *> ?: return null
+        val out = linkedMapOf<String, Any>()
+        for ((k, v) in map) {
+            if (k != null && v != null) {
+                normalizeYamlValue(v)?.let { out[k.toString()] = it }
+            }
+        }
+        return out
+    }
+
+    fun normalizeYamlValue(value: Any?): Any? {
+        return when (value) {
+            null -> null
+            is Map<*, *> -> normalizeYamlMap(value)
+            is List<*> -> value.mapNotNull { normalizeYamlValue(it) }
+            is Date -> Instant.ofEpochMilli(value.time).toString()
+            else -> value
+        }
+    }
+}
