@@ -18,13 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +54,7 @@ import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
+import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.AccessibleSwitchRow
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
@@ -245,11 +243,10 @@ fun PerAppProxyScreen(
 
         // Mode selector: All / Blacklist / Whitelist
         ResponsiveChipGroup(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalSpacing = 6.dp,
-            verticalSpacing = 6.dp
+            verticalSpacing = 6.dp,
+            selectableGroup = true
         ) {
             listOf(
                 PerAppMode.ALL to "全部代理",
@@ -257,15 +254,10 @@ fun PerAppProxyScreen(
                 PerAppMode.PROXY_SELECTED to "白名单代理"
             ).forEach { (mode, label) ->
                 val selected = settings.perAppMode == mode
-                FilterChip(
+                AccessibleFilterChip(
                     selected = selected,
                     onClick = { onModeChange(mode) },
-                    label = { Text(label, fontSize = 12.sp) },
-                    shape = RoundedCornerShape(8.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    )
+                    label = { Text(label, fontSize = 12.sp) }
                 )
             }
         }
@@ -362,10 +354,10 @@ fun PerAppProxyScreen(
                         AccessibleCheckboxRow(
                             checked = isChecked,
                             onCheckedChange = { onTogglePackage(app.packageName) },
+                            modifier = Modifier.fillMaxWidth(),
                             enabled = settings.perAppMode != PerAppMode.ALL
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AppIconThumbnail(
@@ -380,7 +372,7 @@ fun PerAppProxyScreen(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
@@ -401,7 +393,7 @@ fun PerAppProxyScreen(
                                         text = app.packageName,
                                         fontSize = 11.sp,
                                         color = ClashFluxTheme.colors.mutedText,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }

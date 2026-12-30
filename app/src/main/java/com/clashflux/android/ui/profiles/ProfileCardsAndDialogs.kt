@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,8 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -56,9 +56,11 @@ import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ResponsiveKeyValueRow
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
@@ -101,16 +103,19 @@ internal fun ProfileCardItem(
     val borderColor = if (profile.isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        MaterialTheme.colorScheme.outlineVariant
     }
+    val selectProfileLabel = stringResource(R.string.cd_profile_select, profile.name)
     val moreOptionsDesc = stringResource(R.string.cd_profile_more_options, profile.name)
 
     VergeCard(
         modifier = Modifier
             .fillMaxWidth()
             .accessibleCardClickAndLongPress(
-                onClickLabel = "使用此配置",
+                onClickLabel = selectProfileLabel,
                 onLongClickLabel = moreOptionsDesc,
+                selected = profile.isSelected,
+                stateDescription = if (profile.isSelected) "已选中" else "未选中",
                 onClick = onSelect,
                 onLongClick = onShowMenu
             ),
@@ -128,7 +133,7 @@ internal fun ProfileCardItem(
                 if (profile.isSelected) {
                     Icon(
                         painter = painterResource(R.drawable.ic_check_circle),
-                        contentDescription = stringResource(R.string.cd_profile_active, profile.name),
+                        contentDescription = null,
                         tint = extendedColors.success,
                         modifier = Modifier.size(20.dp)
                     )
@@ -207,50 +212,51 @@ internal fun ProfileCardItem(
             }
             Spacer(modifier = Modifier.height(12.dp))
             Column {
-                Row(
+                ResponsiveKeyValueRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
-                            fontSize = 12.sp,
-                            color = extendedColors.mutedText
-                        )
-                        if (isHighUsage) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(extendedColors.danger.copy(alpha = 0.14f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_warning_amber),
-                                    contentDescription = null,
-                                    tint = extendedColors.danger,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.label_high_usage),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = extendedColors.danger
-                                )
+                    label = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
+                                fontSize = 12.sp,
+                                color = extendedColors.mutedText
+                            )
+                            if (isHighUsage) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(extendedColors.danger.copy(alpha = 0.14f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_warning_amber),
+                                        contentDescription = null,
+                                        tint = extendedColors.danger,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.label_high_usage),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = extendedColors.danger
+                                    )
+                                }
                             }
                         }
+                    },
+                    value = {
+                        Text(
+                            text = "总量: ${TrafficStats.formatBytes(profile.totalBytes)}",
+                            fontSize = 12.sp,
+                            color = ClashFluxTheme.colors.mutedText
+                        )
                     }
-                    Text(
-                        text = "总量: ${TrafficStats.formatBytes(profile.totalBytes)}",
-                        fontSize = 12.sp,
-                        color = ClashFluxTheme.colors.mutedText
-                    )
-                }
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { profile.progress },
@@ -268,15 +274,19 @@ internal fun ProfileCardItem(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (!profile.isSelected) {
-            Button(
-                onClick = onSelect,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                shape = RoundedCornerShape(8.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clearAndSetSemantics {},
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "使用此配置",
                     fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -376,50 +386,52 @@ internal fun AddProfileDialog(
                     }
                 )
 
-                Row(
+                AdaptiveTwoColumnRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val cleanClip = ClashConfigEditor.sanitizeYaml(readClipboardText(context)).trim()
-                            if (cleanClip.isNotEmpty()) {
-                                url = cleanClip
-                                dialogError = null
-                                if (name.isBlank()) {
-                                    name = ProfileRepository.deriveNameFromInput(cleanClip)
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 8.dp,
+                    first = { buttonModifier ->
+                        OutlinedButton(
+                            onClick = {
+                                val cleanClip = ClashConfigEditor.sanitizeYaml(readClipboardText(context)).trim()
+                                if (cleanClip.isNotEmpty()) {
+                                    url = cleanClip
+                                    dialogError = null
+                                    if (name.isBlank()) {
+                                        name = ProfileRepository.deriveNameFromInput(cleanClip)
+                                    }
                                 }
-                            }
-                        },
-                        enabled = !isAdding,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_content_paste),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("剪贴板", fontSize = 12.sp)
+                            },
+                            enabled = !isAdding,
+                            modifier = buttonModifier,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_content_paste),
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("剪贴板", fontSize = 12.sp)
+                        }
+                    },
+                    second = { buttonModifier ->
+                        OutlinedButton(
+                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isAdding,
+                            modifier = buttonModifier,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_description),
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("本地 YAML", fontSize = 12.sp)
+                        }
                     }
-
-                    OutlinedButton(
-                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = !isAdding,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_description),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("本地 YAML", fontSize = 12.sp)
-                    }
-                }
+                )
             }
         },
         confirmButton = {
@@ -441,7 +453,8 @@ internal fun AddProfileDialog(
                 enabled = url.isNotBlank() && !isInsecureHttpUrl && !isAdding
             ) {
                 if (isAdding) {
-                    CircularProgressIndicator(
+                    LiveProgressIndicator(
+                        stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onPrimary

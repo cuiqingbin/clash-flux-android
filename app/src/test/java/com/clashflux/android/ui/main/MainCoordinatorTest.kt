@@ -16,6 +16,7 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyMode
+import com.clashflux.android.model.TrafficStats
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
@@ -1434,6 +1435,93 @@ class MainCoordinatorTest {
         assertTrue(coordinator.profiles.value.single().isSelected)
         assertEquals(listOf("/fake/p2.yaml"), env.loadedConfigPaths)
         assertEquals(0, env.stopVpnCalls)
+    }
+
+    @Test
+    fun connectionsPause_stopsPollingAllowsManualCloseAndResumesCleanly() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            liveConnectionsResult = listOf(
+                ConnectionItem(id = "c1", metadata = ConnectionMetadata(host = "a.com")),
+                ConnectionItem(id = "c2", metadata = ConnectionMetadata(host = "b.com"))
+            )
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env
+        )
+        coordinator.start(autoLoadSavedProfiles = false)
+        coordinator.setConnectionsMonitoringActive(true)
+        runCurrent()
+        assertEquals(1, env.getLiveConnectionsCalls)
+        assertEquals(2, coordinator.connections.value.size)
+
+        coordinator.setConnectionsPaused(true)
+        runCurrent()
+        advanceTimeBy(6_000L)
+        runCurrent()
+        assertEquals(1, env.getLiveConnectionsCalls)
+        assertTrue(coordinator.isConnectionsPaused.value)
+
+        // Closing connections while paused still works without resuming polling
+        coordinator.closeConnection("c1")
+        runCurrent()
+        assertEquals(listOf("c2"), coordinator.connections.value.map { it.id })
+        assertTrue(coordinator.isConnectionsPaused.value)
+        assertEquals(1, env.getLiveConnectionsCalls)
+
+        coordinator.closeAllConnections()
+        runCurrent()
+        assertTrue(coordinator.connections.value.isEmpty())
+        assertTrue(coordinator.isConnectionsPaused.value)
+        assertEquals(1, env.getLiveConnectionsCalls)
+
+        // Resuming immediately polls live connections again
+        coordinator.setConnectionsPaused(false)
+        runCurrent()
+        assertFalse(coordinator.isConnectionsPaused.value)
+        assertEquals(2, env.getLiveConnectionsCalls)
+        assertEquals(2, coordinator.connections.value.size)
+    }
+
+    @Test
+    fun telemetryAndConnectionsPause_freezeSnapshotAndResetOnDisconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env
+        )
+        coordinator.start(autoLoadSavedProfiles = false)
+        runCurrent()
+
+        val snapshot = TelemetrySnapshot(
+            currentSpeed = TrafficStats(128_000L, 64_000L),
+            sessionTraffic = TrafficStats(1_000_000L, 500_000L),
+            totalTraffic = TrafficStats(10_000_000L, 2_000_000L),
+            speedHistory = listOf(TrafficStats(100L, 50L), TrafficStats(200L, 100L))
+        )
+        coordinator.setTelemetryPaused(true, snapshot)
+        coordinator.setConnectionsPaused(true)
+        assertTrue(coordinator.isTelemetryPaused.value)
+        assertEquals(snapshot, coordinator.pausedTelemetrySnapshot.value)
+        assertTrue(coordinator.isConnectionsPaused.value)
+
+        // Disconnecting resets both pause flags and clears frozen snapshot
+        env.serviceStateFlow.value = ConnectionStatus.Disconnected
+        runCurrent()
+        assertFalse(coordinator.isTelemetryPaused.value)
+        assertEquals(null, coordinator.pausedTelemetrySnapshot.value)
+        assertFalse(coordinator.isConnectionsPaused.value)
     }
 
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {

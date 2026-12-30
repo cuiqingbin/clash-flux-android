@@ -48,6 +48,7 @@ import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.theme.clashFluxSwitchColors
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ResponsiveKeyValueRow
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.minTouchTarget
 import androidx.annotation.DrawableRes
@@ -221,27 +222,27 @@ internal fun SettingClickableInfoItem(
     value: String,
     onClick: () -> Unit
 ) {
-    Row(
+    ResponsiveKeyValueRow(
         modifier = Modifier
-            .fillMaxWidth()
             .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
             .clickable(role = Role.Button) { onClick() }
             .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
+        label = {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        value = {
+            Text(
+                text = value,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    )
 }
 
 @Composable
@@ -427,21 +428,22 @@ internal fun SettingDropdownItem(
 
 @Composable
 internal fun SettingInfoItem(title: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = ClashFluxTheme.colors.mutedText
-        )
-    }
+    ResponsiveKeyValueRow(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        label = {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        value = {
+            Text(
+                text = value,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = ClashFluxTheme.colors.mutedText
+            )
+        }
+    )
 }

@@ -19,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
 import androidx.compose.ui.res.painterResource
@@ -94,38 +95,42 @@ fun EditProxiesDialog(
     ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
+                AdaptiveTwoColumnRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SearchField(
-                        value = filterText,
-                        onValueChange = { filterText = it },
-                        label = "搜索节点",
-                        placeholder = "搜索节点名称或服务器",
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Button(
-                        onClick = { isAddingNewProxy = true },
-                        enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_add),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                    firstWeight = 1f,
+                    secondWeight = null,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 8.dp,
+                    first = { fieldModifier ->
+                        SearchField(
+                            value = filterText,
+                            onValueChange = { filterText = it },
+                            label = "搜索节点",
+                            placeholder = "搜索节点名称或服务器",
+                            modifier = fieldModifier
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("添加", fontSize = 13.sp)
+                    },
+                    second = { buttonModifier ->
+                        Button(
+                            onClick = { isAddingNewProxy = true },
+                            enabled = !isSaving,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = buttonModifier
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("添加", fontSize = 13.sp)
+                        }
                     }
-                }
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -192,7 +197,7 @@ fun EditProxiesDialog(
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -202,7 +207,8 @@ fun EditProxiesDialog(
                                             text = "$server:$port",
                                             fontSize = 12.sp,
                                             color = ClashFluxTheme.colors.mutedText,
-                                            maxLines = 1
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
@@ -275,7 +281,8 @@ fun EditProxiesDialog(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         if (isSaving) {
-                            CircularProgressIndicator(
+                            LiveProgressIndicator(
+                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
                                 modifier = Modifier.size(16.dp),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp

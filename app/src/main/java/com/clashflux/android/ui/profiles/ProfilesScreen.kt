@@ -25,7 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
@@ -50,6 +50,7 @@ import com.clashflux.android.model.Profile
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.ContextMenuItem
 import com.clashflux.android.ui.components.LiveProgressIndicator
+import com.clashflux.android.ui.components.ScrollableActionSheet
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.launch
@@ -315,158 +316,153 @@ fun ProfilesScreen(
 
         if (menuProfile != null) {
             val targetProfile = menuProfile
-            ModalBottomSheet(
+            ScrollableActionSheet(
                 onDismissRequest = { menuProfileId = null },
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
+                paneTitle = targetProfile.name,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentSpacing = 0.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = targetProfile.name,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
-                        fontSize = 12.sp,
-                        color = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText
-                    )
+                Text(
+                    text = targetProfile.name,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
+                    fontSize = 12.sp,
+                    color = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText
+                )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                    if (!targetProfile.isSelected) {
-                        ContextMenuItem(
-                            icon = R.drawable.ic_check_circle,
-                            title = "使用",
-                            subtitle = "切换至此订阅配置并应用",
-                            tint = ClashFluxTheme.colors.success,
-                            onClick = {
-                                onSelectProfile(targetProfile.id)
-                                menuProfileId = null
-                            }
-                        )
-                    }
-
+                if (!targetProfile.isSelected) {
                     ContextMenuItem(
-                        icon = R.drawable.ic_edit,
-                        title = "编辑信息",
-                        subtitle = "修改订阅名称和链接地址",
+                        icon = R.drawable.ic_check_circle,
+                        title = "使用",
+                        subtitle = "切换至此订阅配置并应用",
+                        tint = ClashFluxTheme.colors.success,
                         onClick = {
-                            editInfoProfileId = targetProfile.id
+                            onSelectProfile(targetProfile.id)
                             menuProfileId = null
                         }
                     )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_description,
-                        title = "编辑文件",
-                        subtitle = "直接编辑 YAML 原始配置文件",
-                        onClick = {
-                            editFileProfileId = targetProfile.id
-                            menuProfileId = null
-                        }
-                    )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_alt_route,
-                        title = "编辑规则",
-                        subtitle = "图形化添加前置/后置规则、过滤分流策略",
-                        onClick = {
-                            editRulesProfileId = targetProfile.id
-                            menuProfileId = null
-                        }
-                    )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_dns,
-                        title = "编辑节点",
-                        subtitle = "查看、添加或修改配置文件中的代理节点",
-                        onClick = {
-                            editProxiesProfileId = targetProfile.id
-                            menuProfileId = null
-                        }
-                    )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_content_copy,
-                        title = "复制链接",
-                        subtitle = "复制此配置的订阅或节点 URL",
-                        onClick = {
-                            copyToClipboard(
-                                context,
-                                "profile_url",
-                                targetProfile.url,
-                                "已复制订阅链接至剪贴板",
-                                isSensitive = true
-                            )
-                            menuProfileId = null
-                        }
-                    )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_refresh,
-                        title = "更新订阅",
-                        subtitle = "从远端重新拉取节点和规则",
-                        enabled = targetProfile.id !in busyProfileIds,
-                        onClick = {
-                            onUpdateProfile(targetProfile.id)
-                            menuProfileId = null
-                        }
-                    )
-
-                    ContextMenuItem(
-                        icon = R.drawable.ic_save_alt,
-                        title = "导出 YAML",
-                        subtitle = "保存当前配置文件到本地存储或网盘",
-                        onClick = {
-                            pendingExportProfileId = targetProfile.id
-                            val safeName = targetProfile.name
-                                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                .ifBlank { "clash-profile" }
-                            menuProfileId = null
-                            exportLauncher.launch("$safeName.yaml")
-                        }
-                    )
-
-                    var hasBackup by remember(targetProfile.id) { mutableStateOf(false) }
-                    LaunchedEffect(targetProfile.id) {
-                        hasBackup = hasProfileBackup(targetProfile.id)
-                    }
-                    if (hasBackup) {
-                        ContextMenuItem(
-                            icon = R.drawable.ic_history,
-                            title = "恢复上次备份",
-                            subtitle = "一键回滚至上次编辑或更新前的配置版本",
-                            tint = ClashFluxTheme.colors.warning,
-                            onClick = {
-                                profileToRestoreId = targetProfile.id
-                                menuProfileId = null
-                            }
-                        )
-                    }
-
-                    val isBusy = targetProfile.id in busyProfileIds
-                    ContextMenuItem(
-                        icon = R.drawable.ic_delete_outline,
-                        title = "删除",
-                        subtitle = if (isBusy) "配置正在更新中，暂不可删除" else "移除此配置及其本地文件",
-                        tint = MaterialTheme.colorScheme.error,
-                        enabled = !isBusy,
-                        onClick = {
-                            profileToDeleteId = targetProfile.id
-                            menuProfileId = null
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
                 }
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_edit,
+                    title = "编辑信息",
+                    subtitle = "修改订阅名称和链接地址",
+                    onClick = {
+                        editInfoProfileId = targetProfile.id
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_description,
+                    title = "编辑文件",
+                    subtitle = "直接编辑 YAML 原始配置文件",
+                    onClick = {
+                        editFileProfileId = targetProfile.id
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_alt_route,
+                    title = "编辑规则",
+                    subtitle = "图形化添加前置/后置规则、过滤分流策略",
+                    onClick = {
+                        editRulesProfileId = targetProfile.id
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_dns,
+                    title = "编辑节点",
+                    subtitle = "查看、添加或修改配置文件中的代理节点",
+                    onClick = {
+                        editProxiesProfileId = targetProfile.id
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_content_copy,
+                    title = "复制链接",
+                    subtitle = "复制此配置的订阅或节点 URL",
+                    onClick = {
+                        copyToClipboard(
+                            context,
+                            "profile_url",
+                            targetProfile.url,
+                            "已复制订阅链接至剪贴板",
+                            isSensitive = true
+                        )
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_refresh,
+                    title = "更新订阅",
+                    subtitle = "从远端重新拉取节点和规则",
+                    enabled = targetProfile.id !in busyProfileIds,
+                    onClick = {
+                        onUpdateProfile(targetProfile.id)
+                        menuProfileId = null
+                    }
+                )
+
+                ContextMenuItem(
+                    icon = R.drawable.ic_save_alt,
+                    title = "导出 YAML",
+                    subtitle = "保存当前配置文件到本地存储或网盘",
+                    onClick = {
+                        pendingExportProfileId = targetProfile.id
+                        val safeName = targetProfile.name
+                            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                            .ifBlank { "clash-profile" }
+                        menuProfileId = null
+                        exportLauncher.launch("$safeName.yaml")
+                    }
+                )
+
+                var hasBackup by remember(targetProfile.id) { mutableStateOf(false) }
+                LaunchedEffect(targetProfile.id) {
+                    hasBackup = hasProfileBackup(targetProfile.id)
+                }
+                if (hasBackup) {
+                    ContextMenuItem(
+                        icon = R.drawable.ic_history,
+                        title = "恢复上次备份",
+                        subtitle = "一键回滚至上次编辑或更新前的配置版本",
+                        tint = ClashFluxTheme.colors.warning,
+                        onClick = {
+                            profileToRestoreId = targetProfile.id
+                            menuProfileId = null
+                        }
+                    )
+                }
+
+                val isBusy = targetProfile.id in busyProfileIds
+                ContextMenuItem(
+                    icon = R.drawable.ic_delete_outline,
+                    title = "删除",
+                    subtitle = if (isBusy) "配置正在更新中，暂不可删除" else "移除此配置及其本地文件",
+                    tint = MaterialTheme.colorScheme.error,
+                    enabled = !isBusy,
+                    onClick = {
+                        profileToDeleteId = targetProfile.id
+                        menuProfileId = null
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
 

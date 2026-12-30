@@ -48,9 +48,10 @@ fun TrafficDirectionCounter(
         fontWeight = FontWeight.SemiBold
     ),
     iconSize: Dp = 13.dp,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    spokenDescription: String? = null
 ) {
-    val spokenDescription = when (direction) {
+    val resolvedSpokenDescription = spokenDescription ?: when (direction) {
         TrafficDirection.DOWNLOAD -> stringResource(R.string.cd_traffic_download, valueText)
         TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
     }
@@ -62,7 +63,7 @@ fun TrafficDirectionCounter(
 
     Row(
         modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = spokenDescription
+            contentDescription = resolvedSpokenDescription
         },
         verticalAlignment = Alignment.CenterVertically
     ) {

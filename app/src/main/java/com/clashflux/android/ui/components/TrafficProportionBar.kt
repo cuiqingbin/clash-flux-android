@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -42,7 +41,7 @@ fun TrafficProportionBar(
     val downloadColor = ClashFluxTheme.colors.trafficDownload
     val uploadColor = ClashFluxTheme.colors.trafficUpload
     val dividerColor = MaterialTheme.colorScheme.surface
-    val hatchColor = Color.White.copy(alpha = 0.55f)
+    val hatchColor = ClashFluxTheme.colors.trafficUploadHatch
     val summary = stringResource(R.string.cd_traffic_proportion_summary, downPercent, upPercent)
 
     Canvas(

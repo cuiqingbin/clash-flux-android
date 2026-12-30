@@ -19,6 +19,7 @@ import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyMode
+import com.clashflux.android.model.TrafficStats
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -93,6 +94,16 @@ interface MainRuntimeEnvironment {
 }
 
 /**
+ * Frozen dashboard telemetry snapshot captured when the user pauses live telemetry updates.
+ */
+data class TelemetrySnapshot(
+    val currentSpeed: TrafficStats,
+    val sessionTraffic: TrafficStats,
+    val totalTraffic: TrafficStats,
+    val speedHistory: List<TrafficStats>
+)
+
+/**
  * Pure-Kotlin coordinator owning UI state flows, profile/settings mutations, delay probes,
  * and core synchronization for [MainViewModel].
  */
@@ -138,6 +149,15 @@ class MainCoordinator(
 
     private val _connections = MutableStateFlow<List<ConnectionItem>>(emptyList())
     val connections = _connections.asStateFlow()
+
+    private val _isConnectionsPaused = MutableStateFlow(false)
+    val isConnectionsPaused = _isConnectionsPaused.asStateFlow()
+
+    private val _isTelemetryPaused = MutableStateFlow(false)
+    val isTelemetryPaused = _isTelemetryPaused.asStateFlow()
+
+    private val _pausedTelemetrySnapshot = MutableStateFlow<TelemetrySnapshot?>(null)
+    val pausedTelemetrySnapshot = _pausedTelemetrySnapshot.asStateFlow()
 
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs = _logs.asStateFlow()
@@ -190,6 +210,9 @@ class MainCoordinator(
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
                         _connections.value = emptyList()
+                        _isConnectionsPaused.value = false
+                        _isTelemetryPaused.value = false
+                        _pausedTelemetrySnapshot.value = null
                     }
                     ConnectionStatus.Connecting -> {
                         connectWatchdogJob?.cancel()
@@ -234,13 +257,32 @@ class MainCoordinator(
         connectionsMonitoringActive.value = active
     }
 
+    fun setConnectionsPaused(paused: Boolean) {
+        _isConnectionsPaused.value = paused
+    }
+
+    fun toggleConnectionsPaused() {
+        _isConnectionsPaused.update { !it }
+    }
+
+    fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) {
+        _isTelemetryPaused.value = paused
+        _pausedTelemetrySnapshot.value = if (paused) snapshot else null
+    }
+
+    fun toggleTelemetryPaused(snapshot: TelemetrySnapshot) {
+        val nextPaused = !_isTelemetryPaused.value
+        setTelemetryPaused(nextPaused, if (nextPaused) snapshot else null)
+    }
+
     private fun observeConnectionsPolling() {
         scope.launch(ioDispatcher) {
             combine(
                 env.serviceState,
-                connectionsMonitoringActive
-            ) { state, monitoring ->
-                state == ConnectionStatus.Connected && monitoring
+                connectionsMonitoringActive,
+                _isConnectionsPaused
+            ) { state, monitoring, paused ->
+                state == ConnectionStatus.Connected && monitoring && !paused
             }.collectLatest { shouldPoll ->
                 if (!shouldPoll) return@collectLatest
                 while (isActive) {

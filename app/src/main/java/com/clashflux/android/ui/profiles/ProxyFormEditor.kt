@@ -2,8 +2,6 @@ package com.clashflux.android.ui.profiles
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,7 +14,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,15 +23,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.AccessibleSwitchRow
+import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ValidatedTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,39 +200,45 @@ internal fun ProxyDetailEditDialog(
                     }
                 }
 
-                Row(
+                AdaptiveTwoColumnRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ValidatedTextField(
-                        value = server,
-                        onValueChange = {
-                            server = it
-                            fieldErrors = fieldErrors - ProxyFormField.SERVER
-                            generalError = null
-                        },
-                        label = "服务器地址",
-                        required = true,
-                        errorMessage = fieldErrors[ProxyFormField.SERVER],
-                        singleLine = true,
-                        modifier = Modifier.weight(0.68f)
-                    )
-
-                    ValidatedTextField(
-                        value = port,
-                        onValueChange = {
-                            port = it
-                            fieldErrors = fieldErrors - ProxyFormField.PORT
-                            generalError = null
-                        },
-                        label = "端口",
-                        required = true,
-                        errorMessage = fieldErrors[ProxyFormField.PORT],
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(0.32f)
-                    )
-                }
+                    firstWeight = 0.68f,
+                    secondWeight = 0.32f,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 10.dp,
+                    verticalAlignment = Alignment.Top,
+                    first = { fieldModifier ->
+                        ValidatedTextField(
+                            value = server,
+                            onValueChange = {
+                                server = it
+                                fieldErrors = fieldErrors - ProxyFormField.SERVER
+                                generalError = null
+                            },
+                            label = "服务器地址",
+                            required = true,
+                            errorMessage = fieldErrors[ProxyFormField.SERVER],
+                            singleLine = true,
+                            modifier = fieldModifier
+                        )
+                    },
+                    second = { fieldModifier ->
+                        ValidatedTextField(
+                            value = port,
+                            onValueChange = {
+                                port = it
+                                fieldErrors = fieldErrors - ProxyFormField.PORT
+                                generalError = null
+                            },
+                            label = "端口",
+                            required = true,
+                            errorMessage = fieldErrors[ProxyFormField.PORT],
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = fieldModifier
+                        )
+                    }
+                )
 
                 if (normalizedType in setOf("socks5", "http")) {
                     OutlinedTextField(
@@ -293,12 +300,13 @@ internal fun ProxyDetailEditDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (normalizedType == "ss") {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ResponsiveChipGroup(
+                            horizontalSpacing = 6.dp,
+                            verticalSpacing = 4.dp,
+                            selectableGroup = true
                         ) {
                             ssPresetCiphers.forEach { preset ->
-                                FilterChip(
+                                AccessibleFilterChip(
                                     selected = cipher.equals(preset, ignoreCase = true),
                                     onClick = {
                                         cipher = preset
@@ -329,12 +337,13 @@ internal fun ProxyDetailEditDialog(
 
                 if (normalizedType in setOf("vless", "vmess", "trojan")) {
                     Text("传输方式 (Network)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ResponsiveChipGroup(
+                        horizontalSpacing = 6.dp,
+                        verticalSpacing = 4.dp,
+                        selectableGroup = true
                     ) {
                         transportOptions.forEach { option ->
-                            FilterChip(
+                            AccessibleFilterChip(
                                 selected = network.equals(option, ignoreCase = true),
                                 onClick = { network = option },
                                 label = { Text(option.uppercase(), fontSize = 11.sp) }

@@ -29,17 +29,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.LiveStreamPauseButton
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.TrafficDirection
 import com.clashflux.android.ui.components.TrafficDirectionCounter
 import com.clashflux.android.ui.components.TrafficProportionBar
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
+import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.semanticHeading
 import java.util.Locale
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import com.clashflux.android.R
 
 @Composable
@@ -47,7 +50,9 @@ internal fun TrafficTelemetryCard(
     currentSpeed: TrafficStats,
     sessionTraffic: TrafficStats,
     totalTraffic: TrafficStats,
-    speedHistory: List<TrafficStats>
+    speedHistory: List<TrafficStats>,
+    isTelemetryPaused: Boolean = false,
+    onToggleTelemetryPaused: (() -> Unit)? = null
 ) {
     val peakSpeed = (speedHistory.maxOfOrNull { maxOf(it.down, it.up) } ?: 0L)
     val sessionTotal = sessionTraffic.totalBytes()
@@ -92,21 +97,43 @@ internal fun TrafficTelemetryCard(
                 }
             },
             trailing = {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "峰值 ${TrafficStats.formatBytes(peakSpeed)}/s",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        fontWeight = FontWeight.SemiBold,
-                        color = extendedColors.mutedText
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "峰值 ${TrafficStats.formatBytes(peakSpeed)}/s",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.SemiBold,
+                            color = extendedColors.mutedText
+                        )
+                    }
+                    if (onToggleTelemetryPaused != null) {
+                        LiveStreamPauseButton(
+                            isPaused = isTelemetryPaused,
+                            pauseContentDescription = stringResource(R.string.cd_pause_telemetry),
+                            resumeContentDescription = stringResource(R.string.cd_resume_telemetry),
+                            onToggle = onToggleTelemetryPaused
+                        )
+                    }
                 }
             }
         )
+
+        if (isTelemetryPaused && onToggleTelemetryPaused != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            WarningBanner(
+                message = "实时速率与图表已暂停更新（当前展示暂停时快照）",
+                actionLabel = "点击恢复",
+                onBannerClick = onToggleTelemetryPaused
+            )
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -172,7 +199,7 @@ internal fun TrafficTelemetryCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                 .border(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(12.dp)
                 )
                 .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -192,7 +219,8 @@ internal fun TrafficTelemetryCard(
                                 text = "流量消耗统计",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semanticHeading()
                             )
                         }
                     },
@@ -245,7 +273,8 @@ internal fun TrafficTelemetryCard(
                             color = downloadColor,
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
-                            maxLines = 2
+                            maxLines = 2,
+                            spokenDescription = "下行已用"
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -272,7 +301,8 @@ internal fun TrafficTelemetryCard(
                             color = uploadColor,
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
-                            maxLines = 2
+                            maxLines = 2,
+                            spokenDescription = "上行已用"
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(

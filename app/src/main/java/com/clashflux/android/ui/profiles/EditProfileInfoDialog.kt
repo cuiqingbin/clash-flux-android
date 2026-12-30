@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
+import com.clashflux.android.ui.components.AccessibleDialogHeader
 import com.clashflux.android.ui.components.ScrollableDialogShell
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.readClipboardText
@@ -38,25 +39,9 @@ fun EditProfileInfoDialog(
         ScrollableDialogShell(
             paneTitle = "编辑配置信息",
             header = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "编辑配置信息",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.cd_close_dialog)
-                        )
-                    }
-                }
+                AccessibleDialogHeader(
+                    title = "编辑配置信息"
+                )
             },
             actions = {
                 OutlinedButton(

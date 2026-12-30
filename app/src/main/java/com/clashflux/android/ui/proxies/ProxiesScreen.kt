@@ -38,6 +38,7 @@ import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.ContextMenuItem
 import com.clashflux.android.ui.components.LatencyBadge
 import com.clashflux.android.ui.components.LiveProgressIndicator
@@ -45,6 +46,7 @@ import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
+import com.clashflux.android.ui.components.ScrollableActionSheet
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.copyToClipboard
@@ -53,6 +55,7 @@ import com.clashflux.android.ui.components.semanticHeading
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.sp
 
 internal sealed interface ProxyListRow {
     val key: String
@@ -212,7 +215,7 @@ fun ProxiesScreen(
     }
     val allExpanded = groups.isNotEmpty() && groups.all { expandedMap[it.name] ?: true }
     val cardContainerColor = MaterialTheme.colorScheme.surface
-    val cardBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    val cardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -241,28 +244,11 @@ fun ProxiesScreen(
                             horizontalSpacing = 8.dp,
                             verticalSpacing = 6.dp
                         ) {
-                            FilterChip(
+                            AccessibleFilterChip(
                                 selected = sortByDelay,
                                 onClick = { sortByDelay = !sortByDelay },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.cd_sort_by_delay),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(if (sortByDelay) R.drawable.ic_check else R.drawable.ic_sort),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
-                                )
+                                label = { Text(stringResource(R.string.cd_sort_by_delay), fontSize = 12.sp) },
+                                unselectedIcon = R.drawable.ic_sort
                             )
 
                             OutlinedButton(
@@ -392,80 +378,74 @@ fun ProxiesScreen(
         // Context Menu for Proxy Node
         if (selectedNodeMenu != null) {
             val (groupName, node) = selectedNodeMenu!!
-            ModalBottomSheet(
+            ScrollableActionSheet(
                 onDismissRequest = { selectedNodeMenu = null },
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
+                paneTitle = node.name,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentSpacing = 0.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = node.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ClashFluxTheme.colors.mutedText
-                    )
+                Text(
+                    text = node.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ClashFluxTheme.colors.mutedText
+                )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                    // 1. 为此节点创建分流规则
-                    ContextMenuItem(
-                        icon = R.drawable.ic_alt_route,
-                        title = "为此节点创建分流规则",
-                        subtitle = "快速在「编辑规则」中为此节点添加域名或 IP 规则",
-                        onClick = {
-                            selectedNodeMenu = null
-                            ruleCreationTargetNode = node.name
-                        }
-                    )
+                // 1. 为此节点创建分流规则
+                ContextMenuItem(
+                    icon = R.drawable.ic_alt_route,
+                    title = "为此节点创建分流规则",
+                    subtitle = "快速在「编辑规则」中为此节点添加域名或 IP 规则",
+                    onClick = {
+                        selectedNodeMenu = null
+                        ruleCreationTargetNode = node.name
+                    }
+                )
 
-                    // 2. 选择此节点
-                    ContextMenuItem(
-                        icon = R.drawable.ic_check_circle,
-                        title = "切换至此节点",
-                        subtitle = "设置「$groupName」当前使用此节点",
-                        tint = ClashFluxTheme.colors.statusConnected,
-                        onClick = {
-                            onSelectNode(groupName, node.name)
-                            selectedNodeMenu = null
-                        }
-                    )
+                // 2. 选择此节点
+                ContextMenuItem(
+                    icon = R.drawable.ic_check_circle,
+                    title = "切换至此节点",
+                    subtitle = "设置「$groupName」当前使用此节点",
+                    tint = ClashFluxTheme.colors.statusConnected,
+                    onClick = {
+                        onSelectNode(groupName, node.name)
+                        selectedNodeMenu = null
+                    }
+                )
 
-                    // 3. 测试此节点延迟
-                    ContextMenuItem(
-                        icon = R.drawable.ic_speed,
-                        title = "测试此节点延迟",
-                        subtitle = "单独对该节点执行 HTTP 握手测速",
-                        onClick = {
-                            onTestNodeDelay(groupName, node.name)
-                            selectedNodeMenu = null
-                        }
-                    )
+                // 3. 测试此节点延迟
+                ContextMenuItem(
+                    icon = R.drawable.ic_speed,
+                    title = "测试此节点延迟",
+                    subtitle = "单独对该节点执行 HTTP 握手测速",
+                    onClick = {
+                        onTestNodeDelay(groupName, node.name)
+                        selectedNodeMenu = null
+                    }
+                )
 
-                    // 4. 复制节点名称
-                    ContextMenuItem(
-                        icon = R.drawable.ic_content_copy,
-                        title = "复制节点名称",
-                        subtitle = "将名称「${node.name}」复制到剪贴板",
-                        onClick = {
-                            copyToClipboard(context, "proxy_node_name", node.name, "已复制节点名称")
-                            selectedNodeMenu = null
-                        }
-                    )
+                // 4. 复制节点名称
+                ContextMenuItem(
+                    icon = R.drawable.ic_content_copy,
+                    title = "复制节点名称",
+                    subtitle = "将名称「${node.name}」复制到剪贴板",
+                    onClick = {
+                        copyToClipboard(context, "proxy_node_name", node.name, "已复制节点名称")
+                        selectedNodeMenu = null
+                    }
+                )
 
-                    Spacer(modifier = Modifier.height(20.dp))
-                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
 

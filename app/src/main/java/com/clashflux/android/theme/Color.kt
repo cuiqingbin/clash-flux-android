@@ -57,6 +57,10 @@ val SwitchDarkUncheckedThumb = Color(0xFFCBD5E1)
 val SwitchDarkUncheckedTrack = Color(0xFF283044)
 val SwitchDarkUncheckedBorder = Color(0xFF94A3B8)
 
+// Interactive Control Outline Tokens (SC 1.4.11 >= 3.0:1 against surface, background, surfaceVariant)
+val ClashLightOutline = Color(0xFF64748B)
+val ClashDarkOutline = Color(0xFF7C8AA0)
+
 // Dark Theme Surfaces
 val VergeDarkBackground = Color(0xFF0F1117)
 val VergeDarkSurface = Color(0xFF161922)

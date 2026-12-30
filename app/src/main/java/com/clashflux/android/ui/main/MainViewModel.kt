@@ -70,6 +70,9 @@ internal class MainViewModelDelegate(
     val profiles = coordinator.profiles
     val proxyGroups = coordinator.proxyGroups
     val connections = coordinator.connections
+    val isConnectionsPaused = coordinator.isConnectionsPaused
+    val isTelemetryPaused = coordinator.isTelemetryPaused
+    val pausedTelemetrySnapshot = coordinator.pausedTelemetrySnapshot
     val logs = coordinator.logs
     val isAddingProfile = coordinator.isAddingProfile
     val busyProfileIds = coordinator.busyProfileIds
@@ -83,6 +86,11 @@ internal class MainViewModelDelegate(
     }
 
     fun setConnectionsMonitoringActive(active: Boolean) = coordinator.setConnectionsMonitoringActive(active)
+    fun setConnectionsPaused(paused: Boolean) = coordinator.setConnectionsPaused(paused)
+    fun toggleConnectionsPaused() = coordinator.toggleConnectionsPaused()
+    fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) =
+        coordinator.setTelemetryPaused(paused, snapshot)
+    fun toggleTelemetryPaused(snapshot: TelemetrySnapshot) = coordinator.toggleTelemetryPaused(snapshot)
     fun startVpnService() = coordinator.startVpnService()
     fun stopVpnService() = coordinator.stopVpnService()
     fun restartVpnIfRunning() = coordinator.restartVpnIfRunning()
@@ -329,6 +337,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val profiles = delegate.profiles
     val proxyGroups = delegate.proxyGroups
     val connections = delegate.connections
+    val isConnectionsPaused = delegate.isConnectionsPaused
+    val isTelemetryPaused = delegate.isTelemetryPaused
+    val pausedTelemetrySnapshot = delegate.pausedTelemetrySnapshot
     val logs = delegate.logs
     val isAddingProfile = delegate.isAddingProfile
     val busyProfileIds = delegate.busyProfileIds
@@ -337,6 +348,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hasPendingVpnRestart = delegate.hasPendingVpnRestart
 
     fun setConnectionsMonitoringActive(active: Boolean) = delegate.setConnectionsMonitoringActive(active)
+    fun setConnectionsPaused(paused: Boolean) = delegate.setConnectionsPaused(paused)
+    fun toggleConnectionsPaused() = delegate.toggleConnectionsPaused()
+    fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) =
+        delegate.setTelemetryPaused(paused, snapshot)
+    fun toggleTelemetryPaused(snapshot: TelemetrySnapshot) = delegate.toggleTelemetryPaused(snapshot)
     fun startVpnService() = delegate.startVpnService()
     fun stopVpnService() = delegate.stopVpnService()
     fun restartVpnIfRunning() = delegate.restartVpnIfRunning()

@@ -37,6 +37,7 @@ data class ClashFluxExtendedColors(
     val onBrandGradient: Color,
     val trafficDownload: Color = success,
     val trafficUpload: Color = warning,
+    val trafficUploadHatch: Color = Color.White.copy(alpha = 0.55f),
     val statusConnected: Color = success,
     val latencyGood: Color = success,
     val latencyMedium: Color = warning,
@@ -58,6 +59,7 @@ internal val LightClashFluxExtendedColors = ClashFluxExtendedColors(
     onBrandGradient = BrandOnGradient,
     trafficDownload = TrafficDownloadLight,
     trafficUpload = TrafficUploadLight,
+    trafficUploadHatch = Color.White.copy(alpha = 0.55f),
     statusConnected = StatusConnectedLight,
     latencyGood = LatencyGoodLight,
     latencyMedium = LatencyMediumLight,
@@ -79,6 +81,7 @@ internal val DarkClashFluxExtendedColors = ClashFluxExtendedColors(
     onBrandGradient = BrandOnGradient,
     trafficDownload = TrafficDownload,
     trafficUpload = TrafficUpload,
+    trafficUploadHatch = VergeDarkSurface.copy(alpha = 0.80f),
     statusConnected = StatusConnected,
     latencyGood = LatencyGood,
     latencyMedium = LatencyMedium,
@@ -110,7 +113,7 @@ internal val DarkColorScheme = darkColorScheme(
     onBackground = VergeDarkTextPrimary,
     onSurface = VergeDarkTextPrimary,
     onSurfaceVariant = ClashDarkMutedText,
-    outline = VergeDarkBorder,
+    outline = ClashDarkOutline,
     outlineVariant = VergeDarkBorder
 )
 
@@ -127,7 +130,7 @@ internal val LightColorScheme = lightColorScheme(
     onBackground = VergeLightTextPrimary,
     onSurface = VergeLightTextPrimary,
     onSurfaceVariant = ClashLightMutedText,
-    outline = VergeLightBorder,
+    outline = ClashLightOutline,
     outlineVariant = VergeLightBorder
 )
 
