@@ -86,6 +86,7 @@ object MihomoCoreManager {
     private val tunLock = Any()
     private val suspendLock = Any()
     private val appsSyncLock = Any()
+    private val selectorLock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private val logSubscribed = AtomicBoolean(false)
 
@@ -703,6 +704,30 @@ object MihomoCoreManager {
             Bridge.nativeNotifyDnsChanged(dnsServers.joinToString(","))
         } catch (e: Throwable) {
             Log.w(TAG, "nativeNotifyDnsChanged failed: ${e.message}")
+        }
+    }
+
+    /**
+     * 将策略组选择同步至 Mihomo 内核，统一收敛底层 `Bridge.nativePatchSelector` JNI 调用。
+     */
+    fun patchSelector(group: String, name: String): Boolean {
+        return patchSelectorInternal(group = group, name = name)
+    }
+
+    internal fun patchSelectorInternal(
+        group: String,
+        name: String,
+        initialized: Boolean = isInitialized,
+        nativePatch: (String, String) -> Boolean = { g, n -> Bridge.nativePatchSelector(g, n) }
+    ): Boolean {
+        if (!initialized || group.isBlank() || name.isBlank()) return false
+        return synchronized(selectorLock) {
+            try {
+                nativePatch(group, name)
+            } catch (e: Throwable) {
+                runCatching { Log.w(TAG, "Bridge.nativePatchSelector($group -> $name) failed: ${e.message}") }
+                false
+            }
         }
     }
 
