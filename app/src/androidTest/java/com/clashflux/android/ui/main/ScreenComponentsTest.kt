@@ -620,6 +620,34 @@ class ScreenComponentsTest {
     }
 
     @Test
+    fun editFileDialog_readOnlyPreviewShowsCloseButtonAndSaveErrorWithoutSaveButton() {
+        val largeYaml = "port: 7890\n" + "# ".padEnd(64, 'a') + "\n".repeat(1)
+        val oversizedContent = buildString(260_000) {
+            append(largeYaml)
+            while (length <= 250_500) {
+                append("# padding line for read-only large file preview mode\n")
+            }
+        }
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditProfileFileDialog(
+                    profileName = "LargeProfile",
+                    initialContent = oversizedContent,
+                    saveError = "只读预览错误提示",
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+        composeTestRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "查看文件（只读预览）")
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText("关闭").assertIsDisplayed()
+        composeTestRule.onNodeWithText("只读预览错误提示").assertIsDisplayed()
+        composeTestRule.onNodeWithText("保存").assertDoesNotExist()
+    }
+
+    @Test
     fun editProxiesAndRulesDialogs_exposePaneTitleAnd48dpIconButtons() {
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {

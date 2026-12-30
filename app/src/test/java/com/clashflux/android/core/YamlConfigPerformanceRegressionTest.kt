@@ -1,6 +1,5 @@
 package com.clashflux.android.core
 
-import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.ClashRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -74,7 +73,7 @@ class YamlConfigPerformanceRegressionTest {
 
         // 3. prepareRuntimeYaml runs single-pass preprocessing + inline rules rewrite (0 full parses, 1 rule parse)
         val t1 = System.nanoTime()
-        val runtimeYaml = ProfileRepository.prepareRuntimeYaml(updatedYaml, bypassLan = true)
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(updatedYaml, bypassLan = true)
         val prepareMs = (System.nanoTime() - t1) / 1_000_000L
 
         assertEquals("prepareRuntimeYaml must not trigger full-document YAML parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
@@ -207,7 +206,7 @@ class YamlConfigPerformanceRegressionTest {
         }
 
         ClashConfigEditor.resetParseCountersForTesting()
-        val runtimeYaml = ProfileRepository.prepareRuntimeYaml(zeroIndentYaml, bypassLan = true)
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(zeroIndentYaml, bypassLan = true)
 
         assertEquals(
             "Zero-indent 10k-rule subscription must stay on fast path with 0 full parses",

@@ -3,6 +3,8 @@ package com.clashflux.android.ui.profiles
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -26,11 +29,9 @@ import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
-import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ResponsiveChipGroup
-import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.ValidatedTextField
 import kotlinx.coroutines.Dispatchers
@@ -153,6 +154,28 @@ fun EditRulesDialog(
         widthFraction = if (isWideScreen) 0.88f else 0.96f,
         dismissEnabled = !isBusy,
         onDismiss = onDismiss,
+        saveError = saveError,
+        isSaving = isSaving,
+        saveEnabled = !isBusy,
+        onSave = {
+            if (isBusy) return@FullScreenEditorDialog
+            if (isAdvancedMode) {
+                val rawTextSnapshot = rawTextRules
+                isProcessingRules = true
+                scope.launch {
+                    try {
+                        val finalRules = withContext(Dispatchers.Default) {
+                            parseAdvancedEditorRules(rawTextSnapshot)
+                        }
+                        onSave(finalRules)
+                    } finally {
+                        isProcessingRules = false
+                    }
+                }
+            } else {
+                onSave(rules)
+            }
+        },
         headerAction = {
             // Top-right "高级" Button
             Button(
@@ -323,39 +346,21 @@ fun EditRulesDialog(
                                     )
                                 }
                                 item(key = "rule-search") {
-                                    SearchField(
-                                        value = filterText,
-                                        onValueChange = { filterText = it },
-                                        label = "过滤规则",
-                                        placeholder = "过滤条件",
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp)
+                                    RuleFilterSearchField(
+                                        filterText = filterText,
+                                        onFilterChanged = { filterText = it }
                                     )
                                 }
-                                if (filteredRules.isEmpty()) {
-                                    item(key = "rule-empty") {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            LiveStatusText(
-                                                text = if (filterText.isEmpty()) "暂无规则" else "无匹配规则",
-                                                mode = LiveRegionMode.Polite,
-                                                fontSize = 13.sp,
-                                                color = ClashFluxTheme.colors.mutedText
-                                            )
-                                        }
+                                ruleListItems(
+                                    filterText = filterText,
+                                    filteredRules = filteredRules,
+                                    onDeleteRule = { rule -> rules = rules.filterNot { it.id == rule.id } },
+                                    emptyModifier = {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(32.dp)
                                     }
-                                } else {
-                                    itemsIndexed(filteredRules, key = { _, r -> r.id }) { _, rule ->
-                                        RuleItemCard(
-                                            rule = rule,
-                                            onDelete = { rules = rules.filterNot { it.id == rule.id } }
-                                        )
-                                    }
-                                }
+                                )
                             }
                         } else {
                             Column(
@@ -372,70 +377,6 @@ fun EditRulesDialog(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Box(modifier = Modifier.weight(0.55f)) { listSection() }
                             }
-                        }
-                    }
-                }
-
-                if (!saveError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LiveStatusText(
-                        text = saveError,
-                        mode = LiveRegionMode.Assertive,
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Bottom Footer Buttons: 取消 / 保存
-                ResponsiveDialogActionBar {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("取消")
-                    }
-
-                    Button(
-                        onClick = {
-                            if (isBusy) return@Button
-                            if (isAdvancedMode) {
-                                val rawTextSnapshot = rawTextRules
-                                isProcessingRules = true
-                                scope.launch {
-                                    try {
-                                        val finalRules = withContext(Dispatchers.Default) {
-                                            parseAdvancedEditorRules(rawTextSnapshot)
-                                        }
-                                        onSave(finalRules)
-                                    } finally {
-                                        isProcessingRules = false
-                                    }
-                                }
-                            } else {
-                                onSave(rules)
-                            }
-                        },
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        if (isSaving) {
-                            LiveProgressIndicator(
-                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
-                                modifier = Modifier.size(16.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中...")
-                        } else {
-                            Text("保存")
                         }
                     }
                 }
@@ -458,9 +399,6 @@ private fun RuleFormSection(
     onPrependRule: () -> Unit,
     onAppendRule: () -> Unit
 ) {
-    var typeDropdownOpen by remember { mutableStateOf(false) }
-    var policyDropdownOpen by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -470,37 +408,13 @@ private fun RuleFormSection(
         }
 
         // 规则类型
-        ExposedDropdownMenuBox(
-            expanded = typeDropdownOpen,
-            onExpandedChange = { typeDropdownOpen = !typeDropdownOpen }
-        ) {
-            OutlinedTextField(
-                value = RULE_TYPES.find { it.first == selectedType }?.second ?: selectedType,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("规则类型") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeDropdownOpen) },
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-            )
-            ExposedDropdownMenu(
-                expanded = typeDropdownOpen,
-                onDismissRequest = { typeDropdownOpen = false }
-            ) {
-                RULE_TYPES.forEach { (typeKey, typeLabel) ->
-                    DropdownMenuItem(
-                        text = { Text(typeLabel, fontSize = 13.sp) },
-                        onClick = {
-                            onTypeSelected(typeKey)
-                            typeDropdownOpen = false
-                        }
-                    )
-                }
-            }
-        }
+        ReadOnlyDropdownField(
+            label = "规则类型",
+            selectedText = RULE_TYPES.find { it.first == selectedType }?.second ?: selectedType,
+            options = RULE_TYPES,
+            optionLabel = { it.second },
+            onOptionSelected = { onTypeSelected(it.first) }
+        )
 
         // 规则内容
         if (selectedType != "MATCH") {
@@ -526,37 +440,13 @@ private fun RuleFormSection(
         }
 
         // 代理策略
-        ExposedDropdownMenuBox(
-            expanded = policyDropdownOpen,
-            onExpandedChange = { policyDropdownOpen = !policyDropdownOpen }
-        ) {
-            OutlinedTextField(
-                value = selectedPolicy,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("代理策略") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = policyDropdownOpen) },
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-            )
-            ExposedDropdownMenu(
-                expanded = policyDropdownOpen,
-                onDismissRequest = { policyDropdownOpen = false }
-            ) {
-                availablePolicies.forEach { policyName ->
-                    DropdownMenuItem(
-                        text = { Text(policyName, fontSize = 13.sp) },
-                        onClick = {
-                            onPolicySelected(policyName)
-                            policyDropdownOpen = false
-                        }
-                    )
-                }
-            }
-        }
+        ReadOnlyDropdownField(
+            label = "代理策略",
+            selectedText = selectedPolicy,
+            options = availablePolicies,
+            optionLabel = { it },
+            onOptionSelected = onPolicySelected
+        )
 
         if (selectedType.startsWith("IP-CIDR") || selectedType == "GEOIP") {
             AccessibleCheckboxRow(
@@ -601,32 +491,75 @@ private fun RuleFormSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RuleListSection(
+private fun <T> ReadOnlyDropdownField(
+    label: String,
+    selectedText: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onOptionSelected: (T) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded }
+    ) {
+        OutlinedTextField(
+            value = selectedText,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option), fontSize = 13.sp) },
+                    onClick = {
+                        onOptionSelected(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleFilterSearchField(
     filterText: String,
     onFilterChanged: (String) -> Unit,
-    filteredRules: List<ClashRule>,
-    onDeleteRule: (ClashRule) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Filter search input
-        SearchField(
-            value = filterText,
-            onValueChange = onFilterChanged,
-            label = "过滤规则",
-            placeholder = "过滤条件",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            shape = RoundedCornerShape(8.dp)
-        )
+    SearchField(
+        value = filterText,
+        onValueChange = onFilterChanged,
+        label = "过滤规则",
+        placeholder = "过滤条件",
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp)
+    )
+}
 
-        // Rules List
-        if (filteredRules.isEmpty()) {
+private fun LazyListScope.ruleListItems(
+    filterText: String,
+    filteredRules: List<ClashRule>,
+    onDeleteRule: (ClashRule) -> Unit,
+    emptyModifier: LazyItemScope.() -> Modifier
+) {
+    if (filteredRules.isEmpty()) {
+        item(key = "rule-empty") {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
+                modifier = emptyModifier(),
                 contentAlignment = Alignment.Center
             ) {
                 LiveStatusText(
@@ -636,15 +569,42 @@ private fun RuleListSection(
                     color = ClashFluxTheme.colors.mutedText
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(filteredRules, key = { _, r -> r.id }) { _, rule ->
-                    RuleItemCard(rule = rule, onDelete = { onDeleteRule(rule) })
+        }
+    } else {
+        itemsIndexed(filteredRules, key = { _, r -> r.id }) { _, rule ->
+            RuleItemCard(rule = rule, onDelete = { onDeleteRule(rule) })
+        }
+    }
+}
+
+@Composable
+private fun RuleListSection(
+    filterText: String,
+    onFilterChanged: (String) -> Unit,
+    filteredRules: List<ClashRule>,
+    onDeleteRule: (ClashRule) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        RuleFilterSearchField(
+            filterText = filterText,
+            onFilterChanged = onFilterChanged,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ruleListItems(
+                filterText = filterText,
+                filteredRules = filteredRules,
+                onDeleteRule = onDeleteRule,
+                emptyModifier = {
+                    Modifier
+                        .fillParentMaxSize()
+                        .padding(32.dp)
                 }
-            }
+            )
         }
     }
 }
@@ -654,11 +614,8 @@ private fun RuleItemCard(
     rule: ClashRule,
     onDelete: () -> Unit
 ) {
-    // Custom/added rules use the distinct pleasant green background exactly like Image 2!
-    val isDark = MaterialTheme.colorScheme.surface.let {
-        // Simple luminance check
-        (0.299 * it.red + 0.587 * it.green + 0.114 * it.blue) < 0.5
-    }
+    // Custom/added rules use the distinct pleasant green background
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     val customBg = if (isDark) Color(0xFF1E3A2F) else Color(0xFFD5F3DF)
     val customBorder = if (isDark) Color(0xFF2E6B50) else Color(0xFFA5D6A7)

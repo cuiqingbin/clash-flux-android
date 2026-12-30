@@ -7,19 +7,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.clashflux.android.R
-import com.clashflux.android.theme.ClashFluxTheme
-import com.clashflux.android.ui.components.LiveProgressIndicator
-import com.clashflux.android.ui.components.LiveStatusText
-import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +92,12 @@ fun EditProfileFileDialog(
         subtitle = "$profileName ($lineCountText · ${content.length / 1024} KB)",
         paneTitle = dialogTitle,
         dismissEnabled = !isSaving,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        saveError = activeSaveError.takeIf { inReadOnlyPreview },
+        dismissLabel = if (inReadOnlyPreview) "关闭" else "取消",
+        isSaving = isSaving,
+        saveEnabled = !isSaving,
+        onSave = if (inReadOnlyPreview) null else { { onSave(content) } }
     ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -135,16 +132,6 @@ fun EditProfileFileDialog(
                             )
                         }
                     }
-
-                    if (!activeSaveError.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LiveStatusText(
-                            text = activeSaveError,
-                            mode = LiveRegionMode.Assertive,
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp
-                        )
-                    }
                 } else {
                     // Text Editor
                     ValidatedTextField(
@@ -166,44 +153,6 @@ fun EditProfileFileDialog(
                             lineHeight = 17.sp
                         )
                     )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Footer Buttons
-                ResponsiveDialogActionBar {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !isSaving,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(if (inReadOnlyPreview) "关闭" else "取消")
-                    }
-
-                    if (!inReadOnlyPreview) {
-                        Button(
-                            onClick = { onSave(content) },
-                            enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            if (isSaving) {
-                                LiveProgressIndicator(
-                                    stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("保存中...")
-                            } else {
-                                Text("保存")
-                            }
-                        }
-                    }
                 }
     }
 }

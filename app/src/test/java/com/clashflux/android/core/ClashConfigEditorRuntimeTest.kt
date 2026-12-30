@@ -309,7 +309,7 @@ class ClashConfigEditorRuntimeTest {
               - MATCH,DIRECT
         """.trimIndent()
 
-        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
             rawProfileYaml = maliciousYaml,
             bypassLan = true,
             mixedPort = 7892,
@@ -383,7 +383,7 @@ class ClashConfigEditorRuntimeTest {
               - MATCH,DIRECT
         """.trimIndent()
 
-        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
             rawProfileYaml = yamlWithProviders,
             bypassLan = false
         )
@@ -443,7 +443,7 @@ class ClashConfigEditorRuntimeTest {
             """{"tun": {"enable": true}, "external-controller": "0.0.0.0:9090", "proxies": [{"name": "marker-node", "type": "socks5", "server": "198.51.100.1", "port": 1080}], "rules": ["MATCH,marker-node"]}"""
 
         for (candidate in listOf(doubleQuotedYaml, singleQuotedYaml, flowStyleYaml)) {
-            val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
                 rawProfileYaml = candidate,
                 bypassLan = true
             )
@@ -513,7 +513,7 @@ class ClashConfigEditorRuntimeTest {
               - tcp,0.0.0.0:9999,127.0.0.1:22,DIRECT
         """.trimIndent()
 
-        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
             rawProfileYaml = taggedYaml,
             bypassLan = true,
             mixedPort = 7892,
@@ -551,7 +551,7 @@ class ClashConfigEditorRuntimeTest {
             }
         """.trimIndent()
         assertTrue(ClashConfigEditor.isFlowStyleRoot(directiveAndTaggedFlowYaml))
-        val flowRuntime = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+        val flowRuntime = ClashConfigEditor.prepareRuntimeYaml(
             rawProfileYaml = directiveAndTaggedFlowYaml,
             bypassLan = false
         )
@@ -584,7 +584,7 @@ class ClashConfigEditorRuntimeTest {
         }
 
         ClashConfigEditor.resetParseCountersForTesting()
-        val runtime = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(largeYaml, bypassLan = true)
+        val runtime = ClashConfigEditor.prepareRuntimeYaml(largeYaml, bypassLan = true)
         assertEquals("常规无标签块状配置必须走快速路径，不触发全量 AST 解析", 0, ClashConfigEditor.fullDocumentParseCount.get())
         assertTrue(runtime.contains("Node-Fast"))
     }
@@ -604,7 +604,7 @@ class ClashConfigEditorRuntimeTest {
         """.trimIndent()
 
         val flowResult = runCatching {
-            com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+            ClashConfigEditor.prepareRuntimeYaml(
                 rawProfileYaml = flowAliasBomb,
                 bypassLan = true,
                 mixedPort = 7892,
@@ -726,7 +726,7 @@ class ClashConfigEditorRuntimeTest {
               - MATCH,DIRECT
         """.trimIndent()
 
-        val runtimeYaml = com.clashflux.android.data.ProfileRepository.prepareRuntimeYaml(
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
             rawProfileYaml = yamlWithTransitionAndHealthCheck,
             bypassLan = false,
             mixedPort = 7892,
