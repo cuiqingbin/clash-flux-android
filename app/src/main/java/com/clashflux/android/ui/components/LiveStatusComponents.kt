@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.clashflux.android.theme.ClashFluxTheme
 
 /**
  * Dynamic status text that announces updates to TalkBack without moving focus.
@@ -66,8 +68,8 @@ fun StatusBanner(
     message: String,
     modifier: Modifier = Modifier,
     title: String? = null,
-    containerColor: Color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-    contentColor: Color = Color(0xFFB45309),
+    containerColor: Color = ClashFluxTheme.colors.warningContainer,
+    contentColor: Color = ClashFluxTheme.colors.warning,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     mode: LiveRegionMode = LiveRegionMode.Polite,
     useCardContainer: Boolean = false,
@@ -114,9 +116,17 @@ fun StatusBanner(
         VergeCard(
             modifier = modifier
                 .fillMaxWidth()
-                .then(bannerSemantics)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-            contentPadding = PaddingValues(16.dp)
+                .then(
+                    if (onClick != null) {
+                        Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(bannerSemantics),
+            contentPadding = PaddingValues(16.dp),
+            onClick = onClick,
+            role = Role.Button
         ) {
             innerContent()
         }
@@ -124,10 +134,23 @@ fun StatusBanner(
         Column(
             modifier = modifier
                 .fillMaxWidth()
+                .then(
+                    if (onClick != null) {
+                        Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                    } else {
+                        Modifier
+                    }
+                )
                 .then(bannerSemantics)
                 .clip(RoundedCornerShape(10.dp))
                 .background(containerColor)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             innerContent()

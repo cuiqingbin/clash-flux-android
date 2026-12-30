@@ -1,6 +1,7 @@
 package com.clashflux.android.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +12,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -20,14 +23,25 @@ fun VergeCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
     elevation: Dp = 1.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    onClick: (() -> Unit)? = null,
+    role: Role = Role.Button,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val cardModifier = if (onClick != null) {
+        modifier
+            .clip(shape)
+            .clickable(role = role, onClick = onClick)
+    } else {
+        modifier
+    }
+
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(cornerRadius),
+        modifier = cardModifier,
+        shape = shape,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
         border = BorderStroke(1.dp, borderColor)

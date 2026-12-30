@@ -14,13 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +44,7 @@ import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.ResponsiveChipGroup
@@ -316,23 +314,17 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             ResponsiveChipGroup(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalSpacing = 8.dp,
-                verticalSpacing = 6.dp
+                verticalSpacing = 6.dp,
+                selectableGroup = true
             ) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = settings.themeMode == mode
-                    FilterChip(
+                    AccessibleFilterChip(
                         selected = selected,
                         onClick = { onThemeModeChange(mode) },
-                        label = { Text(mode.label, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(8.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        )
+                        label = { Text(mode.label, fontSize = 12.sp) }
                     )
                 }
             }

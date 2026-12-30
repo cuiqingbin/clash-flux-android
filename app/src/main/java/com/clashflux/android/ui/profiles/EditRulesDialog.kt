@@ -25,8 +25,12 @@ import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.SearchField
+import com.clashflux.android.ui.components.ValidatedTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +70,7 @@ fun EditRulesDialog(
     var rules by remember { mutableStateOf(initialRules) }
     var selectedType by remember { mutableStateOf("DOMAIN-SUFFIX") }
     var rulePayload by remember { mutableStateOf("") }
+    var payloadError by remember { mutableStateOf<String?>(null) }
     var selectedPolicy by remember {
         mutableStateOf(
             initialSelectedPolicy?.takeIf { availablePolicies.contains(it) }
@@ -82,8 +87,10 @@ fun EditRulesDialog(
     val isBusy = isSaving || isProcessingRules
 
     val density = LocalDensity.current
-    val containerWidthPx = LocalWindowInfo.current.containerSize.width
-    val isWideScreen = with(density) { containerWidthPx.toDp() >= 640.dp }
+    val containerSize = LocalWindowInfo.current.containerSize
+    val isWideScreen = with(density) { containerSize.width.toDp() >= 640.dp }
+    val isCompactHeightOrLargeFont = with(density) { containerSize.height.toDp() < 640.dp } ||
+        density.fontScale >= 1.5f
 
     val filteredRules = remember(rules, filterText) {
         if (filterText.isBlank()) rules
@@ -185,7 +192,10 @@ fun EditRulesDialog(
                     } else {
                         // Visual Mode: responsive layout
                         val addRule: (prepend: Boolean) -> Unit = { prepend ->
-                            if (selectedType == "MATCH" || rulePayload.isNotBlank()) {
+                            if (selectedType != "MATCH" && rulePayload.isBlank()) {
+                                payloadError = "请输入规则内容"
+                            } else {
+                                payloadError = null
                                 val newRule = ClashRule(
                                     type = selectedType,
                                     payload = if (selectedType == "MATCH") "" else rulePayload.trim(),
@@ -210,9 +220,16 @@ fun EditRulesDialog(
                         val formSection: @Composable () -> Unit = {
                             RuleFormSection(
                                 selectedType = selectedType,
-                                onTypeSelected = { selectedType = it },
+                                onTypeSelected = {
+                                    selectedType = it
+                                    if (it == "MATCH") payloadError = null
+                                },
                                 rulePayload = rulePayload,
-                                onPayloadChanged = { rulePayload = it },
+                                onPayloadChanged = {
+                                    rulePayload = it
+                                    if (payloadError != null) payloadError = null
+                                },
+                                payloadError = payloadError,
                                 selectedPolicy = selectedPolicy,
                                 onPolicySelected = { selectedPolicy = it },
                                 availablePolicies = availablePolicies,
@@ -248,6 +265,55 @@ fun EditRulesDialog(
                                 }
                                 Box(modifier = Modifier.weight(0.58f)) { listSection() }
                             }
+                        } else if (isCompactHeightOrLargeFont) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item(key = "rule-form") {
+                                    formSection()
+                                }
+                                item(key = "rule-divider") {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+                                item(key = "rule-search") {
+                                    SearchField(
+                                        value = filterText,
+                                        onValueChange = { filterText = it },
+                                        label = "过滤规则",
+                                        placeholder = "过滤条件",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                }
+                                if (filteredRules.isEmpty()) {
+                                    item(key = "rule-empty") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(32.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            LiveStatusText(
+                                                text = if (filterText.isEmpty()) "暂无规则" else "无匹配规则",
+                                                mode = LiveRegionMode.Polite,
+                                                fontSize = 13.sp,
+                                                color = ClashFluxTheme.colors.mutedText
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(filteredRules, key = { _, r -> r.id }) { _, rule ->
+                                        RuleItemCard(
+                                            rule = rule,
+                                            onDelete = { rules = rules.filterNot { it.id == rule.id } }
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             Column(
                                 modifier = Modifier.fillMaxSize(),
@@ -260,7 +326,7 @@ fun EditRulesDialog(
                                 ) {
                                     formSection()
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Box(modifier = Modifier.weight(0.55f)) { listSection() }
                             }
                         }
@@ -322,7 +388,8 @@ fun EditRulesDialog(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         if (isSaving) {
-                            CircularProgressIndicator(
+                            LiveProgressIndicator(
+                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
                                 modifier = Modifier.size(16.dp),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
@@ -344,6 +411,7 @@ private fun RuleFormSection(
     onTypeSelected: (String) -> Unit,
     rulePayload: String,
     onPayloadChanged: (String) -> Unit,
+    payloadError: String? = null,
     selectedPolicy: String,
     onPolicySelected: (String) -> Unit,
     availablePolicies: List<String>,
@@ -359,6 +427,10 @@ private fun RuleFormSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (selectedType != "MATCH") {
+            RequiredFieldLegend()
+        }
+
         // 规则类型
         ExposedDropdownMenuBox(
             expanded = typeDropdownOpen,
@@ -394,20 +466,20 @@ private fun RuleFormSection(
 
         // 规则内容
         if (selectedType != "MATCH") {
-            OutlinedTextField(
+            val hint = when (selectedType) {
+                "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
+                "GEOIP" -> "CN"
+                "GEOSITE" -> "geolocation-cn"
+                "PROCESS-NAME" -> "chrome.exe"
+                else -> "example.com"
+            }
+            ValidatedTextField(
                 value = rulePayload,
                 onValueChange = onPayloadChanged,
-                label = { Text("规则内容") },
-                placeholder = {
-                    val hint = when (selectedType) {
-                        "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
-                        "GEOIP" -> "CN"
-                        "GEOSITE" -> "geolocation-cn"
-                        "PROCESS-NAME" -> "chrome.exe"
-                        else -> "example.com"
-                    }
-                    Text(hint, fontSize = 13.sp)
-                },
+                label = "规则内容",
+                required = true,
+                placeholder = hint,
+                errorMessage = payloadError,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
                 textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
@@ -461,11 +533,8 @@ private fun RuleFormSection(
         Spacer(modifier = Modifier.height(4.dp))
 
         // Buttons: 添加前置规则 / 添加后置规则
-        val canAdd = selectedType == "MATCH" || rulePayload.isNotBlank()
-
         Button(
             onClick = onPrependRule,
-            enabled = canAdd,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -480,7 +549,6 @@ private fun RuleFormSection(
 
         Button(
             onClick = onAppendRule,
-            enabled = canAdd,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -557,7 +625,7 @@ private fun RuleItemCard(
     val customBg = if (isDark) Color(0xFF1E3A2F) else Color(0xFFD5F3DF)
     val customBorder = if (isDark) Color(0xFF2E6B50) else Color(0xFFA5D6A7)
     val defaultBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-    val defaultBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+    val defaultBorder = MaterialTheme.colorScheme.outlineVariant
 
     val cardBg = if (rule.isCustom) customBg else defaultBg
     val cardBorder = if (rule.isCustom) customBorder else defaultBorder
@@ -587,9 +655,9 @@ private fun RuleItemCard(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ResponsiveChipGroup(
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp
                 ) {
                     // Type Badge
                     Surface(

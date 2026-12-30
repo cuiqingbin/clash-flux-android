@@ -185,7 +185,7 @@ internal fun HeroConnectionCard(
             )
             .border(
                 width = 1.dp,
-                color = if (isConnected) extendedColors.onBrandGradient.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                color = if (isConnected) extendedColors.onBrandGradient.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                 shape = cardShape
             )
     ) {

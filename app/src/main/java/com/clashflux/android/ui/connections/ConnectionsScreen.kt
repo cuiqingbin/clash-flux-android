@@ -49,6 +49,7 @@ import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleTouchTargetBox
 import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.LiveStreamPauseButton
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SearchField
@@ -59,6 +60,7 @@ import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
 
@@ -75,7 +77,9 @@ fun ConnectionsScreen(
     onLogLevelChange: (String) -> Unit = {},
     onClearLogs: () -> Unit = {},
     selectedTab: Int? = null,
-    onSelectTab: ((Int) -> Unit)? = null
+    onSelectTab: ((Int) -> Unit)? = null,
+    isConnectionsPaused: Boolean = false,
+    onToggleConnectionsPaused: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uidLabelCache = remember { mutableStateMapOf<Int, String>() }
@@ -113,6 +117,25 @@ fun ConnectionsScreen(
     var selectedLogLevel by rememberSaveable { mutableStateOf("ALL") }
     var isLogPaused by remember { mutableStateOf(false) }
     var pausedLogsSnapshot by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
+    var localConnectionsPaused by rememberSaveable { mutableStateOf(false) }
+    val effectiveConnectionsPaused = if (onToggleConnectionsPaused != null) {
+        isConnectionsPaused
+    } else {
+        localConnectionsPaused
+    }
+    val toggleConnectionsPaused: () -> Unit = onToggleConnectionsPaused ?: {
+        localConnectionsPaused = !localConnectionsPaused
+    }
+    var actionAnnouncement by remember { mutableStateOf<String?>(null) }
+    var announcementNonce by remember { mutableIntStateOf(0) }
+    val closedAllMessage = stringResource(R.string.status_connections_closed_all)
+    val clearedLogsMessage = stringResource(R.string.status_logs_cleared)
+    LaunchedEffect(announcementNonce) {
+        if (actionAnnouncement != null) {
+            delay(3000L)
+            actionAnnouncement = null
+        }
+    }
 
     val displayedLogs = if (isLogPaused) pausedLogsSnapshot else logs
 
@@ -172,9 +195,19 @@ fun ConnectionsScreen(
             },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (activeTab == 1) {
-                        IconButton(
-                            onClick = {
+                    if (activeTab == 0) {
+                        LiveStreamPauseButton(
+                            isPaused = effectiveConnectionsPaused,
+                            pauseContentDescription = stringResource(R.string.cd_pause_connections),
+                            resumeContentDescription = stringResource(R.string.cd_resume_connections),
+                            onToggle = toggleConnectionsPaused
+                        )
+                    } else {
+                        LiveStreamPauseButton(
+                            isPaused = isLogPaused,
+                            pauseContentDescription = stringResource(R.string.cd_pause_logs),
+                            resumeContentDescription = stringResource(R.string.cd_resume_logs),
+                            onToggle = {
                                 if (isLogPaused) {
                                     isLogPaused = false
                                 } else {
@@ -182,23 +215,19 @@ fun ConnectionsScreen(
                                     isLogPaused = true
                                 }
                             }
-                        ) {
-                            Icon(
-                                painter = painterResource(if (isLogPaused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
-                                contentDescription = stringResource(
-                                    if (isLogPaused) R.string.cd_resume_logs else R.string.cd_pause_logs
-                                ),
-                                tint = if (isLogPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        )
                     }
                     IconButton(
                         onClick = {
                             if (activeTab == 0) {
                                 onCloseAll()
+                                actionAnnouncement = closedAllMessage
+                                announcementNonce++
                             } else {
                                 pausedLogsSnapshot = emptyList()
                                 onClearLogs()
+                                actionAnnouncement = clearedLogsMessage
+                                announcementNonce++
                             }
                         }
                     ) {
@@ -213,6 +242,16 @@ fun ConnectionsScreen(
                 }
             }
         )
+
+        actionAnnouncement?.let { message ->
+            LiveStatusText(
+                text = message,
+                mode = LiveRegionMode.Polite,
+                style = MaterialTheme.typography.bodySmall,
+                color = ClashFluxTheme.colors.mutedText,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -294,7 +333,7 @@ fun ConnectionsScreen(
                         AccessibleTouchTargetBox(
                             modifier = Modifier.selectable(
                                 selected = active,
-                                role = Role.Tab,
+                                role = Role.RadioButton,
                                 onClick = { onLogLevelChange(level) }
                             )
                         ) {
@@ -376,6 +415,14 @@ fun ConnectionsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         if (activeTab == 0) {
+            if (effectiveConnectionsPaused) {
+                WarningBanner(
+                    message = "连接列表实时刷新已暂停 (${connections.size} 条快照 · 仍可关闭单条或全部连接)",
+                    actionLabel = "点击恢复",
+                    onBannerClick = toggleConnectionsPaused
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             if (filteredConnections.isEmpty()) {
                 Box(
                     modifier = Modifier

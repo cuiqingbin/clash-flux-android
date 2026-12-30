@@ -10,11 +10,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.WarningBanner
@@ -91,7 +94,7 @@ fun EditProfileFileDialog(
                             .clip(RoundedCornerShape(10.dp))
                             .border(
                                 1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                MaterialTheme.colorScheme.outlineVariant,
                                 RoundedCornerShape(10.dp)
                             )
                             .padding(10.dp)
@@ -167,7 +170,8 @@ fun EditProfileFileDialog(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             if (isSaving) {
-                                CircularProgressIndicator(
+                                LiveProgressIndicator(
+                                    stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
                                     modifier = Modifier.size(16.dp),
                                     color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 2.dp

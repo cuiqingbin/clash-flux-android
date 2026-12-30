@@ -5,10 +5,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import com.clashflux.android.R
@@ -50,6 +54,7 @@ fun ValidatedTextField(
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     textStyle: TextStyle = LocalTextStyle.current,
+    shape: Shape = OutlinedTextFieldDefaults.shape,
     trailingIcon: @Composable (() -> Unit)? = null
 ) {
     val hasError = !errorMessage.isNullOrBlank()
@@ -58,10 +63,17 @@ fun ValidatedTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                if (hasError) {
+                    error(errorMessage.orEmpty())
+                }
+            },
         enabled = enabled,
         readOnly = readOnly,
         textStyle = textStyle,
+        shape = shape,
         label = { Text(text = displayLabel) },
         placeholder = placeholder?.let { { Text(text = it) } },
         trailingIcon = trailingIcon,

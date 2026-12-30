@@ -7,7 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 
 /**
  * Attaches an accessible custom action and optional touchscreen long-press gesture to a card
@@ -32,15 +34,18 @@ fun Modifier.accessibleCardLongPressAction(
     }
 
 /**
- * Attaches primary click and secondary long-press actions with explicit TalkBack labels and
- * a card-level custom accessibility action for Switch Access and TalkBack local menus.
+ * Attaches primary click and secondary long-press actions with explicit TalkBack labels,
+ * optional selection/state semantics, and a card-level custom accessibility action for
+ * Switch Access and TalkBack local menus.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.accessibleCardClickAndLongPress(
     onClickLabel: String,
     onLongClickLabel: String,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    selected: Boolean? = null,
+    stateDescription: String? = null
 ): Modifier = this
     .combinedClickable(
         onClick = onClick,
@@ -49,6 +54,12 @@ fun Modifier.accessibleCardClickAndLongPress(
         onLongClickLabel = onLongClickLabel
     )
     .semantics {
+        if (selected != null) {
+            this.selected = selected
+        }
+        if (stateDescription != null) {
+            this.stateDescription = stateDescription
+        }
         customActions = listOf(
             CustomAccessibilityAction(label = onLongClickLabel) {
                 onLongClick()

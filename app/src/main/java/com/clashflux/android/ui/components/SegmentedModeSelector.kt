@@ -53,7 +53,7 @@ fun SegmentedModeSelector(
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
             .border(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(18.dp)
             )
             .padding(5.dp)

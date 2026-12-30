@@ -158,6 +158,54 @@ class ColorContrastTest {
         // Active filter chip borders at 1.0 alpha
         assertContrastAtLeast("Light active chip border/surface", LightColorScheme.primary, LightColorScheme.surface, 3.0)
         assertContrastAtLeast("Dark active chip border/surface", DarkColorScheme.primary, DarkColorScheme.surface, 3.0)
+
+        // Material outline tokens for inputs, chips, and OutlinedButton (SC 1.4.11 >= 3.0:1)
+        assertContrastAtLeast("Light outline/surface", LightColorScheme.outline, LightColorScheme.surface, 3.0)
+        assertContrastAtLeast("Light outline/background", LightColorScheme.outline, LightColorScheme.background, 3.0)
+        assertContrastAtLeast("Light outline/surfaceVariant", LightColorScheme.outline, LightColorScheme.surfaceVariant, 3.0)
+        assertContrastAtLeast("Dark outline/surface", DarkColorScheme.outline, DarkColorScheme.surface, 3.0)
+        assertContrastAtLeast("Dark outline/background", DarkColorScheme.outline, DarkColorScheme.background, 3.0)
+        assertContrastAtLeast("Dark outline/surfaceVariant", DarkColorScheme.outline, DarkColorScheme.surfaceVariant, 3.0)
+
+        // Upload traffic proportion bar hatch over upload fill (SC 1.4.11 >= 3.0:1)
+        assertContrastAtLeast(
+            "Light trafficUploadHatch/trafficUpload",
+            LightClashFluxExtendedColors.trafficUploadHatch,
+            LightClashFluxExtendedColors.trafficUpload,
+            3.0
+        )
+        assertContrastAtLeast(
+            "Dark trafficUploadHatch/trafficUpload",
+            DarkClashFluxExtendedColors.trafficUploadHatch,
+            DarkClashFluxExtendedColors.trafficUpload,
+            3.0
+        )
+
+        // StatusBanner default warning container & content tokens (SC 1.4.3 >= 4.5:1)
+        assertContrastAtLeast(
+            "Light StatusBanner warning/surface",
+            LightClashFluxExtendedColors.warning,
+            compositeOver(LightClashFluxExtendedColors.warningContainer, LightColorScheme.surface),
+            4.5
+        )
+        assertContrastAtLeast(
+            "Light StatusBanner warning/background",
+            LightClashFluxExtendedColors.warning,
+            compositeOver(LightClashFluxExtendedColors.warningContainer, LightColorScheme.background),
+            4.5
+        )
+        assertContrastAtLeast(
+            "Dark StatusBanner warning/surface",
+            DarkClashFluxExtendedColors.warning,
+            compositeOver(DarkClashFluxExtendedColors.warningContainer, DarkColorScheme.surface),
+            4.5
+        )
+        assertContrastAtLeast(
+            "Dark StatusBanner warning/background",
+            DarkClashFluxExtendedColors.warning,
+            compositeOver(DarkClashFluxExtendedColors.warningContainer, DarkColorScheme.background),
+            4.5
+        )
     }
 
     @Test

@@ -38,7 +38,7 @@ fun VergeWaveSpeedChart(
     modifier: Modifier = Modifier,
     height: Dp = 116.dp
 ) {
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
     val extendedColors = ClashFluxTheme.colors
     val downloadColor = extendedColors.trafficDownload
     val uploadColor = extendedColors.trafficUpload

@@ -2,6 +2,7 @@ package com.clashflux.android.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,13 +15,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,10 +111,13 @@ fun ResponsiveChipGroup(
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(horizontalSpacing),
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(verticalSpacing),
     itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    selectableGroup: Boolean = false,
     content: @Composable FlowRowScope.() -> Unit
 ) {
     FlowRow(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (selectableGroup) Modifier.selectableGroup() else Modifier),
         horizontalArrangement = horizontalArrangement,
         verticalArrangement = verticalArrangement,
         itemVerticalAlignment = itemVerticalAlignment,
@@ -140,5 +150,112 @@ fun ResponsiveHeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             content = trailing
         )
+    }
+}
+
+/**
+ * Shared modal bottom sheet wrapper that provides vertical scrolling, navigation bar inset
+ * padding, and optional [paneTitle] semantics so action sheets remain accessible at 200% font scale.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScrollableActionSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    paneTitle: String? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+    contentSpacing: Dp = 8.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(contentPadding)
+                .then(
+                    if (!paneTitle.isNullOrBlank()) {
+                        Modifier.semantics { this.paneTitle = paneTitle }
+                    } else {
+                        Modifier
+                    }
+                ),
+            verticalArrangement = Arrangement.spacedBy(contentSpacing),
+            content = content
+        )
+    }
+}
+
+/**
+ * Shared two-column row that automatically stacks its two slots vertically when the available
+ * width falls below [stackThreshold] or the system font scale reaches [fontScaleStackThreshold].
+ */
+@Composable
+fun AdaptiveTwoColumnRow(
+    first: @Composable (Modifier) -> Unit,
+    second: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
+    firstWeight: Float = 1f,
+    secondWeight: Float? = 1f,
+    horizontalSpacing: Dp = 10.dp,
+    verticalSpacing: Dp = 8.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    stackThreshold: Dp = 360.dp,
+    fontScaleStackThreshold: Float = 1.5f
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val shouldStack = maxWidth < stackThreshold || fontScale >= fontScaleStackThreshold
+        if (shouldStack) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+            ) {
+                first(Modifier.fillMaxWidth())
+                second(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+                verticalAlignment = verticalAlignment
+            ) {
+                first(Modifier.weight(firstWeight))
+                second(if (secondWeight != null) Modifier.weight(secondWeight) else Modifier)
+            }
+        }
+    }
+}
+
+/**
+ * Shared key-value row backed by [FlowRow] so long labels or values wrap cleanly onto a second
+ * line under narrow viewports or 200% font scale instead of clipping or squeezing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ResponsiveKeyValueRow(
+    label: @Composable () -> Unit,
+    value: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 12.dp,
+    verticalSpacing: Dp = 4.dp,
+    itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+        itemVerticalAlignment = itemVerticalAlignment
+    ) {
+        Box(modifier = Modifier.padding(end = horizontalSpacing)) {
+            label()
+        }
+        value()
     }
 }

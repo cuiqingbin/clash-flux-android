@@ -1,7 +1,6 @@
 package com.clashflux.android.ui.dashboard
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +33,7 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.LatencyBadge
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
@@ -59,7 +58,9 @@ fun DashboardScreen(
     sessionTraffic: TrafficStats = TrafficStats(0, 0),
     totalTraffic: TrafficStats = TrafficStats(0, 0),
     connectedDurationSeconds: Long = 0L,
-    currentNodeDelay: Int = -1
+    currentNodeDelay: Int = -1,
+    isTelemetryPaused: Boolean = false,
+    onToggleTelemetryPaused: (() -> Unit)? = null
 ) {
     val scrollState = rememberScrollState()
     val isConnected = status == ConnectionStatus.Connected
@@ -148,7 +149,9 @@ fun DashboardScreen(
             currentSpeed = currentSpeed,
             sessionTraffic = sessionTraffic,
             totalTraffic = totalTraffic,
-            speedHistory = speedHistory
+            speedHistory = speedHistory,
+            isTelemetryPaused = isTelemetryPaused,
+            onToggleTelemetryPaused = onToggleTelemetryPaused
         )
 
         val stackShortcuts = LocalDensity.current.fontScale >= 1.5f
@@ -174,24 +177,7 @@ fun DashboardScreen(
                 onClick = onNavigateToProxies,
                 trailingContent = {
                     if (currentNodeDelay > 0) {
-                        val badgeColor = if (currentNodeDelay < 260) {
-                            extendedColors.latencyGood
-                        } else {
-                            extendedColors.latencyMedium
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.14f))
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "${currentNodeDelay}ms",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Bold,
-                                color = badgeColor
-                            )
-                        }
+                        LatencyBadge(delay = currentNodeDelay)
                     } else {
                         ShortcutChevronIcon()
                     }
@@ -232,8 +218,9 @@ private fun DashboardShortcutCard(
 ) {
     val extendedColors = ClashFluxTheme.colors
     VergeCard(
-        modifier = modifier.clickable(onClick = onClick),
-        contentPadding = PaddingValues(15.dp)
+        modifier = modifier,
+        contentPadding = PaddingValues(15.dp),
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
