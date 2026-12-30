@@ -320,6 +320,11 @@ internal object MobileRuntimeConfigPreparer {
     }
 
     internal fun needsFullAstRewrite(yamlContent: String): Boolean {
+        for (i in 0 until yamlContent.length) {
+            if (YamlDocumentCodec.isUnicodeLineBreak(yamlContent[i])) {
+                return true
+            }
+        }
         val seenSpecial = hashSetOf<String>()
         var checkedRootStyle = false
         var seenDocStart = false
@@ -363,8 +368,10 @@ internal object MobileRuntimeConfigPreparer {
                 firstChar == '?' ||
                 firstChar == '{' ||
                 firstChar == '[' ||
+                trimmed == "<<" ||
                 trimmed.startsWith("<<:") ||
-                trimmed.startsWith("<< ")
+                trimmed.startsWith("<< ") ||
+                trimmed.startsWith("<<\t")
             ) {
                 return true
             }
@@ -372,6 +379,7 @@ internal object MobileRuntimeConfigPreparer {
             seenContent = true
             // 未知顶层语法行（无法解析出顶层键）强制回退全量 AST，防止快速路径静默透传
             val key = YamlDocumentCodec.extractTopLevelKey(line) ?: return true
+            if (key == "<<") return true
             val lower = key.lowercase(Locale.ROOT)
             if (lower in specialRuntimeSections && !seenSpecial.add(lower)) {
                 return true

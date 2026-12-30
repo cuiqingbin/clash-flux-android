@@ -111,10 +111,11 @@ internal object ClashRulesEditor {
 
     private fun parseRulesSanitized(sanitized: String, generateIds: Boolean): List<ClashRule> {
         rulesParseCount.incrementAndGet()
-        if (sanitized.isBlank()) return emptyList()
+        val normalized = YamlDocumentCodec.sanitizeYaml(sanitized)
+        if (normalized.isBlank()) return emptyList()
 
-        if (YamlDocumentCodec.isFlowStyleRoot(sanitized)) {
-            val root = YamlDocumentCodec.loadYamlMapFullDocument(sanitized) ?: return emptyList()
+        if (YamlDocumentCodec.isFlowStyleRoot(normalized)) {
+            val root = YamlDocumentCodec.loadYamlMapFullDocument(normalized) ?: return emptyList()
             val rawRules = root["rules"] as? List<*> ?: return emptyList()
             return rawRules.mapNotNull { item ->
                 item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) }
@@ -124,7 +125,7 @@ internal object ClashRulesEditor {
         val rules = mutableListOf<ClashRule>()
         var inRulesSection = false
 
-        for (line in sanitized.lineSequence()) {
+        for (line in normalized.lineSequence()) {
             val keyAndRest = YamlDocumentCodec.extractTopLevelKeyAndRest(line)
             if (keyAndRest != null) {
                 if (keyAndRest.first == "rules") {

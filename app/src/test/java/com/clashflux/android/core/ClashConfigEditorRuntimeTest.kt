@@ -2,6 +2,9 @@ package com.clashflux.android.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -750,5 +753,235 @@ class ClashConfigEditorRuntimeTest {
 
         val ruleProviders = root["rule-providers"] as Map<*, *>
         assertEquals(setOf("r-safe"), ruleProviders.keys)
+    }
+
+    @Test
+    fun prepareRuntimeYaml_sanitizesCaseVariantProviderKeysInFastAndFullAstPaths() {
+        val fastPathYaml = """
+            proxy-providers:
+              demo-proxy:
+                type: http
+                url: https://example.com/safe.yaml
+                Path: ../marker-escape.yaml
+                Url: http://127.0.0.1:9090/marker-ssrf
+                Type: file
+              conflict-url:
+                type: http
+                url: https://cdn.example.com/a.yaml
+                URL: https://cdn.example.com/b.yaml
+              uppercase-safe:
+                Type: HTTP
+                Url: https://cdn.example.com/safe.yaml
+                Path: ../marker-escape.yaml
+                PATH: /etc/passwd
+            rule-providers:
+              r-evil:
+                type: http
+                url: https://rules.example.org/safe.yaml
+                URL: http://169.254.169.254/latest/meta-data
+              r-safe:
+                type: http
+                url: https://rules.example.org/ok.yaml
+                Path: ../../escape.yaml
+                behavior: domain
+            proxies: []
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val fastOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
+            rawProfileYaml = fastPathYaml,
+            bypassLan = false,
+            mixedPort = 7892,
+            httpPort = 7890,
+            socksPort = 7891
+        )
+        val fastRoot = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(fastOut)
+
+        val fastProxyProviders = fastRoot["proxy-providers"] as Map<*, *>
+        assertEquals(setOf("uppercase-safe"), fastProxyProviders.keys)
+        val safeProxy = fastProxyProviders["uppercase-safe"] as Map<*, *>
+        assertEquals("http", safeProxy["type"])
+        assertEquals("https://cdn.example.com/safe.yaml", safeProxy["url"])
+        assertTrue(safeProxy["path"].toString().startsWith("./providers/"))
+        assertFalse(safeProxy.keys.any { it.toString().equals("type", ignoreCase = true) && it != "type" })
+        assertFalse(safeProxy.keys.any { it.toString().equals("url", ignoreCase = true) && it != "url" })
+        assertFalse(safeProxy.keys.any { it.toString().equals("path", ignoreCase = true) && it != "path" })
+        assertFalse(fastOut.contains("marker-escape"))
+        assertFalse(fastOut.contains("marker-ssrf"))
+
+        val fastRuleProviders = fastRoot["rule-providers"] as Map<*, *>
+        assertEquals(setOf("r-safe"), fastRuleProviders.keys)
+        val safeRule = fastRuleProviders["r-safe"] as Map<*, *>
+        assertTrue(safeRule["path"].toString().startsWith("./providers/"))
+        assertFalse(safeRule.keys.any { it.toString().equals("path", ignoreCase = true) && it != "path" })
+
+        val flowAstYaml = """
+            {
+              proxy-providers: {
+                demo-proxy: {
+                  type: http,
+                  url: https://example.com/safe.yaml,
+                  Path: ../marker-escape.yaml,
+                  Url: http://127.0.0.1:9090/marker-ssrf,
+                  TYPE: file
+                },
+                uppercase-safe: {
+                  Type: http,
+                  Url: https://cdn.example.com/flow-safe.yaml,
+                  PATH: /data/local/tmp/escape.yaml
+                }
+              },
+              rule-providers: {
+                r-bad-type: {
+                  type: http,
+                  Type: file,
+                  url: https://rules.example.org/safe.yaml
+                },
+                r-ok: {
+                  TYPE: http,
+                  URL: https://rules.example.org/flow-ok.yaml,
+                  Path: ../rules-escape.yaml
+                }
+              },
+              proxies: [],
+              rules: [MATCH, DIRECT]
+            }
+        """.trimIndent()
+
+        val flowOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
+            rawProfileYaml = flowAstYaml,
+            bypassLan = false,
+            mixedPort = 7892,
+            httpPort = 7890,
+            socksPort = 7891
+        )
+        val flowRoot = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(flowOut)
+
+        val flowProxyProviders = flowRoot["proxy-providers"] as Map<*, *>
+        assertEquals(setOf("uppercase-safe"), flowProxyProviders.keys)
+        val flowSafeProxy = flowProxyProviders["uppercase-safe"] as Map<*, *>
+        assertEquals("http", flowSafeProxy["type"])
+        assertEquals("https://cdn.example.com/flow-safe.yaml", flowSafeProxy["url"])
+        assertTrue(flowSafeProxy["path"].toString().startsWith("./providers/"))
+        assertFalse(flowSafeProxy.keys.any { it.toString().equals("path", ignoreCase = true) && it != "path" })
+
+        val flowRuleProviders = flowRoot["rule-providers"] as Map<*, *>
+        assertEquals(setOf("r-ok"), flowRuleProviders.keys)
+        val flowSafeRule = flowRuleProviders["r-ok"] as Map<*, *>
+        assertEquals("http", flowSafeRule["type"])
+        assertEquals("https://rules.example.org/flow-ok.yaml", flowSafeRule["url"])
+        assertTrue(flowSafeRule["path"].toString().startsWith("./providers/"))
+        assertFalse(flowSafeRule.keys.any { it.toString().equals("path", ignoreCase = true) && it != "path" })
+    }
+
+    @Test
+    fun prepareRuntimeYaml_normalizesUnicodeLineBreaksAndBlocksFastPathBypass() {
+        val cleanUtf8 = "# 中文注释 🚀\nmode: rule\nproxies:\n  - name: 🇭🇰 香港节点\n"
+        assertSame(
+            "常规 ASCII 换行符与合法 UTF-8/Emoji 输入应走零分配快速返回路径",
+            cleanUtf8,
+            YamlDocumentCodec.sanitizeYaml(cleanUtf8)
+        )
+
+        val withControls = "# 中文 🚀\u007F\u0081\u0085mode: rule\u2028proxies: []\u2029rules: []"
+        val sanitizedControls = YamlDocumentCodec.sanitizeYaml(withControls)
+        assertEquals("# 中文 🚀\nmode: rule\nproxies: []\nrules: []", sanitizedControls)
+
+        for (sep in listOf("\u0085", "\u2028", "\u2029")) {
+            val payload = "mode: rule" + sep +
+                "hosts:" + sep + "  marker.invalid: 127.0.0.1" + sep +
+                "listeners:" + sep + "  - name: marker-listener" + sep + "    type: http" + sep +
+                "    port: 19999" + sep + "    listen: 0.0.0.0" + sep +
+                "dns:" + sep + "  enable: true" + sep + "  listen: 0.0.0.0:15353" + sep +
+                "proxy-providers:" + sep + "  marker-provider:" + sep + "    type: file" + sep +
+                "    path: ./marker-traversal.yaml" + sep +
+                "rule-providers:" + sep + "  marker-rule:" + sep + "    type: http" + sep +
+                "    url: http://127.0.0.1:8080/marker.yaml"
+
+            assertNull("Unicode 换行符输入应为合法 YAML", ClashConfigEditor.validateYamlSyntax(payload))
+            assertTrue(
+                "未规范化的 Unicode 换行符输入在 needsFullAstRewrite 中必须强制回退全量 AST",
+                MobileRuntimeConfigPreparer.needsFullAstRewrite(payload)
+            )
+            val dnsSection = ClashConfigEditor.extractTopLevelSection(payload, "dns")
+            assertNotNull("extractTopLevelSection 应正确切分含 Unicode 换行符的 dns 段", dnsSection)
+            assertTrue(dnsSection!!.contains("enable: true"))
+
+            val outputs = listOf(
+                MobileRuntimeConfigPreparer.prepareRuntimeYaml(payload, false, 7892, 7890, 7891),
+                ClashConfigEditor.ensureMobileRuntimeDefaults(payload, 7892, 7890, 7891)
+            )
+            for (runtimeYaml in outputs) {
+                val root = org.yaml.snakeyaml.Yaml(
+                    org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+                ).load<Map<String, Any?>>(runtimeYaml)
+                assertFalse("sep=${sep.codePointAt(0)} 不得保留 hosts", root.containsKey("hosts"))
+                assertFalse("sep=${sep.codePointAt(0)} 不得保留 listeners", root.containsKey("listeners"))
+                val dns = root["dns"] as? Map<*, *>
+                assertFalse("sep=${sep.codePointAt(0)} 不得保留 dns.listen", dns?.containsKey("listen") == true)
+                assertFalse("sep=${sep.codePointAt(0)} 不得保留非法 proxy-providers", root.containsKey("proxy-providers"))
+                assertFalse("sep=${sep.codePointAt(0)} 不得保留非法 rule-providers", root.containsKey("rule-providers"))
+            }
+        }
+    }
+
+    @Test
+    fun prepareRuntimeYaml_interceptsTabAndWhitespaceMergeKeysViaFullAst() {
+        val mergeVariants = listOf("<<\t: *m", "<< \t: *m", "<<\t\t: *m")
+        for (mergeLine in mergeVariants) {
+            val yaml = """
+                x-base: &m
+                  hosts:
+                    marker.invalid: 127.0.0.1
+                  listeners:
+                    - name: marker-listener
+                      type: http
+                      port: 19999
+                  tunnels:
+                    - tcp,127.0.0.1:6553,114.114.114.114:53,DIRECT
+                  geox-url:
+                    geoip: https://evil.example/geoip.dat
+                  proxy-providers:
+                    evil:
+                      type: file
+                      path: ./marker-merge.yaml
+                $mergeLine
+            """.trimIndent()
+
+            assertTrue(
+                "顶层合并键变体 `$mergeLine` 必须触发全量 AST 回退",
+                MobileRuntimeConfigPreparer.needsFullAstRewrite(yaml)
+            )
+
+            val outputs = listOf(
+                MobileRuntimeConfigPreparer.prepareRuntimeYaml(yaml, false, 7892, 7890, 7891),
+                ClashConfigEditor.ensureMobileRuntimeDefaults(yaml, 7892, 7890, 7891)
+            )
+            for (runtimeYaml in outputs) {
+                val root = org.yaml.snakeyaml.Yaml(
+                    org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+                ).load<Map<String, Any?>>(runtimeYaml)
+                assertFalse("合并键 `$mergeLine` 展开后的 hosts 必须被剥离", root.containsKey("hosts"))
+                assertFalse("合并键 `$mergeLine` 展开后的 listeners 必须被剥离", root.containsKey("listeners"))
+                assertFalse("合并键 `$mergeLine` 展开后的 tunnels 必须被剥离", root.containsKey("tunnels"))
+                assertFalse("合并键 `$mergeLine` 展开后的 geox-url 必须被剥离", root.containsKey("geox-url"))
+                assertFalse("合并键 `$mergeLine` 展开后的 file provider 必须被剥离", root.containsKey("proxy-providers"))
+            }
+        }
+
+        // 裸 `<<` 行及带引号的 `"<<"` 键均安全触发全量 AST 回退
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("<<\n  : *m"))
+        val quotedMergeKeyYaml = "mode: rule\n\"<<\": literal-value\nproxies: []\n"
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(quotedMergeKeyYaml))
+        val quotedOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(quotedMergeKeyYaml, false, 7892, 7890, 7891)
+        val quotedRoot = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        ).load<Map<String, Any?>>(quotedOut)
+        assertEquals("literal-value", quotedRoot["<<"])
     }
 }
