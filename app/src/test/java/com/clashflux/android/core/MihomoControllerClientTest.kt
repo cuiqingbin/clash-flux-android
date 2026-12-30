@@ -310,4 +310,168 @@ class MihomoControllerClientTest {
         }
         assertTrue("Cancelling coroutine must cancel underlying OkHttp call", callCanceled.get())
     }
+
+    @Test
+    fun `encodePathSegment encodes spaces unicode slashes plus and percent`() {
+        assertEquals("HK-01", MihomoControllerClient.encodePathSegment("HK-01"))
+        assertEquals("HK%2001", MihomoControllerClient.encodePathSegment("HK 01"))
+        assertEquals("a%2Fb%2Bc%25d", MihomoControllerClient.encodePathSegment("a/b+c%d"))
+        assertEquals("%E8%8A%82%E7%82%B9", MihomoControllerClient.encodePathSegment("节点"))
+    }
+
+    @Test
+    fun `withSessionAuth attaches Bearer sessionSecret header`() {
+        var capturedAuth: String? = null
+        val client = with(MihomoControllerClient) {
+            OkHttpClient.Builder()
+                .build()
+                .withSessionAuth()
+        }.newBuilder()
+            .addInterceptor { chain ->
+                capturedAuth = chain.request().header("Authorization")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val req = Request.Builder().url("http://127.0.0.1:9090/version").get().build()
+        client.newCall(req).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+        assertEquals("Bearer ${MihomoControllerClient.sessionSecret}", capturedAuth)
+    }
+
+    @Test
+    fun `controller internal endpoints handle success http errors IOException and CancellationException`() = runBlocking {
+        fun fakeClient(handler: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain -> handler(chain.request()) }
+            .build()
+
+        fun response(req: Request, code: Int, body: String = ""): Response = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code in 200..299) "OK" else "Error")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+        // 1. patchConfigInternal
+        var lastMethod = ""
+        var lastPath = ""
+        val okClient = fakeClient { req ->
+            lastMethod = req.method
+            lastPath = req.url.encodedPath
+            response(req, 204)
+        }
+        assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Global, allowLan = true, httpClient = okClient))
+        assertEquals("PATCH", lastMethod)
+        assertEquals("/configs", lastPath)
+        assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { response(it, 500) }))
+        assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { throw IOException("down") }))
+
+        // 2. updateGeoDatabaseInternal
+        assertTrue(MihomoControllerClient.updateGeoDatabaseInternal(okClient))
+        assertEquals("POST", lastMethod)
+        assertEquals("/configs/geo", lastPath)
+        assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { response(it, 502) }))
+        assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { throw IOException("timeout") }))
+
+        // 3. selectProxyInternal
+        assertTrue(MihomoControllerClient.selectProxyInternal("🚀 节点选择", "HK-01", okClient))
+        assertEquals("PUT", lastMethod)
+        assertTrue(lastPath.startsWith("/proxies/"))
+        assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { response(it, 400) }))
+        assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { throw IOException("err") }))
+
+        // 4. testGroupDelayInternal
+        val groupDelays = MihomoControllerClient.testGroupDelayInternal(
+            groupName = "Proxy Group",
+            testUrl = "https://www.gstatic.com/generate_204",
+            timeoutMs = 3000,
+            httpClient = fakeClient { req ->
+                response(req, 200, """{"HK-01":88,"JP-02":0,"US-03":65535,"SG-04":120}""")
+            }
+        )
+        assertEquals(mapOf("HK-01" to 88, "SG-04" to 120), groupDelays)
+        assertEquals(
+            null,
+            MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { response(it, 504) })
+        )
+        assertEquals(
+            null,
+            MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { throw IOException("err") })
+        )
+
+        // 5. getProxiesInternal
+        val proxies = MihomoControllerClient.getProxiesInternal(
+            fakeClient { req ->
+                response(req, 200, """{"proxies":{"HK-01":{"name":"HK-01","type":"Vless"}}}""")
+            }
+        )
+        assertNotNull(proxies)
+        assertTrue(proxies!!.containsKey("HK-01"))
+        assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { response(it, 500) }))
+        assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { throw IOException("err") }))
+
+        // 6. getConnectionsInternal
+        val conns = MihomoControllerClient.getConnectionsInternal(
+            fakeClient { req ->
+                response(req, 200, """{"connections":[{"id":"c1","metadata":{"host":"example.com"},"start":"10:11:12"}]}""")
+            }
+        )
+        assertEquals(1, conns?.size)
+        assertEquals("c1", conns?.single()?.id)
+        assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { response(it, 503) }))
+        assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { throw IOException("err") }))
+
+        // 7. closeConnectionInternal & closeAllConnectionsInternal
+        assertTrue(MihomoControllerClient.closeConnectionInternal("c/1", okClient))
+        assertEquals("DELETE", lastMethod)
+        assertEquals("/connections/c%2F1", lastPath)
+        assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { response(it, 404) }))
+        assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { throw IOException("err") }))
+
+        assertTrue(MihomoControllerClient.closeAllConnectionsInternal(okClient))
+        assertEquals("DELETE", lastMethod)
+        assertEquals("/connections", lastPath)
+        assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { response(it, 500) }))
+        assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { throw IOException("err") }))
+
+        // 8. CancellationException propagation check when coroutine is cancelled mid-flight
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val blockingClient = fakeClient { req ->
+            started.countDown()
+            release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            response(req, 204)
+        }
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            MihomoControllerClient.patchConfigInternal(
+                mode = ProxyMode.Global,
+                httpClient = blockingClient
+            )
+        }
+        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun `formatStartTime handles blank clock strings ISO timestamps and fallback truncation`() {
+        assertEquals("", MihomoControllerClient.formatStartTime(""))
+        assertEquals("09:08:07", MihomoControllerClient.formatStartTime("09:08:07"))
+        assertEquals(
+            "10:15:30",
+            MihomoControllerClient.formatStartTime("2026-11-13T10:15:30Z", java.time.ZoneId.of("UTC"))
+        )
+        assertEquals("invalid-time-str", MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").take(16))
+        assertEquals(19, MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").length)
+    }
 }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +20,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,11 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
-import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
 import androidx.compose.ui.res.painterResource
@@ -56,7 +51,6 @@ private data class EditableProxyItem(
     val map: MutableMap<String, Any>
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditProxiesDialog(
     profileName: String,
@@ -92,52 +86,12 @@ fun EditProxiesDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isSaving,
-            dismissOnClickOutside = !isSaving
-        )
+    FullScreenEditorDialog(
+        title = "编辑节点",
+        subtitle = "$profileName (共 ${proxyItems.size} 个节点)",
+        dismissEnabled = !isSaving,
+        onDismiss = onDismiss
     ) {
-        AccessibleDialogSurface(
-            paneTitle = "编辑节点",
-            modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.92f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "编辑节点",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "$profileName (共 ${proxyItems.size} 个节点)",
-                            fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
-                        )
-                    }
-
-                    IconButton(onClick = onDismiss, enabled = !isSaving) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.cd_close_dialog)
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
@@ -333,8 +287,6 @@ fun EditProxiesDialog(
                         }
                     }
                 }
-            }
-        }
     }
 
     val activeEditingRowId = editingRowId

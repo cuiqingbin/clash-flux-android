@@ -5,6 +5,7 @@ import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.TrafficStats
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -160,7 +161,7 @@ class ClashConfigEditorTest {
     }
 
     @Test
-    fun `normalizeSubscriptionRules preserves whitelist rules without injecting GEOSITE google`() {
+    fun `prepareRuntimeRules preserves whitelist rules without injecting GEOSITE google`() {
         val whitelistYaml = """
             mode: rule
             rules:
@@ -169,31 +170,80 @@ class ClashConfigEditorTest {
               - MATCH,DIRECT
         """.trimIndent()
 
-        val normalized = ClashConfigEditor.normalizeSubscriptionRules(whitelistYaml)
-        val parsed = ClashConfigEditor.parseRules(normalized)
+        val prepared = ClashConfigEditor.prepareRuntimeRules(whitelistYaml, bypassLan = false)
+        val parsed = ClashConfigEditor.parseRules(prepared)
 
         assertTrue(parsed.none { it.type == "GEOSITE" && it.payload.equals("google", ignoreCase = true) })
         assertTrue(parsed.any { it.type == "DOMAIN-SUFFIX" && it.payload == "google.com" && it.policy == "Proxy" })
-        assertEquals(whitelistYaml, normalized)
     }
 
     @Test
-    fun `normalizeSubscriptionRules deduplicates legacy google suffixes when GEOSITE google already exists`() {
-        val mixedYaml = """
-            mode: rule
+    fun `extractAvailablePolicies returns group names proxy names and built-in policies`() {
+        val yaml = """
+            proxies:
+              - name: HK-01
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: pwd
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - HK-01
+                  - DIRECT
             rules:
-              - DOMAIN-SUFFIX,google.com,Proxy
-              - DOMAIN-SUFFIX,googleapis.com,Proxy # custom
-              - GEOSITE,google,Proxy
-              - MATCH,DIRECT
+              - MATCH,Proxy
         """.trimIndent()
 
-        val normalized = ClashConfigEditor.normalizeSubscriptionRules(mixedYaml)
-        val parsed = ClashConfigEditor.parseRules(normalized)
+        val policies = ClashConfigEditor.extractAvailablePolicies(yaml)
+        assertTrue("Proxy" in policies)
+        assertTrue("HK-01" in policies)
+        assertTrue("DIRECT" in policies)
+        assertTrue("REJECT" in policies)
+    }
 
-        assertTrue(parsed.none { it.type == "DOMAIN-SUFFIX" && it.payload == "google.com" })
-        assertTrue(parsed.any { it.type == "DOMAIN-SUFFIX" && it.payload == "googleapis.com" && it.isCustom })
-        assertTrue(parsed.any { it.type == "GEOSITE" && it.payload == "google" })
+    @Test
+    fun `saveProxies reconciles empty proxy groups with DIRECT fallback`() {
+        val yaml = """
+            proxies:
+              - name: OnlyNode
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: pwd
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - OnlyNode
+            rules:
+              - MATCH,Proxy
+        """.trimIndent()
+
+        val saved = ClashConfigEditor.saveProxies(yaml, emptyList())
+        val groups = YamlProxyGroupParser.parse(saved).groups
+        val proxyGroup = groups.first { it.name == "Proxy" }
+        assertEquals(listOf("DIRECT"), proxyGroup.all.map { it.name })
+    }
+
+    @Test
+    fun `isSafeProviderHttpsUrl blocks private IPs obfuscated IPs benchmark range and IPv4-compatible IPv6`() {
+        assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://cdn.example.com/rules.yaml"))
+        assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://1.1.1.1/rules.yaml"))
+
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("http://cdn.example.com/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://localhost/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://127.0.0.1/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://2130706433/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://0x7f000001/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://198.18.0.1/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://198.19.255.254/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://[::ffff:198.18.0.1]/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://[::127.0.0.1]/rules.yaml"))
+        assertFalse(ClashConfigEditor.isSafeProviderHttpsUrl("https://user:pass@cdn.example.com/rules.yaml"))
     }
 
     @Test

@@ -1,0 +1,224 @@
+package com.clashflux.android.ui.main
+
+import com.clashflux.android.core.MihomoControllerClient
+import com.clashflux.android.data.AppSettings
+import com.clashflux.android.data.VpnRouteSnapshot
+import com.clashflux.android.model.ConnectionItem
+import com.clashflux.android.model.ConnectionStatus
+import com.clashflux.android.model.LogEntry
+import com.clashflux.android.model.ProxyGroup
+import com.clashflux.android.model.ProxyNode
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProxyDelayCoordinatorTest {
+
+    private class StubDelayEnv : MainRuntimeEnvironment {
+        val serviceStateFlow = MutableStateFlow(ConnectionStatus.Disconnected)
+        override val serviceState = serviceStateFlow
+        override val appliedRouteSnapshot = MutableStateFlow<VpnRouteSnapshot?>(null)
+        override val serviceErrors = MutableStateFlow<String?>(null)
+        override val logEvents = MutableSharedFlow<LogEntry>()
+        override val isVpnRunning: Boolean get() = serviceStateFlow.value == ConnectionStatus.Connected
+
+        var controllerGroupDelayHandler: suspend (String) -> Map<String, Int>? = { null }
+        var nativeHealthCheckHandler: suspend (String) -> Map<String, Int> = { emptyMap() }
+        var directHttpDelayHandler: suspend () -> Int = { -1 }
+        var proxyDelayHandler: suspend (String) -> MihomoControllerClient.ProxyDelayResult = {
+            MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+        }
+        var tcpDelayHandler: suspend (String, Int) -> Int = { _, _ -> -1 }
+        var liveProxies: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+        val toasts = mutableListOf<String>()
+
+        override fun clearServiceError() = Unit
+        override fun ensureTotalTrafficLoaded() = Unit
+        override fun startVpn() = Unit
+        override fun stopVpn() = Unit
+        override fun restartVpn() = Unit
+        override suspend fun initCore() = Unit
+        override suspend fun loadCoreConfig(path: String): Boolean = true
+        override fun lastCoreLoadError(): String? = null
+        override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
+        override suspend fun updateGeoDatabase(): Boolean = true
+        override fun getSelectorChoice(groupName: String): String? = null
+        override fun putSelectorChoice(groupName: String, nodeName: String) = Unit
+        override fun patchNativeSelector(groupName: String, nodeName: String): Boolean = true
+        override suspend fun queryLiveProxies() = liveProxies
+        override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+        override suspend fun queryNativeGroupSnapshot(groupName: String) = null
+        override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
+        override suspend fun testControllerGroupDelay(groupName: String) = controllerGroupDelayHandler(groupName)
+        override suspend fun testControllerProxyDelay(proxyName: String) = proxyDelayHandler(proxyName)
+        override suspend fun nativeHealthCheckGroup(groupName: String) = nativeHealthCheckHandler(groupName)
+        override suspend fun measureDirectHttpDelay(): Int = directHttpDelayHandler()
+        override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = tcpDelayHandler(host, port)
+        override suspend fun getLiveConnections(): List<ConnectionItem>? = emptyList()
+        override suspend fun closeControllerConnection(id: String): Boolean = true
+        override suspend fun closeAllControllerConnections(): Boolean = true
+        override suspend fun showToast(message: String, long: Boolean) {
+            toasts.add(message)
+        }
+    }
+
+    @Test
+    fun `warmUpPrimaryGroupDelays falls back to native health check measures DIRECT rolls up sub-groups and guards epoch`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = StubDelayEnv().apply {
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { mapOf("HK-01" to 45, "JP-02" to 90) }
+            directHttpDelayHandler = { 18 }
+        }
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "Auto",
+                    all = listOf(
+                        ProxyNode("Auto", "url-test"),
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("DIRECT", "direct")
+                    )
+                ),
+                ProxyGroup(
+                    name = "Auto",
+                    type = "url-test",
+                    now = "JP-02",
+                    all = listOf(
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("JP-02", "trojan")
+                    )
+                )
+            )
+        )
+        val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+        coordinator.warmUpPrimaryGroupDelays()
+
+        val proxyGroup = groups.value.first { it.name == "Proxy" }
+        assertEquals(45, proxyGroup.all.first { it.name == "HK-01" }.delay)
+        assertEquals(18, proxyGroup.all.first { it.name == "DIRECT" }.delay)
+        // Auto's `now` is JP-02 (90ms), rolled up onto Auto node inside Proxy
+        assertEquals(90, proxyGroup.all.first { it.name == "Auto" }.delay)
+
+        // Epoch change mid-warmup discards stale results
+        val gate = CompletableDeferred<Unit>()
+        env.nativeHealthCheckHandler = {
+            gate.await()
+            mapOf("HK-01" to 777)
+        }
+        coordinator.resetForConfigChange()
+        val warmupJob = launch(dispatcher) { coordinator.warmUpPrimaryGroupDelays() }
+        runCurrent()
+        coordinator.resetForConfigChange()
+        gate.complete(Unit)
+        warmupJob.join()
+        assertEquals(45, groups.value.first { it.name == "Proxy" }.all.first { it.name == "HK-01" }.delay)
+    }
+
+    @Test
+    fun `testGroupDelay enforces Semaphore(6) concurrency skips REJECT uses raw TCP fallback and syncs non-target groups`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val tcpProbedHosts = ConcurrentHashMap.newKeySet<String>()
+
+        val nodes = (1..12).map { i -> ProxyNode("Node-$i", "vless") } + ProxyNode("REJECT", "reject")
+        val hostPorts = ConcurrentHashMap<String, Pair<String, Int>>().apply {
+            (1..12).forEach { i -> put("Node-$i", "node$i.example.com" to 443) }
+        }
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(name = "Main", type = "select", now = "Node-1", all = nodes),
+                ProxyGroup(name = "Backup", type = "select", now = "Node-1", all = listOf(ProxyNode("Node-1", "vless")))
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Disconnected
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { emptyMap() }
+            liveProxies = null
+            proxyDelayHandler = { MihomoControllerClient.ProxyDelayResult.ControllerUnreachable }
+            tcpDelayHandler = { host, _ ->
+                tcpProbedHosts.add(host)
+                val now = inFlight.incrementAndGet()
+                maxConcurrent.accumulateAndGet(now, ::maxOf)
+                delay(50)
+                inFlight.decrementAndGet()
+                33
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
+
+        var syncCalls = 0
+        coordinator.testGroupDelay("Main") { syncCalls++ }
+        advanceUntilIdle()
+
+        assertTrue("Max concurrent probes must be <= 6, was ${maxConcurrent.get()}", maxConcurrent.get() in 1..6)
+        assertEquals(12, tcpProbedHosts.size)
+        assertEquals(1, syncCalls)
+
+        val mainGroup = groups.value.first { it.name == "Main" }
+        assertEquals(33, mainGroup.all.first { it.name == "Node-1" }.delay)
+        assertEquals(-1, mainGroup.all.first { it.name == "REJECT" }.delay)
+        assertTrue(mainGroup.all.none { it.isTesting })
+
+        // Non-target group should also receive Node-1's updated delay
+        val backupGroup = groups.value.first { it.name == "Backup" }
+        assertEquals(33, backupGroup.all.first { it.name == "Node-1" }.delay)
+    }
+
+    @Test
+    fun `testNodeDelay deduplicates concurrent probes on the same node`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val probeGate = CompletableDeferred<Unit>()
+        val probeCalls = AtomicInteger(0)
+
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all = listOf(ProxyNode("HK-01", "vless"))
+                )
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            proxyDelayHandler = {
+                probeCalls.incrementAndGet()
+                probeGate.await()
+                MihomoControllerClient.ProxyDelayResult.Success(64)
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
+
+        coordinator.testNodeDelay("Proxy", "HK-01")
+        coordinator.testNodeDelay("Proxy", "HK-01")
+        runCurrent()
+        assertEquals(1, probeCalls.get())
+        assertTrue(groups.value.single().all.single().isTesting)
+
+        probeGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(64, groups.value.single().all.single().delay)
+        assertFalse(groups.value.single().all.single().isTesting)
+    }
+}

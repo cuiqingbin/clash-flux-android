@@ -241,5 +241,14 @@ class MihomoCoreManagerParserTest {
         assertEquals("WARN", bracketedPlain!!.type)
         assertEquals("route table refreshed", bracketedPlain.payload)
         assertTrue(clockPattern.matches(bracketedPlain.timeText))
+
+        // Shared formatClockTime edge cases
+        val utc = java.time.ZoneId.of("UTC")
+        assertEquals("00:00:00", formatClockTime("1704067200", utc, acceptNumericEpoch = true))
+        assertEquals("00:00:00", formatClockTime("1704067200000", utc, acceptNumericEpoch = true))
+        assertEquals("1704067200", formatClockTime("1704067200", utc, acceptNumericEpoch = false))
+        assertEquals("08:09:10", formatClockTime("08:09:10", utc, acceptNumericEpoch = false))
+        assertEquals("abcdef", formatClockTime("abcdefghij", utc, acceptNumericEpoch = false, fallbackTruncateLength = 6))
+        assertNull(formatClockTime("   ", utc))
     }
 }

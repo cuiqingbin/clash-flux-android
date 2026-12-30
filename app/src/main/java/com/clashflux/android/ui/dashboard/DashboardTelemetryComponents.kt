@@ -37,6 +37,8 @@ import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
 import com.clashflux.android.ui.components.semanticHeading
 import java.util.Locale
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import com.clashflux.android.R
 
@@ -108,127 +110,49 @@ internal fun TrafficTelemetryCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        val downloadCard: @Composable (Modifier) -> Unit = { boxModifier ->
-            Box(
-                modifier = boxModifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(downloadColor.copy(alpha = 0.08f))
-                    .border(
-                        width = 1.dp,
-                        color = downloadColor.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
-            ) {
-                Column {
-                    ResponsiveHeaderRow(
-                        leading = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_downward),
-                                    contentDescription = null,
-                                    tint = downloadColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "下行速率",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = downloadColor
-                                )
-                            }
-                        },
-                        trailing = {
-                            Text(
-                                text = "已用 ${TrafficStats.formatBytes(sessionTraffic.down)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Medium,
-                                color = downloadColor
-                            )
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(3.dp))
-
-                    Text(
-                        text = currentSpeed.formatDownSpeed(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
-        val uploadCard: @Composable (Modifier) -> Unit = { boxModifier ->
-            Box(
-                modifier = boxModifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(uploadColor.copy(alpha = 0.08f))
-                    .border(
-                        width = 1.dp,
-                        color = uploadColor.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
-            ) {
-                Column {
-                    ResponsiveHeaderRow(
-                        leading = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_upward),
-                                    contentDescription = null,
-                                    tint = uploadColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "上行速率",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = uploadColor
-                                )
-                            }
-                        },
-                        trailing = {
-                            Text(
-                                text = "已用 ${TrafficStats.formatBytes(sessionTraffic.up)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Medium,
-                                color = uploadColor
-                            )
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(3.dp))
-
-                    Text(
-                        text = currentSpeed.formatUpSpeed(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
         if (isLargeFont) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                downloadCard(Modifier.fillMaxWidth())
-                uploadCard(Modifier.fillMaxWidth())
+                TelemetryRateCard(
+                    iconRes = R.drawable.ic_arrow_downward,
+                    title = "下行速率",
+                    usedText = "已用 ${TrafficStats.formatBytes(sessionTraffic.down)}",
+                    speedText = currentSpeed.formatDownSpeed(),
+                    accentColor = downloadColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TelemetryRateCard(
+                    iconRes = R.drawable.ic_arrow_upward,
+                    title = "上行速率",
+                    usedText = "已用 ${TrafficStats.formatBytes(sessionTraffic.up)}",
+                    speedText = currentSpeed.formatUpSpeed(),
+                    accentColor = uploadColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                downloadCard(Modifier.weight(1f))
-                uploadCard(Modifier.weight(1f))
+                TelemetryRateCard(
+                    iconRes = R.drawable.ic_arrow_downward,
+                    title = "下行速率",
+                    usedText = "已用 ${TrafficStats.formatBytes(sessionTraffic.down)}",
+                    speedText = currentSpeed.formatDownSpeed(),
+                    accentColor = downloadColor,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryRateCard(
+                    iconRes = R.drawable.ic_arrow_upward,
+                    title = "上行速率",
+                    usedText = "已用 ${TrafficStats.formatBytes(sessionTraffic.up)}",
+                    speedText = currentSpeed.formatUpSpeed(),
+                    accentColor = uploadColor,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -387,6 +311,67 @@ internal fun TrafficTelemetryCard(
                     uploadBytes = sessionTraffic.up
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryRateCard(
+    @DrawableRes iconRes: Int,
+    title: String,
+    usedText: String,
+    speedText: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(accentColor.copy(alpha = 0.08f))
+            .border(
+                width = 1.dp,
+                color = accentColor.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 11.dp)
+    ) {
+        Column {
+            ResponsiveHeaderRow(
+                leading = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor
+                        )
+                    }
+                },
+                trailing = {
+                    Text(
+                        text = usedText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        fontWeight = FontWeight.Medium,
+                        color = accentColor
+                    )
+                }
+            )
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = speedText,
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

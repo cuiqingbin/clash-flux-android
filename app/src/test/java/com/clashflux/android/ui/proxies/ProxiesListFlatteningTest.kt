@@ -50,7 +50,6 @@ class ProxiesListFlatteningTest {
         val proxyHeader = rows[0] as ProxyListRow.GroupHeader
         assertTrue(proxyHeader.isExpanded)
         assertTrue(proxyHeader.hasVisibleNodes)
-        assertTrue(proxyHeader.isFirstGroup)
 
         val firstNode = rows[1] as ProxyListRow.NodeRow
         assertTrue(firstNode.isFirstInGroup)
@@ -68,7 +67,6 @@ class ProxiesListFlatteningTest {
         val autoHeader = rows[4] as ProxyListRow.GroupHeader
         assertFalse(autoHeader.isExpanded)
         assertFalse(autoHeader.hasVisibleNodes)
-        assertFalse(autoHeader.isFirstGroup)
 
         val emptyHeader = rows[5] as ProxyListRow.GroupHeader
         assertTrue(emptyHeader.isExpanded)

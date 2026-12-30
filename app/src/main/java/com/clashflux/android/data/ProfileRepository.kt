@@ -7,7 +7,6 @@ import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.core.VlessParser
 import com.clashflux.android.core.awaitResponse
 import com.clashflux.android.core.runSuspendCatching
-import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -84,12 +83,6 @@ class ProfileRepository @JvmOverloads internal constructor(
     override suspend fun loadProfiles(): List<Profile> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
             readProfilesUnlocked(failOnUnrecoverableCorruption = false)
-        }
-    }
-
-    suspend fun saveProfiles(list: List<Profile>) = withContext(Dispatchers.IO) {
-        storageMutex.withLock {
-            writeProfilesUnlocked(list)
         }
     }
 
@@ -492,10 +485,7 @@ class ProfileRepository @JvmOverloads internal constructor(
                             errorMessage = err.message ?: "读取订阅响应失败"
                         )
                     }
-                    var yaml = VlessParser.parseToClashYaml(body, defaultName)
-                    if (yaml.isEmpty() && VlessParser.isClashYaml(body)) {
-                        yaml = ClashConfigEditor.sanitizeYaml(body)
-                    }
+                    val yaml = VlessParser.parseToClashYaml(body, defaultName)
 
                     val userInfo = parseSubscriptionUserInfo(response.header("Subscription-Userinfo"))
                     val headerName = parseContentDispositionName(response.header("Content-Disposition"))
@@ -768,7 +758,7 @@ class ProfileRepository @JvmOverloads internal constructor(
             return "本地配置"
         }
 
-        private fun parseContentDispositionName(header: String?): String? {
+        internal fun parseContentDispositionName(header: String?): String? {
             if (header.isNullOrBlank()) return null
             val filenameStar = Regex("""filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)""")
                 .find(header)?.groupValues?.getOrNull(1)?.trim()?.trim('"', '\'')

@@ -2,7 +2,6 @@ package com.clashflux.android.ui.profiles
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -294,7 +293,6 @@ internal fun ProxyDetailEditDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (normalizedType == "ss") {
-                        @OptIn(ExperimentalLayoutApi::class)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -331,7 +329,6 @@ internal fun ProxyDetailEditDialog(
 
                 if (normalizedType in setOf("vless", "vmess", "trojan")) {
                     Text("传输方式 (Network)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)

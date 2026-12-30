@@ -72,7 +72,7 @@ object ClashConfigEditor {
         "google.com", "googlezip.net", "1e100.net"
     )
 
-    private val builtInPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+    private val builtInPolicies = BUILT_IN_POLICIES
 
     private val blockedHostNames = setOf(
         "localhost",
@@ -523,7 +523,7 @@ object ClashConfigEditor {
             } catch (_: Exception) {
                 return false
             }
-            return !isPrivateOrReservedAddress(addr)
+            return NetworkClients.isPublicAddress(addr)
         }
 
         // Standard hostname must contain at least one dot and valid LDH characters
@@ -561,54 +561,6 @@ object ClashConfigEditor {
         if (!allNumericLike) return false
         // Only allow standard 4-octet decimal IPv4 without leading zeros
         return !isIpv4Literal(host)
-    }
-
-    private fun isPrivateOrReservedAddress(addr: InetAddress): Boolean {
-        if (addr.isLoopbackAddress ||
-            addr.isAnyLocalAddress ||
-            addr.isLinkLocalAddress ||
-            addr.isSiteLocalAddress ||
-            addr.isMulticastAddress
-        ) {
-            return true
-        }
-        val bytes = addr.address
-        if (bytes.size == 4) {
-            return isPrivateOrReservedIpv4Bytes(bytes, 0)
-        }
-        if (bytes.size == 16) {
-            val b0 = bytes[0].toInt() and 0xFF
-            val b1 = bytes[1].toInt() and 0xFF
-            // Unique local IPv6 fc00::/7
-            if ((b0 and 0xFE) == 0xFC) return true
-            // Link-local fe80::/10
-            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
-            // IPv4-mapped IPv6 ::ffff:0:0/96
-            val isIpv4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
-                (bytes[10].toInt() and 0xFF) == 0xFF &&
-                (bytes[11].toInt() and 0xFF) == 0xFF
-            if (isIpv4Mapped) {
-                return isPrivateOrReservedIpv4Bytes(bytes, 12)
-            }
-        }
-        return false
-    }
-
-    private fun isPrivateOrReservedIpv4Bytes(bytes: ByteArray, offset: Int): Boolean {
-        val b0 = bytes[offset].toInt() and 0xFF
-        val b1 = bytes[offset + 1].toInt() and 0xFF
-        return when {
-            b0 == 0 -> true // 0.0.0.0/8
-            b0 == 10 -> true // 10.0.0.0/8
-            b0 == 100 && (b1 and 0xC0) == 64 -> true // 100.64.0.0/10 (CGNAT)
-            b0 == 127 -> true // 127.0.0.0/8
-            b0 == 169 && b1 == 254 -> true // 169.254.0.0/16
-            b0 == 172 && b1 in 16..31 -> true // 172.16.0.0/12
-            b0 == 192 && b1 == 168 -> true // 192.168.0.0/16
-            b0 == 198 && (b1 == 18 || b1 == 19) -> true // 198.18.0.0/15 (Fake-IP / benchmark)
-            b0 >= 224 -> true // Multicast / reserved
-            else -> false
-        }
     }
 
     private fun shouldUpgradeLegacyClashFluxDns(dns: Map<*, *>?): Boolean {
@@ -894,20 +846,6 @@ object ClashConfigEditor {
         }
 
         return result.joinToString("\n")
-    }
-
-    /**
-     * Returns normalized rules YAML without mutating any caller-owned files on disk.
-     * Collapses legacy redundant Google domain suffixes only when `GEOSITE,google` is already
-     * present so whitelist/custom configurations without `GEOSITE,google` remain untouched.
-     */
-    fun normalizeSubscriptionRules(rawYaml: String): String {
-        val sanitized = sanitizeYaml(rawYaml)
-        val rules = parseRules(sanitized, generateIds = false)
-        if (rules.isEmpty()) return sanitized
-
-        val cleaned = deduplicateRedundantGoogleRules(rules)
-        return if (cleaned !== rules) saveRules(sanitized, cleaned) else sanitized
     }
 
     /**

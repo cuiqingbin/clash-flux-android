@@ -14,9 +14,7 @@ object VpnRouteCalculator {
     data class CidrRoute(
         val address: InetAddress,
         val prefixLength: Int
-    ) {
-        val notation: String get() = "${address.hostAddress}/$prefixLength"
-    }
+    )
 
     private data class BitRange(
         val network: BigInteger,
@@ -36,8 +34,8 @@ object VpnRouteCalculator {
         }
     }
 
-    private val IPV4_TUN_PORTAL_SUBNET = "172.19.0.0/30"
-    private val IPV6_TUN_PORTAL_SUBNET = "fdfe:dcba:9876::/126"
+    private val IPV4_TUN_PORTAL_SUBNET = TunNetworkConfig.IPV4_SUBNET
+    private val IPV6_TUN_PORTAL_SUBNET = TunNetworkConfig.IPV6_SUBNET
 
     private val IPV4_PRIVATE_EXCLUSIONS = listOf(
         "0.0.0.0/8",

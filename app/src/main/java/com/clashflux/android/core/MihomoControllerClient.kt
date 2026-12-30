@@ -6,9 +6,7 @@ import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ProxyMode
 import java.io.IOException
 import java.net.URLEncoder
-import java.time.OffsetDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -63,10 +61,7 @@ object MihomoControllerClient {
 
     val sessionSecret: String = UUID.randomUUID().toString().replace("-", "")
 
-    private val client: OkHttpClient = NetworkClients.baseClient.newBuilder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
+    internal fun OkHttpClient.withSessionAuth(): OkHttpClient = newBuilder()
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("Authorization", "Bearer $sessionSecret")
@@ -74,6 +69,13 @@ object MihomoControllerClient {
             chain.proceed(req)
         }
         .build()
+
+    private val client: OkHttpClient = NetworkClients.baseClient.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
+        .withSessionAuth()
 
     private val geoClient: OkHttpClient by lazy {
         client.newBuilder()
@@ -115,6 +117,26 @@ object MihomoControllerClient {
         mixedPort: Int? = null,
         port: Int? = null,
         socksPort: Int? = null
+    ): Boolean = patchConfigInternal(
+        mode = mode,
+        allowLan = allowLan,
+        ipv6 = ipv6,
+        logLevel = logLevel,
+        mixedPort = mixedPort,
+        port = port,
+        socksPort = socksPort
+    )
+
+    internal suspend fun patchConfigInternal(
+        mode: ProxyMode? = null,
+        allowLan: Boolean? = null,
+        ipv6: Boolean? = null,
+        logLevel: String? = null,
+        mixedPort: Int? = null,
+        port: Int? = null,
+        socksPort: Int? = null,
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
     ): Boolean = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             mode?.let { put("mode", it.coreValue) }
@@ -128,29 +150,39 @@ object MihomoControllerClient {
         if (payload.isEmpty()) return@withContext true
 
         val request = Request.Builder()
-            .url("$BASE_URL/configs")
+            .url("$baseUrl/configs")
             .patch(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        executeSuccess(request)
+        executeSuccess(request, httpClient = httpClient)
     }
 
-    suspend fun updateGeoDatabase(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun updateGeoDatabase(): Boolean = updateGeoDatabaseInternal()
+
+    internal suspend fun updateGeoDatabaseInternal(
+        httpClient: OkHttpClient = geoClient,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/configs/geo")
+            .url("$baseUrl/configs/geo")
             .post("{}".toRequestBody(jsonMediaType))
             .build()
 
-        executeSuccess(request, httpClient = geoClient)
+        executeSuccess(request, httpClient = httpClient)
     }
 
-    suspend fun getProxies(): Map<String, LiveProxyInfo>? = withContext(Dispatchers.IO) {
+    suspend fun getProxies(): Map<String, LiveProxyInfo>? = getProxiesInternal()
+
+    internal suspend fun getProxiesInternal(
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
+    ): Map<String, LiveProxyInfo>? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/proxies")
+            .url("$baseUrl/proxies")
             .get()
             .build()
 
-        executeGetProxiesRequest(request)
+        executeGetProxiesRequest(request, httpClient = httpClient)
     }
 
     internal suspend fun executeGetProxiesRequest(
@@ -170,14 +202,22 @@ object MihomoControllerClient {
         }
     }
 
-    suspend fun selectProxy(groupName: String, proxyName: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun selectProxy(groupName: String, proxyName: String): Boolean =
+        selectProxyInternal(groupName = groupName, proxyName = proxyName)
+
+    internal suspend fun selectProxyInternal(
+        groupName: String,
+        proxyName: String,
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("name", proxyName) }.toString()
         val request = Request.Builder()
-            .url("$BASE_URL/proxies/${encodePathSegment(groupName)}")
+            .url("$baseUrl/proxies/${encodePathSegment(groupName)}")
             .put(body.toRequestBody(jsonMediaType))
             .build()
 
-        executeSuccess(request)
+        executeSuccess(request, httpClient = httpClient)
     }
 
     suspend fun testProxyDelayResult(
@@ -228,27 +268,31 @@ object MihomoControllerClient {
         }
     }
 
-    suspend fun testProxyDelay(
-        proxyName: String,
-        testUrl: String = DEFAULT_TEST_URL,
-        timeoutMs: Int = 5000
-    ): Int? {
-        return (testProxyDelayResult(proxyName, testUrl, timeoutMs) as? ProxyDelayResult.Success)?.delayMs
-    }
-
     suspend fun testGroupDelay(
         groupName: String,
         testUrl: String = DEFAULT_TEST_URL,
         timeoutMs: Int = 5000
+    ): Map<String, Int>? = testGroupDelayInternal(
+        groupName = groupName,
+        testUrl = testUrl,
+        timeoutMs = timeoutMs
+    )
+
+    internal suspend fun testGroupDelayInternal(
+        groupName: String,
+        testUrl: String = DEFAULT_TEST_URL,
+        timeoutMs: Int = 5000,
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
     ): Map<String, Int>? = withContext(Dispatchers.IO) {
         val encodedGroup = encodePathSegment(groupName)
         val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
         val request = Request.Builder()
-            .url("$BASE_URL/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
+            .url("$baseUrl/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
             .get()
             .build()
 
-        executeGroupDelayRequest(request)
+        executeGroupDelayRequest(request, httpClient = httpClient)
     }
 
     internal suspend fun executeGroupDelayRequest(
@@ -276,13 +320,18 @@ object MihomoControllerClient {
         }
     }
 
-    suspend fun getConnections(): List<ConnectionItem>? = withContext(Dispatchers.IO) {
+    suspend fun getConnections(): List<ConnectionItem>? = getConnectionsInternal()
+
+    internal suspend fun getConnectionsInternal(
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
+    ): List<ConnectionItem>? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/connections")
+            .url("$baseUrl/connections")
             .get()
             .build()
 
-        executeGetConnectionsRequest(request)
+        executeGetConnectionsRequest(request, httpClient = httpClient)
     }
 
     internal suspend fun executeGetConnectionsRequest(
@@ -302,22 +351,34 @@ object MihomoControllerClient {
         }
     }
 
-    suspend fun closeConnection(connectionId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun closeConnection(connectionId: String): Boolean =
+        closeConnectionInternal(connectionId = connectionId)
+
+    internal suspend fun closeConnectionInternal(
+        connectionId: String,
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/connections/${encodePathSegment(connectionId)}")
+            .url("$baseUrl/connections/${encodePathSegment(connectionId)}")
             .delete()
             .build()
 
-        executeSuccess(request)
+        executeSuccess(request, httpClient = httpClient)
     }
 
-    suspend fun closeAllConnections(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun closeAllConnections(): Boolean = closeAllConnectionsInternal()
+
+    internal suspend fun closeAllConnectionsInternal(
+        httpClient: OkHttpClient = client,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/connections")
+            .url("$baseUrl/connections")
             .delete()
             .build()
 
-        executeSuccess(request)
+        executeSuccess(request, httpClient = httpClient)
     }
 
     internal suspend fun executeSuccess(
@@ -332,8 +393,6 @@ object MihomoControllerClient {
             false
         }
     }
-
-    private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
     internal fun parseConnectionsJson(
         jsonStr: String,
@@ -412,20 +471,15 @@ object MihomoControllerClient {
         raw: String,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return ""
-        runCatching {
-            return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(clockFormatter)
-        }
-        val tIdx = clean.indexOf('T')
-        return if (tIdx != -1 && clean.length >= tIdx + 9) {
-            clean.substring(tIdx + 1, tIdx + 9)
-        } else {
-            clean.take(19)
-        }
+        return formatClockTime(
+            raw = raw,
+            zoneId = zoneId,
+            acceptNumericEpoch = false,
+            fallbackTruncateLength = 19
+        ).orEmpty()
     }
 
-    private fun encodePathSegment(segment: String): String {
+    internal fun encodePathSegment(segment: String): String {
         return URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
     }
 }

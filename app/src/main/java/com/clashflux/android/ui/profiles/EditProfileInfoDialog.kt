@@ -28,7 +28,7 @@ fun EditProfileInfoDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
-    val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
+    val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
     val context = LocalContext.current
 
     Dialog(

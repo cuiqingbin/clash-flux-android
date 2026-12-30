@@ -10,23 +10,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
-import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.res.painterResource
 
 private const val LARGE_FILE_PREVIEW_THRESHOLD_CHARS = 250_000
 private const val PREVIEW_MAX_LINES = 2_000
@@ -72,53 +65,14 @@ fun EditProfileFileDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isSaving,
-            dismissOnClickOutside = !isSaving
-        )
+    val dialogTitle = if (inReadOnlyPreview) "查看文件（只读预览）" else "编辑文件"
+    FullScreenEditorDialog(
+        title = dialogTitle,
+        subtitle = "$profileName ($lineCount 行 · ${content.length / 1024} KB)",
+        paneTitle = dialogTitle,
+        dismissEnabled = !isSaving,
+        onDismiss = onDismiss
     ) {
-        AccessibleDialogSurface(
-            paneTitle = if (inReadOnlyPreview) "查看文件（只读预览）" else "编辑文件",
-            modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.92f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp)
-            ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (inReadOnlyPreview) "查看文件（只读预览）" else "编辑文件",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "$profileName ($lineCount 行 · ${content.length / 1024} KB)",
-                            fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
-                        )
-                    }
-
-                    IconButton(onClick = onDismiss, enabled = !isSaving) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.cd_close_dialog)
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (inReadOnlyPreview) {
@@ -226,7 +180,5 @@ fun EditProfileFileDialog(
                         }
                     }
                 }
-            }
-        }
     }
 }

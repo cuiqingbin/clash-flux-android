@@ -29,6 +29,8 @@ class NetworkClientsTest {
             InetAddress.getByName("93.184.216.34"),
             InetAddress.getByName("100.63.255.255"),
             InetAddress.getByName("100.128.0.1"),
+            InetAddress.getByName("198.17.255.254"),
+            InetAddress.getByName("198.20.0.1"),
             InetAddress.getByName("2606:4700:4700::1111"),
             Inet6Address.getByAddress(
                 "mapped-public",
@@ -52,6 +54,8 @@ class NetworkClientsTest {
             InetAddress.getByName("172.16.0.1"),
             InetAddress.getByName("172.31.255.254"),
             InetAddress.getByName("192.168.1.1"),
+            InetAddress.getByName("198.18.0.1"),
+            InetAddress.getByName("198.19.255.254"),
             InetAddress.getByName("224.0.0.1"),
             InetAddress.getByName("240.0.0.1"),
             InetAddress.getByName("255.255.255.255"),
@@ -74,6 +78,21 @@ class NetworkClientsTest {
             Inet6Address.getByAddress(
                 "mapped-cgnat",
                 byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 100, 64, 0, 1),
+                null
+            ),
+            Inet6Address.getByAddress(
+                "mapped-benchmark",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 198.toByte(), 18, 0, 1),
+                null
+            ),
+            Inet6Address.getByAddress(
+                "compat-loopback",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1),
+                null
+            ),
+            Inet6Address.getByAddress(
+                "compat-benchmark",
+                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 198.toByte(), 18, 0, 1),
                 null
             )
         )

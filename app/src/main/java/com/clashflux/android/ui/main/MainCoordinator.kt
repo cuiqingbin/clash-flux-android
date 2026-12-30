@@ -323,14 +323,6 @@ class MainCoordinator(
         }
     }
 
-    fun toggleConnection() {
-        when (status.value) {
-            ConnectionStatus.Connected, ConnectionStatus.Connecting -> stopVpnService()
-            ConnectionStatus.Disconnected -> startVpnService()
-            ConnectionStatus.Disconnecting -> Unit
-        }
-    }
-
     // --- Settings & Modes ---
 
     fun setProxyMode(mode: ProxyMode) {
@@ -782,7 +774,7 @@ class MainCoordinator(
         }
         onCoreLoaded?.invoke()
         delayCoordinator.resetForConfigChange()
-        parseProxyGroupsFromYamlPath(filePath, profileId)
+        parseProxyGroupsFromYamlPath(filePath, profileId, resetDelayEpoch = false)
         syncSelectorsToCore()
         syncLiveProxyGroupsFromCore()
         if (env.isVpnRunning) {
@@ -951,7 +943,11 @@ class MainCoordinator(
         }
     }
 
-    private fun parseProxyGroupsFromYamlPath(filePath: String, profileId: String? = null) {
+    private fun parseProxyGroupsFromYamlPath(
+        filePath: String,
+        profileId: String? = null,
+        resetDelayEpoch: Boolean = true
+    ) {
         try {
             if (!fileExists(filePath)) return
             val resolvedProfileId = profileId ?: _profiles.value.find { it.filePath == filePath }?.id
@@ -975,7 +971,9 @@ class MainCoordinator(
             } else {
                 YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
             }
-            delayCoordinator.resetForConfigChange()
+            if (resetDelayEpoch) {
+                delayCoordinator.resetForConfigChange()
+            }
             nodeHostPortMap.clear()
             nodeHostPortMap.putAll(parsed.hostPortMap)
             _proxyGroups.value = parsed.groups

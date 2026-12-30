@@ -1307,6 +1307,135 @@ class MainCoordinatorTest {
         assertEquals(2, caughtErrors.size)
     }
 
+    @Test
+    fun vpnLifecycleControls_validateProfilePresenceRunningStateAndCancelConnecting() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val settingsStore = FakeSettingsStore(AppSettings())
+        val profileStore = FakeProfileStore()
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            profileStore = profileStore,
+            env = env
+        )
+
+        // startVpnService delegates directly to env.startVpn
+        coordinator.startVpnService()
+        assertEquals(1, env.startVpnCalls)
+        assertEquals(ConnectionStatus.Connecting, env.serviceStateFlow.value)
+
+        // cancelConnecting stops VPN when Connecting
+        coordinator.cancelConnecting()
+        assertEquals(1, env.stopVpnCalls)
+        assertEquals(ConnectionStatus.Disconnected, env.serviceStateFlow.value)
+
+        // cancelConnecting is a no-op when Disconnected
+        coordinator.cancelConnecting()
+        assertEquals(1, env.stopVpnCalls)
+
+        // restartVpnIfRunning is a no-op when disconnected
+        coordinator.restartVpnIfRunning()
+        assertEquals(0, env.restartVpnCalls)
+
+        // restartVpnIfRunning restarts when connected
+        env.serviceStateFlow.value = ConnectionStatus.Connected
+        coordinator.restartVpnIfRunning()
+        assertEquals(1, env.restartVpnCalls)
+
+        // stopVpnService delegates to env.stopVpn
+        coordinator.stopVpnService()
+        assertEquals(2, env.stopVpnCalls)
+    }
+
+    @Test
+    fun closeConnection_andCloseAllConnections_updateUiStateAndInvokeController() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            liveConnectionsResult = listOf(
+                ConnectionItem(id = "c1", metadata = ConnectionMetadata(host = "a.com")),
+                ConnectionItem(id = "c2", metadata = ConnectionMetadata(host = "b.com"))
+            )
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env
+        )
+        coordinator.start(autoLoadSavedProfiles = false)
+        coordinator.setConnectionsMonitoringActive(true)
+        runCurrent()
+        assertEquals(2, coordinator.connections.value.size)
+
+        coordinator.closeConnection("c1")
+        runCurrent()
+        assertEquals(listOf("c2"), coordinator.connections.value.map { it.id })
+        assertEquals(listOf("c1"), env.closedConnectionIds)
+
+        coordinator.closeAllConnections()
+        runCurrent()
+        assertTrue(coordinator.connections.value.isEmpty())
+        assertEquals(1, env.closeAllConnectionsCalls)
+    }
+
+    @Test
+    fun updateGeoDatabase_showsFailureToastAndResetsFlag() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = FakeMainRuntimeEnvironment().apply {
+            geoHandler = { false }
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(),
+            env = env
+        )
+
+        coordinator.updateGeoDatabase()
+        runCurrent()
+        assertFalse(coordinator.isUpdatingGeo.value)
+        assertTrue(env.toasts.any { it.contains("失败") })
+    }
+
+    @Test
+    fun deleteProfile_fallsBackToRemainingProfileAndReloadsCore() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "First", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val p2 = Profile(id = "p2", name = "Second", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+        val yaml2 = sampleYaml.replace("NodeA", "FallbackNode")
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(p1, p2),
+            initialYamls = mapOf("p1" to sampleYaml, "p2" to yaml2)
+        )
+        val env = FakeMainRuntimeEnvironment()
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { path -> if (path == "/fake/p2.yaml") yaml2 else sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        env.loadedConfigPaths.clear()
+
+        coordinator.deleteProfile("p1")
+        runCurrent()
+
+        assertEquals(listOf("p2"), coordinator.profiles.value.map { it.id })
+        assertTrue(coordinator.profiles.value.single().isSelected)
+        assertEquals(listOf("/fake/p2.yaml"), env.loadedConfigPaths)
+        assertEquals(0, env.stopVpnCalls)
+    }
+
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
@@ -1460,7 +1589,10 @@ class MainCoordinatorTest {
         val nativeSelectorPatches = mutableListOf<Pair<String, String>>()
         val controllerSelectorPatches = mutableListOf<Pair<String, String>>()
         private val selectors = mutableMapOf<String, String>()
+        var startVpnCalls = 0
         var stopVpnCalls = 0
+        var restartVpnCalls = 0
+        val closedConnectionIds = mutableListOf<String>()
         var closeAllConnectionsCalls = 0
         var queryLiveProxiesCalls = 0
         var getLiveConnectionsCalls = 0
@@ -1476,12 +1608,17 @@ class MainCoordinatorTest {
 
         override fun clearServiceError() { serviceErrorsFlow.value = null }
         override fun ensureTotalTrafficLoaded() = Unit
-        override fun startVpn() { serviceStateFlow.value = ConnectionStatus.Connecting }
+        override fun startVpn() {
+            startVpnCalls++
+            serviceStateFlow.value = ConnectionStatus.Connecting
+        }
         override fun stopVpn() {
             stopVpnCalls++
             serviceStateFlow.value = ConnectionStatus.Disconnected
         }
-        override fun restartVpn() = Unit
+        override fun restartVpn() {
+            restartVpnCalls++
+        }
         override suspend fun initCore() = Unit
         override suspend fun loadCoreConfig(path: String): Boolean {
             loadedConfigPaths.add(path)
@@ -1526,7 +1663,10 @@ class MainCoordinatorTest {
             getLiveConnectionsCalls++
             return liveConnectionsResult
         }
-        override suspend fun closeControllerConnection(id: String): Boolean = true
+        override suspend fun closeControllerConnection(id: String): Boolean {
+            closedConnectionIds.add(id)
+            return true
+        }
         override suspend fun closeAllControllerConnections(): Boolean {
             closeAllConnectionsCalls++
             return true

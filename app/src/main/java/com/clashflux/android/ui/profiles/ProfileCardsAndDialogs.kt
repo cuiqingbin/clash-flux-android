@@ -63,13 +63,30 @@ import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.readClipboardText
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
+
+private val PROFILE_UPDATED_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
+private val PROFILE_EXPIRE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+
+internal fun formatProfileUpdatedAt(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(PROFILE_UPDATED_FORMATTER)
+
+internal fun formatProfileExpireDate(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(PROFILE_EXPIRE_FORMATTER)
 
 @Composable
 internal fun ProfileCardItem(
@@ -126,9 +143,9 @@ internal fun ProfileCardItem(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(profile.updatedAt))
+                    val dateStr = formatProfileUpdatedAt(profile.updatedAt)
                     val expireText = if (profile.expireTimestamp > 0L) {
-                        val expStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(profile.expireTimestamp))
+                        val expStr = formatProfileExpireDate(profile.expireTimestamp)
                         "  ·  到期: $expStr"
                     } else {
                         ""
@@ -279,7 +296,7 @@ internal fun AddProfileDialog(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var dialogError by remember { mutableStateOf<String?>(null) }
-    val isInsecureHttpUrl = url.trim().startsWith("http://", ignoreCase = true)
+    val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()

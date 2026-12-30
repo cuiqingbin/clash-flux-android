@@ -133,4 +133,169 @@ class EditProxiesHelperTest {
         )
         assertEquals(setOf(ProxyFormField.ALTER_ID), vmessErrors.keys)
     }
+
+    @Test
+    fun defaultPortForType_returnsExpectedDefaultsForAllSupportedTypes() {
+        assertEquals(8388, defaultPortForType("ss"))
+        assertEquals(1080, defaultPortForType("socks5"))
+        assertEquals(8080, defaultPortForType("http"))
+        assertEquals(443, defaultPortForType("vless"))
+        assertEquals(443, defaultPortForType("vmess"))
+        assertEquals(443, defaultPortForType("trojan"))
+        assertEquals(443, defaultPortForType("hysteria2"))
+        assertEquals(443, defaultPortForType("tuic"))
+        assertEquals(443, defaultPortForType("unknown"))
+    }
+
+    @Test
+    fun validateProxyFormInput_coversBlankServerAllProtocolCredentialsAndHttpSocksOptionalAuth() {
+        val vlessBlank = validateProxyFormInput(
+            ProxyFormInput(name = " ", type = "vless", server = " ", port = "0", credential = "")
+        )
+        assertTrue(vlessBlank.containsKey(ProxyFormField.SERVER))
+        assertTrue(vlessBlank.containsKey(ProxyFormField.PORT))
+        assertTrue(vlessBlank.containsKey(ProxyFormField.CREDENTIAL))
+
+        listOf("trojan", "hysteria2", "tuic").forEach { type ->
+            val errors = validateProxyFormInput(
+                ProxyFormInput(name = "N", type = type, server = "a.com", port = "443", credential = "")
+            )
+            assertEquals("Expected credential error for $type", setOf(ProxyFormField.CREDENTIAL), errors.keys)
+        }
+
+        // HTTP and SOCKS5 allow empty credential
+        assertTrue(
+            validateProxyFormInput(
+                ProxyFormInput(name = "H", type = "http", server = "1.2.3.4", port = "8080", credential = "")
+            ).isEmpty()
+        )
+        assertTrue(
+            validateProxyFormInput(
+                ProxyFormInput(name = "S", type = "socks5", server = "1.2.3.4", port = "1080", credential = "")
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun buildEditedProxyMap_handlesTrojanHysteria2TuicHttpAndTransportSwitching() {
+        // Trojan with grpc -> switches to tcp and removes grpc-opts
+        val trojanGrpc = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "Trojan gRPC",
+                type = "trojan",
+                server = "tr.example.com",
+                port = "443",
+                credential = "tr-pass",
+                network = "grpc",
+                grpcServiceName = "svc",
+                sni = "tr.sni.example.com",
+                tlsEnabled = true,
+                skipCertVerify = true
+            ),
+            initialProxy = mapOf("ws-opts" to mapOf("path" to "/old"))
+        ).getOrThrow()
+        assertEquals("tr-pass", trojanGrpc["password"])
+        assertEquals("grpc", trojanGrpc["network"])
+        assertFalse(trojanGrpc.containsKey("ws-opts"))
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("svc", (trojanGrpc["grpc-opts"] as Map<String, Any>)["grpc-service-name"])
+        assertEquals("tr.sni.example.com", trojanGrpc["sni"])
+        assertEquals(true, trojanGrpc["skip-cert-verify"])
+
+        val trojanTcp = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "Trojan TCP",
+                type = "trojan",
+                server = "tr.example.com",
+                port = "443",
+                credential = "tr-pass",
+                network = "tcp"
+            ),
+            initialProxy = trojanGrpc
+        ).getOrThrow()
+        assertEquals("tcp", trojanTcp["network"])
+        assertFalse(trojanTcp.containsKey("grpc-opts"))
+
+        // Hysteria2 & TUIC
+        val hy2 = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "Hy2",
+                type = "hysteria2",
+                server = "hy2.example.com",
+                port = "443",
+                credential = "hy2-pwd",
+                sni = "hy2.sni"
+            ),
+            initialProxy = null
+        ).getOrThrow()
+        assertEquals("hy2-pwd", hy2["password"])
+        assertEquals("hy2.sni", hy2["sni"])
+
+        val tuic = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "TUIC",
+                type = "tuic",
+                server = "tuic.example.com",
+                port = "443",
+                credential = "tuic-uuid",
+                secondarySecret = "tuic-pwd"
+            ),
+            initialProxy = null
+        ).getOrThrow()
+        assertEquals("tuic-pwd", tuic["password"])
+        assertEquals("tuic-uuid", tuic["uuid"])
+
+        // HTTP with optional auth
+        val http = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "HTTP",
+                type = "http",
+                server = "http.example.com",
+                port = "8080",
+                username = "alice",
+                credential = "secret"
+            ),
+            initialProxy = null
+        ).getOrThrow()
+        assertEquals("alice", http["username"])
+        assertEquals("secret", http["password"])
+    }
+
+    @Test
+    fun deepCopyProxyMap_isolatesNestedMapsAndLists() {
+        val original = mutableMapOf<String, Any>(
+            "name" to "Node",
+            "ws-opts" to mutableMapOf<String, Any>(
+                "path" to "/ws",
+                "headers" to mutableMapOf<String, Any>("Host" to "a.com")
+            ),
+            "alpn" to mutableListOf("h2", "http/1.1")
+        )
+        val copied = deepCopyProxyMap(original)
+
+        @Suppress("UNCHECKED_CAST")
+        val copiedHeaders = (copied["ws-opts"] as MutableMap<String, Any>)["headers"] as MutableMap<String, Any>
+        copiedHeaders["Host"] = "mutated.com"
+        @Suppress("UNCHECKED_CAST")
+        (copied["alpn"] as MutableList<Any>).add("h3")
+
+        @Suppress("UNCHECKED_CAST")
+        val origHeaders = (original["ws-opts"] as Map<String, Any>)["headers"] as Map<String, Any>
+        assertEquals("a.com", origHeaders["Host"])
+        assertEquals(listOf("h2", "http/1.1"), original["alpn"])
+    }
+
+    @Test
+    fun profileDialogHelpers_validateInsecureHttpUrlAndFormatTimestamps() {
+        assertTrue(isInsecureHttpSubscriptionUrl("http://sub.example.com/a.yaml"))
+        assertTrue(isInsecureHttpSubscriptionUrl("  HTTP://sub.example.com/a.yaml "))
+        assertFalse(isInsecureHttpSubscriptionUrl("https://sub.example.com/a.yaml"))
+        assertFalse(isInsecureHttpSubscriptionUrl("vless://uuid@example.com:443"))
+
+        val utc = java.time.ZoneId.of("UTC")
+        // 2026-01-02T03:04:00Z
+        val epochMs = java.time.Instant.parse("2026-01-02T03:04:00Z").toEpochMilli()
+        assertEquals("2026-01-02 03:04", formatProfileUpdatedAt(epochMs, utc))
+        assertEquals("2026-01-02", formatProfileExpireDate(epochMs, utc))
+    }
 }

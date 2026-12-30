@@ -36,8 +36,9 @@ object NetworkClients {
     /**
      * Returns true only when [address] is a globally routable public IP address.
      * Rejects loopback, link-local, site-local/private, any-local, multicast, CGNAT (100.64.0.0/10),
-     * reserved IPv4 (0.0.0.0/8, 240.0.0.0/4), IPv6 unique-local (fc00::/7), deprecated IPv4-compatible
-     * IPv6 (::/96), and IPv4-mapped IPv6 addresses wrapping non-public IPv4 ranges.
+     * Fake-IP/benchmark (198.18.0.0/15), reserved IPv4 (0.0.0.0/8, 240.0.0.0/4), IPv6 unique-local
+     * (fc00::/7), deprecated IPv4-compatible IPv6 (::/96), and IPv4-mapped IPv6 addresses wrapping
+     * non-public IPv4 ranges.
      */
     fun isPublicAddress(address: InetAddress): Boolean {
         if (address.isLoopbackAddress ||
@@ -70,6 +71,7 @@ object NetworkClients {
         if (b0 == 169 && b1 == 254) return false // 169.254.0.0/16 (link-local)
         if (b0 == 172 && (b1 and 0xF0) == 16) return false // 172.16.0.0/12
         if (b0 == 192 && b1 == 168) return false // 192.168.0.0/16
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false // 198.18.0.0/15 (Fake-IP / benchmark)
         if ((b0 and 0xF0) == 224) return false // 224.0.0.0/4 (multicast)
         if ((b0 and 0xF0) == 240) return false // 240.0.0.0/4 (reserved / broadcast)
         // Guard against unused-parameter warnings while keeping explicit quad signature
