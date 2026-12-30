@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +38,7 @@ import com.clashflux.android.ui.components.TrafficDirection
 import com.clashflux.android.ui.components.TrafficDirectionCounter
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardLongPressAction
+import androidx.compose.ui.res.painterResource
 
 @Composable
 internal fun ConnectionItemRow(
@@ -205,7 +203,7 @@ internal fun ConnectionItemRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onLongClick) {
                     Icon(
-                        imageVector = Icons.Default.ContentCopy,
+                        painter = painterResource(R.drawable.ic_content_copy),
                         contentDescription = copyActionLabel,
                         tint = extendedColors.mutedIcon,
                         modifier = Modifier.size(16.dp)
@@ -213,7 +211,7 @@ internal fun ConnectionItemRow(
                 }
                 IconButton(onClick = onClose) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        painter = painterResource(R.drawable.ic_close),
                         contentDescription = closeActionLabel,
                         tint = extendedColors.mutedIcon,
                         modifier = Modifier.size(16.dp)
@@ -274,7 +272,7 @@ internal fun LogEntryRow(
                     Spacer(modifier = Modifier.width(4.dp))
                     IconButton(onClick = onLongClick) {
                         Icon(
-                            imageVector = Icons.Default.ContentCopy,
+                            painter = painterResource(R.drawable.ic_content_copy),
                             contentDescription = copyActionLabel,
                             tint = extendedColors.mutedIcon,
                             modifier = Modifier.size(16.dp)

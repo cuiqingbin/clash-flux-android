@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AltRoute
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +52,7 @@ import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
+import androidx.compose.ui.res.painterResource
 
 internal sealed interface ProxyListRow {
     val key: String
@@ -257,7 +254,7 @@ fun ProxiesScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (sortByDelay) Icons.Default.Check else Icons.AutoMirrored.Filled.Sort,
+                                        painter = painterResource(if (sortByDelay) R.drawable.ic_check else R.drawable.ic_sort),
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -279,7 +276,7 @@ fun ProxiesScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                                    painter = painterResource(if (allExpanded) R.drawable.ic_unfold_less else R.drawable.ic_unfold_more),
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -426,7 +423,7 @@ fun ProxiesScreen(
 
                     // 1. 为此节点创建分流规则
                     ContextMenuItem(
-                        icon = Icons.AutoMirrored.Filled.AltRoute,
+                        icon = R.drawable.ic_alt_route,
                         title = "为此节点创建分流规则",
                         subtitle = "快速在「编辑规则」中为此节点添加域名或 IP 规则",
                         onClick = {
@@ -437,7 +434,7 @@ fun ProxiesScreen(
 
                     // 2. 选择此节点
                     ContextMenuItem(
-                        icon = Icons.Default.CheckCircle,
+                        icon = R.drawable.ic_check_circle,
                         title = "切换至此节点",
                         subtitle = "设置「$groupName」当前使用此节点",
                         tint = ClashFluxTheme.colors.statusConnected,
@@ -449,7 +446,7 @@ fun ProxiesScreen(
 
                     // 3. 测试此节点延迟
                     ContextMenuItem(
-                        icon = Icons.Default.Speed,
+                        icon = R.drawable.ic_speed,
                         title = "测试此节点延迟",
                         subtitle = "单独对该节点执行 HTTP 握手测速",
                         onClick = {
@@ -460,7 +457,7 @@ fun ProxiesScreen(
 
                     // 4. 复制节点名称
                     ContextMenuItem(
-                        icon = Icons.Default.ContentCopy,
+                        icon = R.drawable.ic_content_copy,
                         title = "复制节点名称",
                         subtitle = "将名称「${node.name}」复制到剪贴板",
                         onClick = {
@@ -612,7 +609,7 @@ private fun ProxyGroupHeaderRow(
                 }
 
                 Icon(
-                    imageVector = Icons.Default.ExpandMore,
+                    painter = painterResource(R.drawable.ic_expand_more),
                     contentDescription = null,
                     tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier
@@ -638,7 +635,7 @@ private fun ProxyGroupHeaderRow(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Default.Speed,
+                        painter = painterResource(R.drawable.ic_speed),
                         contentDescription = stringResource(
                             R.string.cd_proxy_group_test_delay,
                             group.name
@@ -760,7 +757,7 @@ internal fun ProxyNodeItem(
         ) {
             if (isSelected) {
                 Icon(
-                    imageVector = Icons.Default.Check,
+                    painter = painterResource(R.drawable.ic_check),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
@@ -796,7 +793,7 @@ internal fun ProxyNodeItem(
 
             IconButton(onClick = onLongClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
+                    painter = painterResource(R.drawable.ic_more_vert),
                     contentDescription = moreOptionsLabel,
                     tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier.size(18.dp)

@@ -16,10 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AltRoute
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.theme.ClashFluxTheme
+import androidx.compose.ui.res.painterResource
+import com.clashflux.android.R
 
 @Composable
 fun SegmentedModeSelector(
@@ -80,9 +78,9 @@ fun SegmentedModeSelector(
                 }
 
                 val (cnLabel, icon) = when (mode) {
-                    ProxyMode.Rule -> "规则分流" to Icons.AutoMirrored.Filled.AltRoute
-                    ProxyMode.Global -> "全局代理" to Icons.Default.Public
-                    ProxyMode.Direct -> "全局直连" to Icons.Default.Bolt
+                    ProxyMode.Rule -> "规则分流" to R.drawable.ic_alt_route
+                    ProxyMode.Global -> "全局代理" to R.drawable.ic_public
+                    ProxyMode.Direct -> "全局直连" to R.drawable.ic_bolt
                 }
 
                 Box(
@@ -122,7 +120,7 @@ fun SegmentedModeSelector(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = icon,
+                            painter = painterResource(icon),
                             contentDescription = null,
                             tint = textColor,
                             modifier = Modifier.size(16.dp)

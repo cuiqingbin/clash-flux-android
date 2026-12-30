@@ -20,15 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +69,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.painterResource
 
 @Composable
 internal fun ProfileCardItem(
@@ -118,7 +110,7 @@ internal fun ProfileCardItem(
             ) {
                 if (profile.isSelected) {
                     Icon(
-                        imageVector = Icons.Default.CheckCircle,
+                        painter = painterResource(R.drawable.ic_check_circle),
                         contentDescription = stringResource(R.string.cd_profile_active, profile.name),
                         tint = extendedColors.success,
                         modifier = Modifier.size(20.dp)
@@ -160,7 +152,7 @@ internal fun ProfileCardItem(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            painter = painterResource(R.drawable.ic_refresh),
                             contentDescription = stringResource(R.string.cd_profile_update, profile.name),
                             tint = extendedColors.mutedIcon,
                             modifier = Modifier.size(20.dp)
@@ -170,7 +162,7 @@ internal fun ProfileCardItem(
 
                 IconButton(onClick = onShowMenu) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
+                        painter = painterResource(R.drawable.ic_more_vert),
                         contentDescription = moreOptionsDesc,
                         tint = extendedColors.mutedIcon,
                         modifier = Modifier.size(20.dp)
@@ -179,7 +171,7 @@ internal fun ProfileCardItem(
 
                 IconButton(onClick = onDelete, enabled = !isUpdating) {
                     Icon(
-                        imageVector = Icons.Default.DeleteOutline,
+                        painter = painterResource(R.drawable.ic_delete_outline),
                         contentDescription = stringResource(R.string.cd_profile_delete, profile.name),
                         tint = extendedColors.mutedIcon,
                         modifier = Modifier.size(20.dp)
@@ -222,7 +214,7 @@ internal fun ProfileCardItem(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.WarningAmber,
+                                    painter = painterResource(R.drawable.ic_warning_amber),
                                     contentDescription = null,
                                     tint = extendedColors.danger,
                                     modifier = Modifier.size(12.dp)
@@ -359,7 +351,7 @@ internal fun AddProfileDialog(
                                 dialogError = null
                             }) {
                                 Icon(
-                                    Icons.Default.Clear,
+                                    painterResource(R.drawable.ic_clear),
                                     contentDescription = stringResource(R.string.cd_clear_input)
                                 )
                             }
@@ -388,7 +380,7 @@ internal fun AddProfileDialog(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ContentPaste,
+                            painter = painterResource(R.drawable.ic_content_paste),
                             contentDescription = null,
                             modifier = Modifier.size(15.dp)
                         )
@@ -403,7 +395,7 @@ internal fun AddProfileDialog(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Description,
+                            painter = painterResource(R.drawable.ic_description),
                             contentDescription = null,
                             modifier = Modifier.size(15.dp)
                         )

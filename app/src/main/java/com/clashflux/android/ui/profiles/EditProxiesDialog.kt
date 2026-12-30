@@ -16,11 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,6 +49,7 @@ import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleDialogSurface
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
+import androidx.compose.ui.res.painterResource
 
 private data class EditableProxyItem(
     val rowId: Long,
@@ -136,7 +132,7 @@ fun EditProxiesDialog(
 
                     IconButton(onClick = onDismiss, enabled = !isSaving) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            painter = painterResource(R.drawable.ic_close),
                             contentDescription = stringResource(R.string.cd_close_dialog)
                         )
                     }
@@ -168,7 +164,7 @@ fun EditProxiesDialog(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            painter = painterResource(R.drawable.ic_add),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -262,7 +258,7 @@ fun EditProxiesDialog(
                                             enabled = !isSaving
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Edit,
+                                                painter = painterResource(R.drawable.ic_edit),
                                                 contentDescription = stringResource(R.string.cd_proxy_edit, name),
                                                 tint = ClashFluxTheme.colors.mutedIcon,
                                                 modifier = Modifier.size(18.dp)
@@ -276,7 +272,7 @@ fun EditProxiesDialog(
                                             enabled = !isSaving
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
+                                                painter = painterResource(R.drawable.ic_delete_outline),
                                                 contentDescription = stringResource(R.string.cd_proxy_delete, name),
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)

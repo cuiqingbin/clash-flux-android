@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,6 +34,7 @@ import com.clashflux.android.ui.components.SearchField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.painterResource
 
 internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
     rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
@@ -512,7 +511,7 @@ private fun RuleFormSection(
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(imageVector = Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(painter = painterResource(R.drawable.ic_arrow_upward), contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("添加前置规则", fontSize = 13.sp)
         }
@@ -527,7 +526,7 @@ private fun RuleFormSection(
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(imageVector = Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(painter = painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("添加后置规则", fontSize = 13.sp)
         }
@@ -687,7 +686,7 @@ private fun RuleItemCard(
                 onClick = onDelete
             ) {
                 Icon(
-                    imageVector = Icons.Default.DeleteOutline,
+                    painter = painterResource(R.drawable.ic_delete_outline),
                     contentDescription = stringResource(R.string.cd_rule_delete, ruleTarget),
                     tint = ClashFluxTheme.colors.mutedIcon,
                     modifier = Modifier.size(18.dp)
