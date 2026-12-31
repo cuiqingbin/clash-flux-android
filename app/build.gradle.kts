@@ -267,6 +267,7 @@ android {
                 "GradleDependency",
                 "NewerVersionAvailable",
                 "AndroidGradlePluginVersion",
+                "OldTargetApi",
                 "ChromeOsAbiSupport",
             )
     }
