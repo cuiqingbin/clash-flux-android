@@ -17,9 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
 /**
@@ -54,7 +52,10 @@ internal class ProxyDelayCoordinator(
     private val groupDelayJobs = ConcurrentHashMap<String, Job>()
     private val nodeDelayJobs = ConcurrentHashMap<String, Job>()
     private val profileEpoch = AtomicLong(0L)
-    private val warmUpMutex = Mutex()
+    private val warmUpStateLock = Any()
+    private var warmUpJob: Job? = null
+    private var inFlightWarmUpEpoch = -1L
+    private var inFlightWarmUpConnected = false
     private var lastWarmedEpoch = -1L
     private var lastWarmedConnected = false
 
@@ -62,6 +63,14 @@ internal class ProxyDelayCoordinator(
 
     fun resetForConfigChange(): Long {
         val nextEpoch = profileEpoch.incrementAndGet()
+        val jobToCancel = synchronized(warmUpStateLock) {
+            val current = warmUpJob
+            warmUpJob = null
+            inFlightWarmUpEpoch = -1L
+            inFlightWarmUpConnected = false
+            current
+        }
+        jobToCancel?.cancel()
         groupDelayJobs.values.forEach { it.cancel() }
         groupDelayJobs.clear()
         nodeDelayJobs.values.forEach { it.cancel() }
@@ -69,49 +78,93 @@ internal class ProxyDelayCoordinator(
         return nextEpoch
     }
 
-    suspend fun warmUpPrimaryGroupDelays() {
-        warmUpMutex.withLock {
-            val epoch = profileEpoch.get()
-            val isConnected = serviceState.value == ConnectionStatus.Connected
+    fun scheduleWarmUpPrimaryGroupDelays() {
+        val epoch = profileEpoch.get()
+        val isConnected = serviceState.value == ConnectionStatus.Connected
+        var jobToCancel: Job? = null
+        synchronized(warmUpStateLock) {
             if (lastWarmedEpoch == epoch && (lastWarmedConnected || !isConnected)) {
                 return
             }
-
-            val primaryGroup = YamlProxyGroupParser.selectPrimaryGroup(proxyGroups.value)?.name
-                ?: return
-
-            val delayMap = mutableMapOf<String, Int>()
-            delayEnv.testControllerGroupDelay(primaryGroup)?.let { delayMap.putAll(it) }
-            if (epoch != profileEpoch.get()) return
-
-            if (delayMap.isEmpty()) {
-                delayMap.putAll(delayEnv.nativeHealthCheckGroup(primaryGroup))
-                if (epoch != profileEpoch.get()) return
+            if (warmUpJob?.isActive == true &&
+                inFlightWarmUpEpoch == epoch &&
+                (inFlightWarmUpConnected || !isConnected)
+            ) {
+                return
             }
-            if (!delayMap.containsKey("DIRECT")) {
-                val directDelay = delayEnv.measureDirectHttpDelay()
-                if (directDelay > 0) delayMap["DIRECT"] = directDelay
+            jobToCancel = warmUpJob
+            inFlightWarmUpEpoch = epoch
+            inFlightWarmUpConnected = isConnected
+            val nextJob = scope.launch(ioDispatcher) {
+                runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
             }
-            if (epoch != profileEpoch.get()) return
-
-            val groupsSnapshot = proxyGroups.value
-            groupsSnapshot.forEach { group ->
-                if (!delayMap.containsKey(group.name) || (delayMap[group.name] ?: -1) <= 0) {
-                    val subDelay = delayMap[group.now]
-                        ?: group.all.mapNotNull { delayMap[it.name] }.filter { it > 0 }.minOrNull()
-                    if (subDelay != null && subDelay > 0) {
-                        delayMap[group.name] = subDelay
+            warmUpJob = nextJob
+            nextJob.invokeOnCompletion {
+                synchronized(warmUpStateLock) {
+                    if (warmUpJob === nextJob) {
+                        warmUpJob = null
+                        inFlightWarmUpEpoch = -1L
+                        inFlightWarmUpConnected = false
                     }
                 }
             }
-            if (delayMap.isNotEmpty() && epoch == profileEpoch.get()) {
-                proxyGroups.update { groups ->
-                    updateGroupsWithDelays(groups = groups, delayMap = delayMap)
+        }
+        jobToCancel?.cancel()
+    }
+
+    suspend fun warmUpPrimaryGroupDelays() {
+        val epoch = profileEpoch.get()
+        val isConnected = serviceState.value == ConnectionStatus.Connected
+        synchronized(warmUpStateLock) {
+            if (lastWarmedEpoch == epoch && (lastWarmedConnected || !isConnected)) {
+                return
+            }
+        }
+        runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
+    }
+
+    private suspend fun runWarmUpPrimaryGroupDelays(epoch: Long, isConnected: Boolean) {
+        if (epoch != profileEpoch.get()) return
+        val primaryGroup = YamlProxyGroupParser.selectPrimaryGroup(proxyGroups.value)?.name
+            ?: return
+
+        val delayMap = mutableMapOf<String, Int>()
+        delayEnv.testControllerGroupDelay(primaryGroup)?.let { delayMap.putAll(it) }
+        if (epoch != profileEpoch.get()) return
+
+        if (delayMap.isEmpty()) {
+            delayMap.putAll(delayEnv.nativeHealthCheckGroup(primaryGroup))
+            if (epoch != profileEpoch.get()) return
+        }
+        if (!delayMap.containsKey("DIRECT")) {
+            val directDelay = delayEnv.measureDirectHttpDelay()
+            if (directDelay > 0) delayMap["DIRECT"] = directDelay
+        }
+        if (epoch != profileEpoch.get()) return
+
+        val groupsSnapshot = proxyGroups.value
+        groupsSnapshot.forEach { group ->
+            if (!delayMap.containsKey(group.name) || (delayMap[group.name] ?: -1) <= 0) {
+                val subDelay = delayMap[group.now]
+                    ?: group.all.mapNotNull { delayMap[it.name] }.filter { it > 0 }.minOrNull()
+                if (subDelay != null && subDelay > 0) {
+                    delayMap[group.name] = subDelay
                 }
             }
-            if (epoch == profileEpoch.get()) {
-                lastWarmedEpoch = epoch
-                lastWarmedConnected = isConnected
+        }
+        if (delayMap.isNotEmpty() && epoch == profileEpoch.get()) {
+            proxyGroups.update { groups ->
+                updateGroupsWithDelays(groups = groups, delayMap = delayMap)
+            }
+        }
+        if (epoch == profileEpoch.get()) {
+            synchronized(warmUpStateLock) {
+                if (epoch > lastWarmedEpoch) {
+                    lastWarmedEpoch = epoch
+                    lastWarmedConnected = isConnected
+                } else if (epoch == lastWarmedEpoch && isConnected) {
+                    lastWarmedConnected = true
+                }
             }
         }
     }

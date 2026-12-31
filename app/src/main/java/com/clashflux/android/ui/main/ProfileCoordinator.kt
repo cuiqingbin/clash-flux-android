@@ -84,7 +84,7 @@ internal class ProfileCoordinator(
                         proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
                         proxyGroupCoordinator.syncGlobalSelectorToCore()
                     }
-                    proxyGroupCoordinator.warmUpPrimaryGroupDelays()
+                    proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
                 } else if (selected.url.isNotBlank()) {
                     updateProfile(selected.id)
                 }
@@ -102,6 +102,8 @@ internal class ProfileCoordinator(
         val nextJob = scope.launch(ioDispatcher) {
             previousJob?.cancelAndJoin()
             if (requestSeq != selectProfileRequestSeq.get()) return@launch
+            val previousProfiles = _profiles.value
+            val previousSelectedId = previousProfiles.find { it.isSelected }?.id
             val (updatedList, selected) = profileStore.selectProfile(profileId).getOrElse { err ->
                 feedbackEnv.showToast(err.message ?: "切换配置失败", long = true)
                 return@launch
@@ -109,7 +111,15 @@ internal class ProfileCoordinator(
             _profiles.value = updatedList
             if (requestSeq != selectProfileRequestSeq.get()) return@launch
             if (selected != null && fileExists(selected.filePath)) {
-                applyActiveProfilePath(selected.filePath, profileId = selected.id)
+                val applied = applyActiveProfilePath(selected.filePath, profileId = selected.id)
+                if (!applied && requestSeq == selectProfileRequestSeq.get()) {
+                    rollbackSelectedProfile(
+                        previousSelectedId = previousSelectedId,
+                        failedProfileId = selected.id,
+                        currentList = updatedList,
+                        previousProfiles = previousProfiles
+                    )
+                }
             }
         }
         selectProfileJob = nextJob
@@ -182,25 +192,35 @@ internal class ProfileCoordinator(
         selectProfileJob = null
         scope.launch(ioDispatcher) {
             activeSwitchJob?.cancelAndJoin()
-            val (updatedList, active) = profileStore.deleteProfile(profileId).getOrElse { err ->
-                feedbackEnv.showToast(err.message ?: "删除配置失败", long = true)
+            if (!tryAcquireBusyProfile(profileId)) {
+                feedbackEnv.showToast("配置正在更新中，请稍后删除")
                 return@launch
             }
-            _profiles.value = updatedList
-            if (active != null && fileExists(active.filePath)) {
-                applyActiveProfilePath(active.filePath, profileId = active.id)
-            } else {
-                proxyGroupCoordinator.clearAll()
-                if (vpnEnv.isVpnRunning) {
-                    vpnEnv.stopVpn()
-                    feedbackEnv.showToast(
-                        if (active == null) {
-                            "已删除最后一份配置，VPN 连接已断开"
-                        } else {
-                            "当前配置不可用，VPN 连接已断开"
-                        }
-                    )
+            try {
+                val (updatedList, active) = profileStore.deleteProfile(profileId).getOrElse { err ->
+                    feedbackEnv.showToast(err.message ?: "删除配置失败", long = true)
+                    return@launch
                 }
+                _profiles.value = updatedList
+                if (active != null && fileExists(active.filePath)) {
+                    applyActiveProfilePath(active.filePath, profileId = active.id)
+                } else {
+                    proxyGroupCoordinator.clearAll()
+                    val isConnecting = vpnEnv.serviceState.value == ConnectionStatus.Connecting
+                    if (vpnEnv.isVpnRunning || isConnecting) {
+                        vpnEnv.stopVpn()
+                        feedbackEnv.showToast(
+                            when {
+                                active == null && isConnecting -> "已删除最后一份配置，已取消 VPN 连接"
+                                active == null -> "已删除最后一份配置，VPN 连接已断开"
+                                isConnecting -> "当前配置不可用，已取消 VPN 连接"
+                                else -> "当前配置不可用，VPN 连接已断开"
+                            }
+                        )
+                    }
+                }
+            } finally {
+                _busyProfileIds.update { it - profileId }
             }
         }
     }
@@ -389,18 +409,23 @@ internal class ProfileCoordinator(
     }
 
     private suspend fun updateProfileInternal(profileId: String, silent: Boolean): Boolean {
-        if (profileId in _busyProfileIds.value) return false
-        _busyProfileIds.update { it + profileId }
+        if (!tryAcquireBusyProfile(profileId)) return false
         return try {
             val result = profileStore.updateProfile(profileId)
             var ok = false
-            result.onSuccess { (updatedList, updatedProfile) ->
+            result.onSuccess { (_, updatedProfile) ->
+                var stillPresent = false
                 _profiles.update { current ->
                     if (current.any { it.id == updatedProfile.id }) {
+                        stillPresent = true
                         current.map { if (it.id == updatedProfile.id) updatedProfile else it }
                     } else {
-                        updatedList
+                        stillPresent = false
+                        current
                     }
+                }
+                if (!stillPresent) {
+                    return@onSuccess
                 }
                 val applied = if (updatedProfile.isSelected) {
                     applyActiveProfilePath(
@@ -423,6 +448,35 @@ internal class ProfileCoordinator(
             ok
         } finally {
             _busyProfileIds.update { it - profileId }
+        }
+    }
+
+    private fun tryAcquireBusyProfile(profileId: String): Boolean {
+        while (true) {
+            val current = _busyProfileIds.value
+            if (profileId in current) return false
+            if (_busyProfileIds.compareAndSet(current, current + profileId)) return true
+        }
+    }
+
+    private suspend fun rollbackSelectedProfile(
+        previousSelectedId: String?,
+        failedProfileId: String,
+        currentList: List<Profile>,
+        previousProfiles: List<Profile>
+    ) {
+        withContext(NonCancellable) {
+            if (previousSelectedId != null &&
+                previousSelectedId != failedProfileId &&
+                currentList.any { it.id == previousSelectedId }
+            ) {
+                val restoredList = profileStore.selectProfile(previousSelectedId)
+                    .map { it.first }
+                    .getOrElse { previousProfiles }
+                _profiles.value = restoredList
+            } else if (previousSelectedId != failedProfileId) {
+                _profiles.value = previousProfiles
+            }
         }
     }
 
@@ -458,7 +512,7 @@ internal class ProfileCoordinator(
         if (vpnEnv.isVpnRunning) {
             onCloseAllConnections()
         }
-        proxyGroupCoordinator.warmUpPrimaryGroupDelays()
+        proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
         return true
     }
 

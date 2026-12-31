@@ -9,6 +9,7 @@ import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.model.ProxyMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 负责应用设置流管理、内核运行时设置串行应用、端口校验与 Geo 数据库更新。
@@ -49,32 +51,66 @@ internal class SettingsCoordinator(
 
     fun setProxyMode(mode: ProxyMode) {
         scope.launch(ioDispatcher) {
+            var applyFailed = false
             settingsApplyMutex.withLock {
                 val previousMode = settingsStore.getSnapshot().proxyMode
                 settingsStore.setProxyMode(mode)
-                applyRuntimeSettingsLocked()
+                val applied = applyRuntimeSettingsLocked()
+                if (!applied) {
+                    applyFailed = true
+                    withContext(NonCancellable) {
+                        settingsStore.setProxyMode(previousMode)
+                    }
+                    return@withLock
+                }
                 onSyncSelectors()
                 if (previousMode != mode) {
                     onCloseAllConnections()
                 }
+            }
+            if (applyFailed) {
+                feedbackEnv.showToast("代理模式应用失败，已恢复原设置", long = true)
             }
         }
     }
 
     fun setAllowLan(enabled: Boolean) {
         scope.launch(ioDispatcher) {
+            var applyFailed = false
             settingsApplyMutex.withLock {
+                val previous = settingsStore.getSnapshot().allowLan
                 settingsStore.setAllowLan(enabled)
-                applyRuntimeSettingsLocked()
+                val applied = applyRuntimeSettingsLocked()
+                if (!applied) {
+                    applyFailed = true
+                    withContext(NonCancellable) {
+                        settingsStore.setAllowLan(previous)
+                    }
+                }
+            }
+            if (applyFailed) {
+                feedbackEnv.showToast("局域网共享设置应用失败，已恢复原设置", long = true)
             }
         }
     }
 
     fun setIpv6Enabled(enabled: Boolean) {
         scope.launch(ioDispatcher) {
+            var applyFailed = false
             settingsApplyMutex.withLock {
+                val previous = settingsStore.getSnapshot().ipv6Enabled
                 settingsStore.setIpv6Enabled(enabled)
-                applyRuntimeSettingsLocked()
+                val applied = applyRuntimeSettingsLocked()
+                if (!applied) {
+                    applyFailed = true
+                    withContext(NonCancellable) {
+                        settingsStore.setIpv6Enabled(previous)
+                    }
+                }
+            }
+            if (applyFailed) {
+                feedbackEnv.showToast("IPv6 设置应用失败，已恢复原设置", long = true)
+                return@launch
             }
             if (isVpnRunning()) {
                 feedbackEnv.showToast("IPv6 设置已保存，重连 VPN 后更新隧道路由")
@@ -85,9 +121,20 @@ internal class SettingsCoordinator(
     fun setLogLevel(level: String) {
         val normalized = SettingsRepository.normalizeLogLevelSetting(level)
         scope.launch(ioDispatcher) {
+            var applyFailed = false
             settingsApplyMutex.withLock {
+                val previous = settingsStore.getSnapshot().logLevel
                 settingsStore.setLogLevel(normalized)
-                applyRuntimeSettingsLocked()
+                val applied = applyRuntimeSettingsLocked()
+                if (!applied) {
+                    applyFailed = true
+                    withContext(NonCancellable) {
+                        settingsStore.setLogLevel(previous)
+                    }
+                }
+            }
+            if (applyFailed) {
+                feedbackEnv.showToast("日志级别设置应用失败，已恢复原设置", long = true)
             }
         }
     }
@@ -123,12 +170,29 @@ internal class SettingsCoordinator(
         }
 
         return scope.async(ioDispatcher) {
-            settingsApplyMutex.withLock {
+            val applied = settingsApplyMutex.withLock {
+                val previous = settingsStore.getSnapshot()
                 settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
-                applyRuntimeSettingsLocked()
+                val ok = applyRuntimeSettingsLocked()
+                if (!ok) {
+                    withContext(NonCancellable) {
+                        settingsStore.setProxyPorts(
+                            previous.mixedPort,
+                            previous.httpPort,
+                            previous.socksPort
+                        )
+                    }
+                }
+                ok
             }
-            feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
-            Result.success(Unit)
+            if (applied) {
+                feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
+                Result.success(Unit)
+            } else {
+                val err = IllegalStateException("代理端口应用失败，已恢复原端口设置")
+                feedbackEnv.showToast(err.message!!, long = true)
+                Result.failure(err)
+            }
         }.await()
     }
 
@@ -136,19 +200,23 @@ internal class SettingsCoordinator(
         scope.launch(ioDispatcher) {
             var reloadFailed = false
             settingsApplyMutex.withLock {
+                val previous = settingsStore.getSnapshot().bypassLan
                 settingsStore.setBypassLan(enabled)
                 val selectedPath = activeProfilePath()
                 if (selectedPath != null && fileExists(selectedPath)) {
                     val loaded = coreEnv.loadCoreConfig(selectedPath)
                     if (!loaded) {
                         reloadFailed = true
+                        withContext(NonCancellable) {
+                            settingsStore.setBypassLan(previous)
+                        }
                     } else {
                         onSyncSelectors()
                     }
                 }
             }
             if (reloadFailed) {
-                feedbackEnv.showToast("规则重载失败，请检查当前配置", long = true)
+                feedbackEnv.showToast("规则重载失败，已恢复原设置，请检查当前配置", long = true)
                 return@launch
             }
             if (isVpnRunning()) {
@@ -210,14 +278,15 @@ internal class SettingsCoordinator(
         job.invokeOnCompletion { _isUpdatingGeo.value = false }
     }
 
-    private suspend fun applyRuntimeSettingsLocked() {
+    private suspend fun applyRuntimeSettingsLocked(): Boolean {
         val updated = settingsStore.getSnapshot()
         val applied = coreEnv.applySettingsUpdate(updated)
-        if (!applied) {
-            val activePath = activeProfilePath()
-            if (activePath != null && fileExists(activePath)) {
-                coreEnv.loadCoreConfig(activePath)
-            }
+        if (applied) return true
+        val activePath = activeProfilePath()
+        return if (activePath != null && fileExists(activePath)) {
+            coreEnv.loadCoreConfig(activePath)
+        } else {
+            true
         }
     }
 }

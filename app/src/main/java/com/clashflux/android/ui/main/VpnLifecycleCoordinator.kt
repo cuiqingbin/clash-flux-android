@@ -39,6 +39,7 @@ internal class VpnLifecycleCoordinator(
     }.stateIn(scope, SharingStarted.Eagerly, false)
 
     private var connectWatchdogJob: Job? = null
+    private var onConnectedJob: Job? = null
 
     fun start() {
         scope.launch(ioDispatcher) {
@@ -55,16 +56,27 @@ internal class VpnLifecycleCoordinator(
                     ConnectionStatus.Connected -> {
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
-                        launch(ioDispatcher) {
+                        onConnectedJob?.cancel()
+                        val nextJob = launch(ioDispatcher) {
                             onConnected()
+                        }
+                        onConnectedJob = nextJob
+                        nextJob.invokeOnCompletion {
+                            if (onConnectedJob === nextJob) {
+                                onConnectedJob = null
+                            }
                         }
                     }
                     ConnectionStatus.Disconnected -> {
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
+                        onConnectedJob?.cancel()
+                        onConnectedJob = null
                         onDisconnected()
                     }
                     ConnectionStatus.Connecting -> {
+                        onConnectedJob?.cancel()
+                        onConnectedJob = null
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = launch {
                             delay(connectTimeoutMs)
@@ -77,6 +89,8 @@ internal class VpnLifecycleCoordinator(
                     ConnectionStatus.Disconnecting -> {
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
+                        onConnectedJob?.cancel()
+                        onConnectedJob = null
                     }
                 }
             }
