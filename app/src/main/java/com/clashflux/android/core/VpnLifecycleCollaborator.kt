@@ -157,7 +157,7 @@ internal class VpnTransitionStateMachine(
     private val isServiceInstanceActive: () -> Boolean = { true },
     private val markInstanceDestroyedIfActive: () -> Unit = {},
     private val onEnsureTotalTrafficLoaded: () -> Unit = {},
-    private val onPromoteForeground: (title: String, body: String) -> Unit = { _, _ -> },
+    private val onPromoteForeground: (title: String, body: String) -> Boolean = { _, _ -> true },
     private val onUpdateConnectedNotification: () -> Unit = {},
     private val onRemoveForegroundNotification: () -> Unit = {},
     private val initCore: suspend () -> Boolean,
@@ -285,76 +285,131 @@ internal class VpnTransitionStateMachine(
         }
     }
 
-    fun enqueueStartOrRestart(restartExisting: Boolean, startId: Int = 1): Boolean {
-        var duplicateNotification: Pair<String, String>? = null
-        var nextJob: Job? = null
+    private fun promoteForegroundSafely(title: String, body: String): Boolean =
+        try {
+            onPromoteForeground(title, body)
+        } catch (e: Exception) {
+            onStartFailureLog(e)
+            false
+        }
 
-        synchronized(transitionLock) {
+    fun enqueueStartOrRestart(restartExisting: Boolean, startId: Int = 1): Boolean {
+        val (isDuplicateAtPhase1, title, body) = synchronized(transitionLock) {
             if (destroyed.get()) return false
             if (startId > 0) {
                 latestStartId = startId
             }
             val currentState = state.value
-            if (ClashVpnService.shouldIgnoreDuplicateStart(
-                    restartExisting = restartExisting,
-                    state = currentState,
-                    activeTransitionKind = activeTransitionKind,
-                    hasActiveTransitionJob = transitionJob?.isActive == true
-                )
-            ) {
-                isForegroundPromoted = true
-                duplicateNotification = if (currentState == ConnectionStatus.Connected) {
-                    "正在运行" to "已连接代理服务器"
-                } else {
-                    "正在连接" to "正在初始化 Mihomo 内核..."
-                }
+            val isDuplicate = ClashVpnService.shouldIgnoreDuplicateStart(
+                restartExisting = restartExisting,
+                state = currentState,
+                activeTransitionKind = activeTransitionKind,
+                hasActiveTransitionJob = transitionJob?.isActive == true
+            )
+            if (isDuplicate) {
+                val dupTitle = if (currentState == ConnectionStatus.Connected) "正在运行" else "正在连接"
+                val dupBody = if (currentState == ConnectionStatus.Connected) "已连接代理服务器" else "正在初始化 Mihomo 内核..."
+                Triple(true, dupTitle, dupBody)
             } else {
-                val token = ++transitionToken
-                activeTransitionKind = ClashVpnService.TransitionKind.START
-                isForegroundPromoted = true
-                val previousJob = transitionJob
-                val createdJob = scope.launch(start = CoroutineStart.LAZY) {
-                    previousJob?.cancelAndJoin()
-                    if (destroyed.get() || !isServiceInstanceActive()) return@launch
-                    updateState(ConnectionStatus.Connecting)
-                    lifecycleMutex.withLock {
-                        if (destroyed.get() || !isServiceInstanceActive()) return@withLock
-                        if (restartExisting || state.value == ConnectionStatus.Connected || hasVpnInterface) {
-                            teardownLocked(
-                                stopServiceAfter = false,
-                                targetState = ConnectionStatus.Connecting,
-                                ownerToken = token
-                            )
-                        }
-                        startLocked(ownerToken = token, startId = startId)
-                    }
-                }
-                transitionJob = createdJob
-                createdJob.invokeOnCompletion {
-                    synchronized(transitionLock) {
-                        if (transitionToken == token) {
-                            activeTransitionKind = null
-                        }
-                    }
-                }
-                nextJob = createdJob
+                val startTitle = if (restartExisting) "正在重启" else "正在连接"
+                val startBody = if (restartExisting) "正在重建 TUN 隧道并应用最新设置..." else "正在初始化 Mihomo 内核..."
+                Triple(false, startTitle, startBody)
             }
         }
 
-        duplicateNotification?.let { (title, body) ->
-            if (!destroyed.get()) {
-                onPromoteForeground(title, body)
+        if (destroyed.get()) return false
+
+        val promoted = promoteForegroundSafely(title, body)
+        if (!promoted) {
+            if (isDuplicateAtPhase1) {
+                return false
             }
+            if (isServiceInstanceActive() && !destroyed.get()) {
+                updateError(ClashVpnService.FOREGROUND_PROMOTION_ERROR)
+                onTileUpdate()
+            }
+            val (shouldStopSelf, effectiveStartId) = synchronized(transitionLock) {
+                if (destroyed.get()) {
+                    false to 0
+                } else {
+                    val isIdle = state.value != ConnectionStatus.Connected &&
+                        !hasVpnInterface &&
+                        transitionJob?.isActive != true
+                    val stopId = if (latestStartId > 0) latestStartId else startId
+                    isIdle to stopId
+                }
+            }
+            if (shouldStopSelf) {
+                if (isServiceInstanceActive() && !destroyed.get()) {
+                    updateState(ConnectionStatus.Disconnected)
+                }
+                onStopSelf(effectiveStartId)
+            }
+            return false
+        }
+
+        var destroyedDuringPromote = false
+        var duplicateAfterPromote = false
+        var nextJob: Job? = null
+
+        synchronized(transitionLock) {
+            if (destroyed.get()) {
+                destroyedDuringPromote = true
+            } else {
+                isForegroundPromoted = true
+                val currentState = state.value
+                if (ClashVpnService.shouldIgnoreDuplicateStart(
+                        restartExisting = restartExisting,
+                        state = currentState,
+                        activeTransitionKind = activeTransitionKind,
+                        hasActiveTransitionJob = transitionJob?.isActive == true
+                    )
+                ) {
+                    duplicateAfterPromote = true
+                } else {
+                    val token = ++transitionToken
+                    activeTransitionKind = ClashVpnService.TransitionKind.START
+                    val previousJob = transitionJob
+                    val createdJob = scope.launch(start = CoroutineStart.LAZY) {
+                        previousJob?.cancelAndJoin()
+                        if (destroyed.get() || !isServiceInstanceActive()) return@launch
+                        updateState(ConnectionStatus.Connecting)
+                        lifecycleMutex.withLock {
+                            if (destroyed.get() || !isServiceInstanceActive()) return@withLock
+                            if (restartExisting || state.value == ConnectionStatus.Connected || hasVpnInterface) {
+                                teardownLocked(
+                                    stopServiceAfter = false,
+                                    targetState = ConnectionStatus.Connecting,
+                                    ownerToken = token
+                                )
+                            }
+                            startLocked(ownerToken = token, startId = startId)
+                        }
+                    }
+                    transitionJob = createdJob
+                    createdJob.invokeOnCompletion {
+                        synchronized(transitionLock) {
+                            if (transitionToken == token) {
+                                activeTransitionKind = null
+                            }
+                        }
+                    }
+                    nextJob = createdJob
+                }
+            }
+        }
+
+        if (destroyedDuringPromote) {
+            onRemoveForegroundNotification()
+            return false
+        }
+        if (duplicateAfterPromote) {
             return false
         }
 
         if (isServiceInstanceActive() && !destroyed.get()) {
             updateState(ConnectionStatus.Connecting)
-            val title = if (restartExisting) "正在重启" else "正在连接"
-            val body = if (restartExisting) "正在重建 TUN 隧道并应用最新设置..." else "正在初始化 Mihomo 内核..."
-            onPromoteForeground(title, body)
             onTileUpdate()
-            onEnsureTotalTrafficLoaded()
         }
         if (!destroyed.get()) {
             nextJob?.start()
@@ -488,6 +543,7 @@ internal class VpnTransitionStateMachine(
     private suspend fun startLocked(ownerToken: Long, startId: Int) {
         try {
             ensureStartCanProceed()
+            onEnsureTotalTrafficLoaded()
             if (!initCore()) {
                 if (isServiceInstanceActive()) {
                     updateError(lastCoreError() ?: "内核初始化失败")
@@ -625,7 +681,8 @@ internal class VpnTransitionStateMachine(
             if (stop) {
                 isForegroundPromoted = false
             }
-            stop to (stopStartId ?: latestStartId)
+            val effectiveStartId = if (latestStartId > 0) latestStartId else (stopStartId ?: 0)
+            stop to effectiveStartId
         }
         if (shouldStop) {
             onRemoveForegroundNotification()

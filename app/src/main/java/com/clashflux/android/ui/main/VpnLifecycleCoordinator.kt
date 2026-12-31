@@ -41,7 +41,9 @@ internal class VpnLifecycleCoordinator(
     private var connectWatchdogJob: Job? = null
 
     fun start() {
-        vpnEnv.ensureTotalTrafficLoaded()
+        scope.launch(ioDispatcher) {
+            vpnEnv.ensureTotalTrafficLoaded()
+        }
 
         scope.launch(ioDispatcher) {
             coreEnv.initCore()

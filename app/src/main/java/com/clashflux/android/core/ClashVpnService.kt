@@ -253,6 +253,7 @@ class ClashVpnService : VpnService() {
         internal const val TUN_MTU = 9000
         internal const val REVOKED_PERMISSION_ERROR = "VPN 权限已被系统或其他应用回收，连接已断开"
         internal const val DUP_FD_ERROR = "复制 TUN 文件描述符失败，已中止启动"
+        internal const val FOREGROUND_PROMOTION_ERROR = "系统限制后台启动前台服务，请打开应用后开启 VPN"
         internal const val DESTROY_CLEANUP_TIMEOUT_MS = 5_000L
 
         internal fun shouldSyncTrafficOnDestroy(
@@ -356,6 +357,9 @@ class ClashVpnService : VpnService() {
             launchForegroundAction(context, ACTION_START)
         }
 
+        internal fun startWithResult(context: Context): Boolean =
+            launchForegroundAction(context, ACTION_START)
+
         fun stop(context: Context) {
             if (!shouldDispatchStopIntent(VpnServiceStateBus.serviceState.value, hasActiveServiceInstance)) {
                 return
@@ -378,21 +382,22 @@ class ClashVpnService : VpnService() {
             launchForegroundAction(context, ACTION_RESTART)
         }
 
-        private fun launchForegroundAction(context: Context, actionName: String) {
-            ensureTotalTrafficLoaded(context)
+        private fun launchForegroundAction(context: Context, actionName: String): Boolean {
             clearLastError()
             val intent = Intent(context, ClashVpnService::class.java).apply {
                 action = actionName
             }
-            try {
+            return try {
                 context.startForegroundService(intent)
+                true
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start foreground VPN service ($actionName)", e)
-                VpnServiceStateBus.setLastError("系统限制后台启动前台服务，请打开应用后开启 VPN")
+                VpnServiceStateBus.setLastError(FOREGROUND_PROMOTION_ERROR)
                 if (VpnServiceStateBus.serviceState.value != ConnectionStatus.Connected) {
                     VpnServiceStateBus.updateServiceState(ConnectionStatus.Disconnected)
                 }
                 ClashTileService.requestTileUpdate(context)
+                false
             }
         }
     }
@@ -401,12 +406,13 @@ class ClashVpnService : VpnService() {
         super.onCreate()
         VpnServiceStateBus.markInstanceCreated(serviceInstanceId)
         systemEventMonitor.initScreenInteractiveState()
-        ensureTotalTrafficLoaded(applicationContext)
+        serviceScope.launch {
+            ensureTotalTrafficLoaded(applicationContext)
+        }
         VpnNotificationHelper.createNotificationChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        stateMachine.recordStartId(startId)
         when (intent?.action) {
             ACTION_START, SERVICE_INTERFACE -> stateMachine.enqueueStartOrRestart(restartExisting = false, startId = startId)
             ACTION_RESTART -> stateMachine.enqueueStartOrRestart(restartExisting = true, startId = startId)
@@ -416,16 +422,22 @@ class ClashVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun promoteToForeground(title: String, content: String) {
-        val notification = VpnNotificationHelper.buildNotification(this, title, content)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun promoteToForeground(title: String, content: String): Boolean {
+        return try {
+            val notification = VpnNotificationHelper.buildNotification(this, title, content)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to promote ClashVpnService to foreground", e)
+            false
         }
     }
 

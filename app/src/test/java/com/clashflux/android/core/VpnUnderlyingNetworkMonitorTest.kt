@@ -47,6 +47,7 @@ class VpnUnderlyingNetworkMonitorTest {
         var failDefaultRegistration: Boolean = false
         var failFallbackRegistration: Boolean = false
         var onBeforeDefaultRegisterCommit: (() -> Unit)? = null
+        var onActiveNetworkQuery: (() -> Unit)? = null
 
         var defaultRegisterCount: Int = 0
         var fallbackRegisterCount: Int = 0
@@ -66,7 +67,10 @@ class VpnUnderlyingNetworkMonitorTest {
             if (dns != null) dnsServers[network] = dns
         }
 
-        override fun activeNetwork(): Network? = currentActiveNetwork
+        override fun activeNetwork(): Network? {
+            onActiveNetworkQuery?.invoke()
+            return currentActiveNetwork
+        }
 
         override fun getNetworkCapabilities(network: Network): NetworkCapabilitiesSnapshot? =
             capabilities[network]
@@ -489,5 +493,186 @@ class VpnUnderlyingNetworkMonitorTest {
         monitor2.unregister(clearGlobalState = true)
         assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
         assertEquals(1, platform2.unregisterCount)
+    }
+
+    @Test
+    fun `onLost in fallback mode probes and rebinds unvalidated active physical network`() = runTest {
+        val platform = FakeUnderlyingNetworkPlatform().apply {
+            failDefaultRegistration = true
+        }
+        val wifiNet = allocateFakeNetwork()
+        val unvalidatedCellNet = allocateFakeNetwork()
+
+        platform.addNetwork(
+            wifiNet,
+            handle = 10L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("223.5.5.5")
+        )
+        platform.addNetwork(
+            unvalidatedCellNet,
+            handle = 20L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = false),
+            dns = listOf("119.29.29.29")
+        )
+
+        val appliedNetworks = mutableListOf<Array<Network>?>()
+        val notifiedDns = mutableListOf<List<String>>()
+        val closeCalls = AtomicInteger(0)
+
+        val monitor = VpnUnderlyingNetworkMonitor(
+            contextProvider = { throw UnsupportedOperationException("not needed") },
+            serviceScope = this,
+            setUnderlyingNetworks = { appliedNetworks.add(it) },
+            notifyDnsChanged = { notifiedDns.add(it) },
+            closeAllConnections = { closeCalls.incrementAndGet() },
+            sdkIntProvider = { Build.VERSION_CODES.P },
+            platformProvider = { platform },
+            logWarning = {}
+        )
+
+        monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+        val listener = platform.activeListeners.single()
+
+        // Unvalidated cellular is rejected while Wi-Fi is active in fallback mode
+        listener.onAvailable(unvalidatedCellNet)
+        runCurrent()
+        assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+
+        // Wi-Fi drops while Android's activeNetwork is the unvalidated cellular network
+        platform.currentActiveNetwork = unvalidatedCellNet
+        listener.onLost(wifiNet)
+        runCurrent()
+
+        assertSame(unvalidatedCellNet, VpnServiceStateBus.currentUnderlyingNetwork)
+        assertSame(unvalidatedCellNet, appliedNetworks.last()?.single())
+        assertEquals(listOf(listOf("223.5.5.5:53"), listOf("119.29.29.29:53")), notifiedDns)
+        assertEquals(1, closeCalls.get())
+    }
+
+    @Test
+    fun `onLost clears stale DNS when replacement physical network has no valid DNS`() = runTest {
+        val platform = FakeUnderlyingNetworkPlatform()
+        val wifiNet = allocateFakeNetwork()
+        val cellNoDns = allocateFakeNetwork()
+
+        platform.addNetwork(
+            wifiNet,
+            handle = 10L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("223.5.5.5")
+        )
+        platform.addNetwork(
+            cellNoDns,
+            handle = 20L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = false),
+            dns = listOf("172.19.0.2") // filtered out -> effectively no valid DNS
+        )
+
+        val notifiedDns = mutableListOf<List<String>>()
+        val monitor = VpnUnderlyingNetworkMonitor(
+            contextProvider = { throw UnsupportedOperationException("not needed") },
+            serviceScope = this,
+            setUnderlyingNetworks = {},
+            notifyDnsChanged = { notifiedDns.add(it) },
+            sdkIntProvider = { Build.VERSION_CODES.Q },
+            platformProvider = { platform },
+            logWarning = {}
+        )
+
+        monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+        val listener = platform.activeListeners.single()
+        assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+        platform.currentActiveNetwork = cellNoDns
+        listener.onLost(wifiNet)
+        runCurrent()
+
+        assertSame(cellNoDns, VpnServiceStateBus.currentUnderlyingNetwork)
+        assertEquals(listOf(listOf("223.5.5.5:53"), emptyList()), notifiedDns)
+    }
+
+    @Test
+    fun `onLost falls back to clearing when activeNetwork is lost network or VPN and respects concurrent switch`() = runTest {
+        val platform = FakeUnderlyingNetworkPlatform()
+        val wifiNet = allocateFakeNetwork()
+        val wifiSameHandle = allocateFakeNetwork()
+        val vpnNet = allocateFakeNetwork()
+        val cellNet = allocateFakeNetwork()
+        val fasterNet = allocateFakeNetwork()
+
+        platform.addNetwork(
+            wifiNet,
+            handle = 10L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("223.5.5.5")
+        )
+        platform.addNetwork(
+            wifiSameHandle,
+            handle = 10L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("223.5.5.5")
+        )
+        platform.addNetwork(
+            vpnNet,
+            handle = 20L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = false, isValidated = true),
+            dns = listOf("172.19.0.2")
+        )
+        platform.addNetwork(
+            cellNet,
+            handle = 30L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("119.29.29.29")
+        )
+        platform.addNetwork(
+            fasterNet,
+            handle = 40L,
+            caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            dns = listOf("1.1.1.1")
+        )
+
+        val notifiedDns = mutableListOf<List<String>>()
+        val monitor = VpnUnderlyingNetworkMonitor(
+            contextProvider = { throw UnsupportedOperationException("not needed") },
+            serviceScope = this,
+            setUnderlyingNetworks = {},
+            notifyDnsChanged = { notifiedDns.add(it) },
+            sdkIntProvider = { Build.VERSION_CODES.Q },
+            platformProvider = { platform },
+            logWarning = {}
+        )
+
+        // 1. activeNetwork still points to lost handle -> clears state
+        monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+        val listener1 = platform.activeListeners.single()
+        platform.currentActiveNetwork = wifiSameHandle
+        listener1.onLost(wifiNet)
+        runCurrent()
+        assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+        assertEquals(emptyList<String>(), notifiedDns.last())
+
+        // 2. activeNetwork is a VPN network -> clears state
+        monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+        val listener2 = platform.activeListeners.single()
+        platform.currentActiveNetwork = vpnNet
+        listener2.onLost(wifiNet)
+        runCurrent()
+        assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+
+        // 3. Concurrent onAvailable switches to fasterNet during unlocked probe -> onLost does not overwrite it
+        monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+        val listener3 = platform.activeListeners.single()
+        platform.currentActiveNetwork = cellNet
+        var triggeredConcurrentSwitch = false
+        platform.onActiveNetworkQuery = {
+            if (!triggeredConcurrentSwitch) {
+                triggeredConcurrentSwitch = true
+                listener3.onAvailable(fasterNet)
+            }
+        }
+        listener3.onLost(wifiNet)
+        runCurrent()
+        assertSame(fasterNet, VpnServiceStateBus.currentUnderlyingNetwork)
     }
 }

@@ -10,6 +10,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
+import android.widget.Toast
 import com.clashflux.android.MainActivity
 import com.clashflux.android.data.resolveActiveProfileConfig
 import com.clashflux.android.model.ConnectionStatus
@@ -28,6 +29,7 @@ class ClashTileService : TileService() {
 
     private val tileScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var stateCollectorJob: Job? = null
+    @Volatile
     private var pendingStartCheckJob: Job? = null
     @Volatile
     private var isListening: Boolean = false
@@ -48,7 +50,8 @@ class ClashTileService : TileService() {
             onSyncTileState: (ConnectionStatus) -> Unit,
             onStopVpn: () -> Unit,
             onOpenMainActivity: () -> Unit,
-            onLaunchProfileCheck: () -> Unit
+            onLaunchProfileCheck: () -> Unit,
+            onPermissionCheckFailed: (Throwable) -> Unit = {}
         ) {
             when (currentState) {
                 ConnectionStatus.Connected, ConnectionStatus.Connecting -> {
@@ -60,7 +63,14 @@ class ClashTileService : TileService() {
                     if (!canStartTileProfileCheck(currentState, checkInFlight)) {
                         return
                     }
-                    if (!hasVpnPermission()) {
+                    val hasPermission = try {
+                        hasVpnPermission()
+                    } catch (e: Throwable) {
+                        onSyncTileState(ConnectionStatus.Disconnected)
+                        onPermissionCheckFailed(e)
+                        return
+                    }
+                    if (!hasPermission) {
                         onOpenMainActivity()
                     } else {
                         onSyncTileState(ConnectionStatus.Connecting)
@@ -75,26 +85,31 @@ class ClashTileService : TileService() {
             isListening: () -> Boolean,
             currentState: () -> ConnectionStatus,
             hasUsableProfile: suspend () -> Boolean,
-            onStartVpn: () -> Unit,
+            onStartVpn: suspend () -> Boolean,
             onRollbackToDisconnected: () -> Unit,
             onOpenMainActivity: () -> Unit
         ) {
             try {
                 val usable = hasUsableProfile()
-                if (!currentCoroutineContext().isActive || !isListening() || currentState() != ConnectionStatus.Disconnected) {
+                if (!currentCoroutineContext().isActive || currentState() != ConnectionStatus.Disconnected) {
                     return
                 }
                 if (usable) {
-                    onStartVpn()
+                    val started = onStartVpn()
+                    if (!started && currentState() == ConnectionStatus.Disconnected) {
+                        onRollbackToDisconnected()
+                    }
                 } else {
                     onRollbackToDisconnected()
-                    onOpenMainActivity()
+                    if (isListening()) {
+                        onOpenMainActivity()
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 runCatching { Log.e(TAG, "Tile profile check failed", e) }
-                if (isListening() && currentState() == ConnectionStatus.Disconnected) {
+                if (currentState() == ConnectionStatus.Disconnected) {
                     onRollbackToDisconnected()
                 }
             }
@@ -130,8 +145,6 @@ class ClashTileService : TileService() {
 
     override fun onStopListening() {
         isListening = false
-        pendingStartCheckJob?.cancel()
-        pendingStartCheckJob = null
         stateCollectorJob?.cancel()
         stateCollectorJob = null
         super.onStopListening()
@@ -157,15 +170,20 @@ class ClashTileService : TileService() {
                         currentState = { ClashVpnService.serviceState.value },
                         hasUsableProfile = { resolveActiveProfileConfig(applicationContext) != null },
                         onStartVpn = {
-                            tileScope.launch(Dispatchers.Main) {
-                                if (isListening && ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
-                                    ClashVpnService.start(applicationContext)
+                            withContext(Dispatchers.Main) {
+                                if (ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
+                                    ClashVpnService.startWithResult(applicationContext)
+                                } else {
+                                    true
                                 }
                             }
                         },
                         onRollbackToDisconnected = {
                             tileScope.launch(Dispatchers.Main) {
                                 syncTileState(ConnectionStatus.Disconnected)
+                                if (!isListening) {
+                                    requestTileUpdate(applicationContext)
+                                }
                             }
                         },
                         onOpenMainActivity = {
@@ -182,6 +200,12 @@ class ClashTileService : TileService() {
                     if (pendingStartCheckJob === checkJob) {
                         pendingStartCheckJob = null
                     }
+                }
+            },
+            onPermissionCheckFailed = { error ->
+                runCatching { Log.e(TAG, "Failed to check VPN permission from tile", error) }
+                runCatching {
+                    Toast.makeText(applicationContext, "当前设备或系统策略不支持请求 VPN 权限", Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -232,6 +256,8 @@ class ClashTileService : TileService() {
     }
 
     override fun onDestroy() {
+        pendingStartCheckJob?.cancel()
+        pendingStartCheckJob = null
         tileScope.cancel()
         super.onDestroy()
     }
