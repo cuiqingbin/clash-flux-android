@@ -100,6 +100,21 @@ keyPassword=your_key_password
 
 对应环境变量名称：`RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（设置 `RELEASE_REQUIRE_SIGNING=true` 可在缺失配置时直接报错中断）。本地未配置时默认回退使用 Debug 签名。
 
+### GitHub Actions CI 配置（`GRADLE_ENCRYPTION_KEY`）
+
+项目已开启 Gradle Configuration Cache（`gradle.properties` 中的 `org.gradle.configuration-cache=true`）。为使 `gradle/actions/setup-gradle` 在 GitHub Actions 中跨运行持久化加密后的 Configuration Cache，请在仓库中配置 `GRADLE_ENCRYPTION_KEY` Secret：
+
+1. 本地生成 16 字节随机 Base64 密钥：
+
+```bash
+openssl rand -base64 16
+```
+
+2. 打开 GitHub 仓库页面，进入 **Settings -> Secrets and variables -> Actions -> New repository secret**。
+3. 将 Name 设为 `GRADLE_ENCRYPTION_KEY`，Secret 填入上述命令输出的密钥并保存。
+
+**生效说明**：配置完成后，下一次向 `main` 分支推送代码时 `ci` 与 `release-smoke` 作业会写入加密的 Configuration Cache，后续 `main` 与 PR 运行即可自动复用缓存的配置图并消除工作流中的密钥缺失告警。
+
 ---
 
 ## 📂 工程结构
