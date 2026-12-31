@@ -10,11 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -33,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.ui.components.AccessibleFilterChip
+import com.clashflux.android.ui.components.AccessibleReadOnlyDropdownField
 import com.clashflux.android.ui.components.AccessibleSwitchRow
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveStatusText
@@ -117,7 +114,6 @@ internal fun ProxyDetailEditDialog(
     }
     var fieldErrors by remember { mutableStateOf<Map<ProxyFormField, String>>(emptyMap()) }
     var generalError by remember { mutableStateOf<String?>(null) }
-    var typeExpanded by remember { mutableStateOf(false) }
 
     val normalizedType = type.trim().lowercase()
     val supportedTypes = listOf("vless", "vmess", "trojan", "ss", "hysteria2", "tuic", "socks5", "http")
@@ -161,48 +157,30 @@ internal fun ProxyDetailEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                ExposedDropdownMenuBox(
-                    expanded = typeExpanded,
-                    onExpandedChange = { typeExpanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = normalizedType.uppercase(),
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("协议类型") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeExpanded) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                    )
-                    ExposedDropdownMenu(
-                        expanded = typeExpanded,
-                        onDismissRequest = { typeExpanded = false }
-                    ) {
-                        supportedTypes.forEach { item ->
-                            DropdownMenuItem(
-                                text = { Text(item.uppercase()) },
-                                onClick = {
-                                    type = item
-                                    if (item in setOf("trojan", "hysteria2", "tuic")) {
-                                        tlsEnabled = true
-                                    }
-                                    if (item == "vmess" && cipher == "aes-256-gcm") {
-                                        cipher = "auto"
-                                    } else if (item == "ss" && cipher == "auto") {
-                                        cipher = "aes-256-gcm"
-                                    }
-                                    if (isNew) {
-                                        port = defaultPortForType(item).toString()
-                                    }
-                                    fieldErrors = emptyMap()
-                                    generalError = null
-                                    typeExpanded = false
-                                }
-                            )
+                AccessibleReadOnlyDropdownField(
+                    label = "协议类型",
+                    selectedText = normalizedType.uppercase(),
+                    options = supportedTypes,
+                    optionLabel = { it.uppercase() },
+                    isSelected = { item -> item.equals(normalizedType, ignoreCase = true) },
+                    onOptionSelected = { item ->
+                        type = item
+                        if (item in setOf("trojan", "hysteria2", "tuic")) {
+                            tlsEnabled = true
                         }
-                    }
-                }
+                        if (item == "vmess" && cipher == "aes-256-gcm") {
+                            cipher = "auto"
+                        } else if (item == "ss" && cipher == "auto") {
+                            cipher = "aes-256-gcm"
+                        }
+                        if (isNew) {
+                            port = defaultPortForType(item).toString()
+                        }
+                        fieldErrors = emptyMap()
+                        generalError = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 AdaptiveTwoColumnRow(
                     modifier = Modifier.fillMaxWidth(),

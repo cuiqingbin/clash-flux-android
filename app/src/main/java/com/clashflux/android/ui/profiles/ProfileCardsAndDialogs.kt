@@ -64,6 +64,7 @@ import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.ResponsiveKeyValueRow
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
@@ -126,49 +127,48 @@ internal fun ProfileCardItem(
             ),
         borderColor = borderColor
     ) {
-        Row(
+        ResponsiveHeaderRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (profile.isSelected) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_check_circle),
-                        contentDescription = null,
-                        tint = extendedColors.success,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-
-                Column {
-                    Text(
-                        text = profile.name,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    val dateStr = formatProfileUpdatedAt(profile.updatedAt)
-                    val expireText = if (profile.expireTimestamp > 0L) {
-                        val expStr = formatProfileExpireDate(profile.expireTimestamp)
-                        "  ·  到期: $expStr"
-                    } else {
-                        ""
+            stackThreshold = 340.dp,
+            leading = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (profile.isSelected) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check_circle),
+                            contentDescription = null,
+                            tint = extendedColors.success,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text(
-                        text = "更新时间: $dateStr$expireText",
-                        fontSize = 11.sp,
-                        color = ClashFluxTheme.colors.mutedText
-                    )
-                }
-            }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(
+                            text = profile.name,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val dateStr = formatProfileUpdatedAt(profile.updatedAt)
+                        val expireText = if (profile.expireTimestamp > 0L) {
+                            val expStr = formatProfileExpireDate(profile.expireTimestamp)
+                            "  ·  到期: $expStr"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "更新时间: $dateStr$expireText",
+                            fontSize = 11.sp,
+                            color = ClashFluxTheme.colors.mutedText
+                        )
+                    }
+                }
+            },
+            trailing = {
                 IconButton(onClick = onUpdate, enabled = !isUpdating) {
                     if (isUpdating) {
                         LiveProgressIndicator(
@@ -205,7 +205,7 @@ internal fun ProfileCardItem(
                     )
                 }
             }
-        }
+        )
 
         if (profile.totalBytes > 0) {
             val isHighUsage = profile.progress > 0.85f

@@ -29,6 +29,7 @@ import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleCheckboxRow
+import com.clashflux.android.ui.components.AccessibleReadOnlyDropdownField
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ResponsiveChipGroup
@@ -408,12 +409,16 @@ private fun RuleFormSection(
         }
 
         // 规则类型
-        ReadOnlyDropdownField(
+        AccessibleReadOnlyDropdownField(
             label = "规则类型",
             selectedText = RULE_TYPES.find { it.first == selectedType }?.second ?: selectedType,
             options = RULE_TYPES,
             optionLabel = { it.second },
-            onOptionSelected = { onTypeSelected(it.first) }
+            isSelected = { it.first == selectedType },
+            onOptionSelected = { onTypeSelected(it.first) },
+            shape = RoundedCornerShape(8.dp),
+            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+            itemFontSize = 13.sp
         )
 
         // 规则内容
@@ -440,12 +445,16 @@ private fun RuleFormSection(
         }
 
         // 代理策略
-        ReadOnlyDropdownField(
+        AccessibleReadOnlyDropdownField(
             label = "代理策略",
             selectedText = selectedPolicy,
             options = availablePolicies,
             optionLabel = { it },
-            onOptionSelected = onPolicySelected
+            isSelected = { it == selectedPolicy },
+            onOptionSelected = onPolicySelected,
+            shape = RoundedCornerShape(8.dp),
+            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+            itemFontSize = 13.sp
         )
 
         if (selectedType.startsWith("IP-CIDR") || selectedType == "GEOIP") {
@@ -487,49 +496,6 @@ private fun RuleFormSection(
             Icon(painter = painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("添加后置规则", fontSize = 13.sp)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun <T> ReadOnlyDropdownField(
-    label: String,
-    selectedText: String,
-    options: List<T>,
-    optionLabel: (T) -> String,
-    onOptionSelected: (T) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = !expanded }
-    ) {
-        OutlinedTextField(
-            value = selectedText,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
-            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(optionLabel(option), fontSize = 13.sp) },
-                    onClick = {
-                        onOptionSelected(option)
-                        expanded = false
-                    }
-                )
-            }
         }
     }
 }

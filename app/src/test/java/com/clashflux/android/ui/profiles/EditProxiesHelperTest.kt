@@ -2,6 +2,7 @@ package com.clashflux.android.ui.profiles
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -297,5 +298,222 @@ class EditProxiesHelperTest {
         val epochMs = java.time.Instant.parse("2026-01-02T03:04:00Z").toEpochMilli()
         assertEquals("2026-01-02 03:04", formatProfileUpdatedAt(epochMs, utc))
         assertEquals("2026-01-02", formatProfileExpireDate(epochMs, utc))
+    }
+
+    @Test
+    fun buildEditedProxyMap_cleansStaleCipherAndTransportFieldsAcrossProtocolSwitches() {
+        val initialSs = mapOf<String, Any>(
+            "name" to "SS Origin",
+            "type" to "ss",
+            "server" to "ss.example.com",
+            "port" to 8388,
+            "password" to "ss-pass",
+            "cipher" to "aes-256-gcm"
+        )
+
+        listOf("trojan", "hysteria2", "tuic", "vless", "socks5", "http").forEach { targetType ->
+            val switched = buildEditedProxyMap(
+                input = ProxyFormInput(
+                    name = "Switched $targetType",
+                    type = targetType,
+                    server = "node.example.com",
+                    port = "443",
+                    credential = if (targetType in setOf("socks5", "http")) "" else "cred-123"
+                ),
+                initialProxy = initialSs
+            ).getOrThrow()
+            assertFalse("Stale cipher should be removed for $targetType", switched.containsKey("cipher"))
+        }
+
+        val initialVlessWs = mapOf<String, Any>(
+            "name" to "VLESS WS",
+            "type" to "vless",
+            "server" to "vless.example.com",
+            "port" to 443,
+            "uuid" to "uuid-1",
+            "network" to "ws",
+            "ws-opts" to mapOf("path" to "/ws"),
+            "grpc-opts" to mapOf("grpc-service-name" to "svc")
+        )
+
+        listOf("ss", "hysteria2", "tuic", "socks5", "http").forEach { targetType ->
+            val switched = buildEditedProxyMap(
+                input = ProxyFormInput(
+                    name = "Switched $targetType",
+                    type = targetType,
+                    server = "node.example.com",
+                    port = "443",
+                    credential = if (targetType in setOf("socks5", "http")) "" else "cred-123",
+                    cipher = if (targetType == "ss") "aes-256-gcm" else ""
+                ),
+                initialProxy = initialVlessWs
+            ).getOrThrow()
+            assertFalse("Stale network should be removed for $targetType", switched.containsKey("network"))
+            assertFalse("Stale ws-opts should be removed for $targetType", switched.containsKey("ws-opts"))
+            assertFalse("Stale grpc-opts should be removed for $targetType", switched.containsKey("grpc-opts"))
+        }
+
+        // VMess with blank cipher defaults to "auto"
+        val vmessDefaultCipher = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "VMess Auto",
+                type = "vmess",
+                server = "vm.example.com",
+                port = "443",
+                credential = "uuid-vmess",
+                cipher = ""
+            ),
+            initialProxy = initialSs
+        ).getOrThrow()
+        assertEquals("auto", vmessDefaultCipher["cipher"])
+    }
+
+    @Test
+    fun buildEditedProxyMap_removesEmptyWsOptsAndPreservesCustomWsKeys() {
+        val emptyWsResult = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "VLESS Empty WS",
+                type = "vless",
+                server = "ws.example.com",
+                port = "443",
+                credential = "uuid-1",
+                network = "ws",
+                wsPath = "",
+                wsHost = ""
+            ),
+            initialProxy = mapOf(
+                "name" to "VLESS Old WS",
+                "type" to "vless",
+                "server" to "ws.example.com",
+                "port" to 443,
+                "uuid" to "uuid-1",
+                "network" to "ws",
+                "ws-opts" to mapOf("path" to "/old", "headers" to mapOf("Host" to "old.host"))
+            )
+        ).getOrThrow()
+        assertEquals("ws", emptyWsResult["network"])
+        assertFalse("Empty ws-opts map should be removed", emptyWsResult.containsKey("ws-opts"))
+
+        val customWsResult = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "VLESS Custom WS",
+                type = "vless",
+                server = "ws.example.com",
+                port = "443",
+                credential = "uuid-1",
+                network = "ws",
+                wsPath = "",
+                wsHost = ""
+            ),
+            initialProxy = mapOf(
+                "name" to "VLESS Custom WS",
+                "type" to "vless",
+                "server" to "ws.example.com",
+                "port" to 443,
+                "uuid" to "uuid-1",
+                "network" to "ws",
+                "ws-opts" to mapOf(
+                    "path" to "/old",
+                    "max-early-data" to 2048,
+                    "headers" to mapOf("Host" to "old.host", "X-Custom" to "keep")
+                )
+            )
+        ).getOrThrow()
+        assertTrue(customWsResult.containsKey("ws-opts"))
+        @Suppress("UNCHECKED_CAST")
+        val wsOpts = customWsResult["ws-opts"] as Map<String, Any>
+        assertEquals(2048, wsOpts["max-early-data"])
+        assertFalse(wsOpts.containsKey("path"))
+        @Suppress("UNCHECKED_CAST")
+        val headers = wsOpts["headers"] as Map<String, Any>
+        assertEquals("keep", headers["X-Custom"])
+        assertFalse(headers.containsKey("Host"))
+    }
+
+    @Test
+    fun buildEditedProxyMap_returnsFailureForInvalidInput() {
+        val result = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "Bad Node",
+                type = "vless",
+                server = " ",
+                port = "99999",
+                credential = ""
+            ),
+            initialProxy = null
+        )
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun toEditableProxyItem_avoidsDeepCopyAndBuildEditedProxyMapDoesNotMutateOriginal() {
+        val nestedHeaders = mutableMapOf<String, Any>("Host" to "orig.example.com")
+        val nestedWsOpts = mutableMapOf<String, Any>("path" to "/orig", "headers" to nestedHeaders)
+        val raw = mutableMapOf<String, Any>(
+            "name" to "HK-01",
+            "type" to "vless",
+            "server" to "hk.example.com",
+            "port" to 443,
+            "uuid" to "uuid-orig",
+            "network" to "ws",
+            "ws-opts" to nestedWsOpts
+        )
+
+        val item = toEditableProxyItem(rowId = 7L, map = raw)
+        assertSame(raw, item.map)
+        assertEquals(7L, item.rowId)
+        assertEquals("HK-01", item.name)
+        assertEquals("hk.example.com", item.server)
+        assertEquals("vless", item.type)
+        assertEquals("443", item.port)
+
+        val edited = buildEditedProxyMap(
+            input = ProxyFormInput(
+                name = "HK-01-Updated",
+                type = "vless",
+                server = "hk2.example.com",
+                port = "8443",
+                credential = "uuid-new",
+                network = "ws",
+                wsPath = "/new",
+                wsHost = "new.example.com"
+            ),
+            initialProxy = item.map
+        ).getOrThrow()
+
+        assertEquals("HK-01-Updated", edited["name"])
+        assertEquals("HK-01", raw["name"])
+        assertEquals("/orig", nestedWsOpts["path"])
+        assertEquals("orig.example.com", nestedHeaders["Host"])
+    }
+
+    @Test
+    fun filterProxyItems_handlesBlankCaseInsensitiveMissingFieldsAndLargeLists() {
+        val items = listOf(
+            toEditableProxyItem(0L, mapOf("name" to "HK-Premium", "server" to "hk.node.net", "type" to "vless", "port" to 443)),
+            toEditableProxyItem(1L, mapOf("name" to "US-West", "server" to "us.edge.io", "type" to "trojan", "port" to 443)),
+            toEditableProxyItem(2L, emptyMap())
+        )
+
+        assertSame(items, filterProxyItems(items, ""))
+        assertSame(items, filterProxyItems(items, "   "))
+        assertEquals(listOf(0L), filterProxyItems(items, "premium").map { it.rowId })
+        assertEquals(listOf(1L), filterProxyItems(items, "EDGE.IO").map { it.rowId })
+        assertEquals(listOf(0L), filterProxyItems(items, "VLESS").map { it.rowId })
+        assertTrue(filterProxyItems(items, "nonexistent").isEmpty())
+
+        val largeList = (0 until 5000).map { idx ->
+            toEditableProxyItem(
+                rowId = idx.toLong(),
+                map = mapOf(
+                    "name" to "Node-$idx",
+                    "server" to "s$idx.example.com",
+                    "type" to if (idx % 2 == 0) "vless" else "trojan",
+                    "port" to 443
+                )
+            )
+        }
+        val matched = filterProxyItems(largeList, "Node-499")
+        assertEquals(11, matched.size) // 499, 4990..4999
     }
 }

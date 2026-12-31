@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,11 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.ContextMenuItem
 import com.clashflux.android.ui.components.LiveProgressIndicator
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.ScrollableActionSheet
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.semanticHeading
@@ -111,7 +112,15 @@ fun ProfilesScreen(
         if (targetUri == null || exportId == null) return@rememberLauncherForActivityResult
         val exportingName = profiles.find { it.id == exportId }?.name ?: "配置"
         scope.launch {
-            val yaml = loadProfileYaml(exportId)
+            val yamlResult = runSuspendCatching { loadProfileYaml(exportId) }
+            val yaml = yamlResult.getOrElse { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "读取配置失败，无法导出",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
             if (yaml.isBlank()) {
                 Toast.makeText(context, "配置内容为空，无法导出", Toast.LENGTH_SHORT).show()
                 return@launch
@@ -137,48 +146,49 @@ fun ProfilesScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Row(
+                ResponsiveHeaderRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "配置订阅",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.semanticHeading()
-                        )
-                        Text(
-                            text = "长按配置卡片或点击「⋮」唤出编辑菜单",
-                            fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
-                        )
-                    }
-                    if (hasRemoteProfiles) {
-                        OutlinedButton(
-                            onClick = onUpdateAllProfiles,
-                            enabled = busyProfileIds.isEmpty(),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sync),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                    stackThreshold = 320.dp,
+                    leading = {
+                        Column {
+                            Text(
+                                text = "配置订阅",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.semanticHeading()
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("更新全部", fontSize = 12.sp)
+                            Text(
+                                text = "长按配置卡片或点击「⋮」唤出编辑菜单",
+                                fontSize = 12.sp,
+                                color = ClashFluxTheme.colors.mutedText
+                            )
+                        }
+                    },
+                    trailing = {
+                        if (hasRemoteProfiles) {
+                            OutlinedButton(
+                                onClick = onUpdateAllProfiles,
+                                enabled = busyProfileIds.isEmpty(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sync),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("更新全部", fontSize = 12.sp)
+                            }
                         }
                     }
-                }
+                )
             }
 
             if (profiles.isEmpty()) {

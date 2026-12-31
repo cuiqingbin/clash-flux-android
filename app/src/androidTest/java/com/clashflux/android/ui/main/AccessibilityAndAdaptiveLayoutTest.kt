@@ -24,18 +24,26 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.clashflux.android.R
+import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ConnectionStatus
+import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.Profile
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyMode
@@ -70,12 +78,17 @@ import com.clashflux.android.ui.connections.ConnectionItemRow
 import com.clashflux.android.ui.connections.ConnectionsScreen
 import com.clashflux.android.ui.dashboard.HeroConnectionCard
 import com.clashflux.android.ui.dashboard.TrafficTelemetryCard
+import com.clashflux.android.ui.profiles.EditProxiesDialog
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.FullScreenEditorDialog
 import com.clashflux.android.ui.profiles.ProfileCardItem
+import com.clashflux.android.ui.profiles.ProfilesScreen
+import com.clashflux.android.ui.profiles.ProxyDetailEditDialog
 import com.clashflux.android.ui.proxies.ProxiesScreen
 import com.clashflux.android.ui.proxies.ProxyNodeItem
 import com.clashflux.android.ui.settings.EditProxyPortsDialog
+import com.clashflux.android.ui.settings.PerAppProxyScreen
+import com.clashflux.android.ui.settings.SettingDropdownItem
 import com.clashflux.android.ui.settings.SettingInfoItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -658,5 +671,274 @@ class AccessibilityAndAdaptiveLayoutTest {
 
         composeTestRule.onNodeWithText("保存并应用").assertIsDisplayed()
         composeTestRule.onNodeWithText("编辑器内容").assertIsDisplayed()
+    }
+
+    @Test
+    fun connectionsScreen_logTab_distinguishesDualRowLogFilterChipsAt320dpAnd200PercentFontScale() {
+        var coreLogLevel by mutableStateOf("info")
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Box(modifier = Modifier.width(320.dp).height(640.dp)) {
+                        ConnectionsScreen(
+                            connections = emptyList(),
+                            onCloseAll = {},
+                            onCloseConnection = {},
+                            logs = listOf(LogEntry(type = "debug", payload = "sample debug log")),
+                            selectedTab = 1,
+                            currentLogLevel = coreLogLevel,
+                            onLogLevelChange = { coreLogLevel = it }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("内核日志等级")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeTestRule.onNodeWithText("显示日志筛选")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeTestRule.onNodeWithContentDescription("内核日志等级").assertExists()
+        composeTestRule.onNodeWithContentDescription("显示日志筛选").assertExists()
+
+        // Clicking core log level DEBUG triggers onLogLevelChange("debug")
+        composeTestRule.onNodeWithContentDescription("内核日志等级 DEBUG")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals("debug", coreLogLevel)
+
+        // Clicking display filter DEBUG does not change coreLogLevel
+        coreLogLevel = "warning"
+        composeTestRule.onNodeWithContentDescription("显示日志筛选 DEBUG")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals("warning", coreLogLevel)
+        composeTestRule.onNodeWithContentDescription("显示日志筛选 DEBUG").assertIsSelected()
+    }
+
+    @Test
+    fun profilesScreen_bottomItemActionsAvoidFabAndRemainClickable() {
+        val profiles = (1..14).map { idx ->
+            Profile(
+                id = "p$idx",
+                name = "配置 $idx",
+                url = "https://example.com/sub/$idx.yaml",
+                isSelected = idx == 1
+            )
+        }
+
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                Box(modifier = Modifier.width(360.dp).height(480.dp)) {
+                    ProfilesScreen(
+                        profiles = profiles,
+                        onSelectProfile = {},
+                        onUpdateProfile = {},
+                        onDeleteProfile = {},
+                        onAddProfile = { _, _ -> Result.success(Unit) }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasText("配置 14"))
+
+        val deleteNode = composeTestRule.onNodeWithContentDescription("删除 配置 14")
+            .assertIsDisplayed()
+        val fabNode = composeTestRule.onNodeWithContentDescription("添加配置")
+            .assertIsDisplayed()
+
+        val deleteBounds = deleteNode.getUnclippedBoundsInRoot()
+        val fabBounds = fabNode.getUnclippedBoundsInRoot()
+        val overlaps = deleteBounds.left < fabBounds.right &&
+            deleteBounds.right > fabBounds.left &&
+            deleteBounds.top < fabBounds.bottom &&
+            deleteBounds.bottom > fabBounds.top
+        assertTrue("Bottom profile delete button must not overlap FAB", !overlaps)
+
+        deleteNode.performClick()
+        composeTestRule.onNodeWithText("删除配置").assertIsDisplayed()
+    }
+
+    @Test
+    fun accessibleDropdowns_exposeSelectedSemanticsInSettingsRulesAndProxyForm() {
+        var selectedTheme by mutableStateOf("system")
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        SettingDropdownItem(
+                            icon = R.drawable.ic_palette,
+                            title = "主题模式",
+                            subtitle = "选择界面主题",
+                            selectedValue = selectedTheme,
+                            options = listOf("system", "light", "dark"),
+                            onOptionSelected = { selectedTheme = it },
+                            formatLabel = {
+                                when (it) {
+                                    "system" -> "跟随系统"
+                                    "light" -> "浅色"
+                                    else -> "深色"
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("主题模式").performClick()
+        composeTestRule.onNode(
+            hasText("跟随系统") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+        ).assertIsSelected()
+        composeTestRule.onNode(
+            hasText("深色") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
+        ).assertIsNotSelected().performClick()
+        assertEquals("dark", selectedTheme)
+    }
+
+    @Test
+    fun editRulesDropdown_exposesSelectedSemantics() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                EditRulesDialog(
+                    profileName = "测试配置",
+                    initialRules = emptyList(),
+                    availablePolicies = listOf("DIRECT", "REJECT"),
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("规则类型").performClick()
+        composeTestRule.onNode(
+            hasText("DOMAIN-SUFFIX") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+        ).assertIsSelected()
+        composeTestRule.onNode(
+            hasText("IP-CIDR") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
+        ).assertIsNotSelected().performClick()
+    }
+
+    @Test
+    fun proxyDetailDropdown_exposesSelectedSemantics() {
+        composeTestRule.setContent {
+            ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                ProxyDetailEditDialog(
+                    initialProxy = null,
+                    isNew = true,
+                    onDismiss = {},
+                    onConfirm = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("协议类型").performClick()
+        composeTestRule.onNode(
+            hasText("VLESS") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+        ).assertIsSelected()
+        composeTestRule.onNode(
+            hasText("TROJAN") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
+        ).assertIsNotSelected().performClick()
+    }
+
+    @Test
+    fun narrowViewportAndCompactHeight_reflowsPerAppProxyScreen() {
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Column(modifier = Modifier.width(320.dp).height(420.dp)) {
+                        PerAppProxyScreen(
+                            settings = AppSettings(),
+                            onModeChange = {},
+                            onTogglePackage = {},
+                            onSetPackages = {},
+                            onHideSystemAppsChange = {},
+                            onRestartVpn = {},
+                            onNavigateBack = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.onNodeWithText("分应用代理").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowViewportAndCompactHeight_reflowsProfilesScreen() {
+        val sampleProfiles = listOf(
+            Profile(
+                id = "p1",
+                name = "超长订阅名称用于测试窄屏与大字号回流显示效果",
+                url = "https://example.com/very-long-subscription-url.yaml",
+                isSelected = true
+            )
+        )
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Box(modifier = Modifier.width(320.dp).height(420.dp)) {
+                        ProfilesScreen(
+                            profiles = sampleProfiles,
+                            onSelectProfile = {},
+                            onUpdateProfile = {},
+                            onDeleteProfile = {},
+                            onAddProfile = { _, _ -> Result.success(Unit) }
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.onNodeWithText("配置管理").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowViewportAndCompactHeight_reflowsEditProxiesDialog() {
+        val sampleProxies = listOf<Map<String, Any>>(
+            mapOf(
+                "name" to "HK-01-Ultra-Long-Proxy-Node-Name",
+                "type" to "vless",
+                "server" to "hk-edge.very-long-example-domain.test",
+                "port" to 443
+            )
+        )
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+            ) {
+                ClashFluxTheme(darkTheme = false, dynamicColor = false) {
+                    Box(modifier = Modifier.width(320.dp).height(420.dp)) {
+                        EditProxiesDialog(
+                            profileName = "测试配置",
+                            initialProxies = sampleProxies,
+                            onDismiss = {},
+                            onSave = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.onNodeWithText("HK-01-Ultra-Long-Proxy-Node-Name").assertIsDisplayed()
     }
 }

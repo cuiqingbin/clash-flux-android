@@ -41,5 +41,7 @@ data class AppInfo(
     val packageName: String,
     val appName: String,
     val isSystemApp: Boolean = false,
-    val isBypassed: Boolean = false
+    val isBypassed: Boolean = false,
+    val normalizedAppName: String = appName.lowercase(),
+    val normalizedPackageName: String = packageName.lowercase()
 )

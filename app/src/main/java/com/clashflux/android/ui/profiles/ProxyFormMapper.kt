@@ -127,11 +127,13 @@ internal fun buildEditedProxyMap(
                 remove("uuid")
                 remove("username")
                 remove("alterId")
+                remove("cipher")
                 put("password", cleanCredential)
             }
             "tuic" -> {
                 remove("username")
                 remove("alterId")
+                remove("cipher")
                 put("uuid", cleanCredential)
                 if (cleanSecondarySecret.isNotEmpty()) put("password", cleanSecondarySecret) else remove("password")
             }
@@ -146,11 +148,13 @@ internal fun buildEditedProxyMap(
                 remove("password")
                 remove("username")
                 remove("alterId")
+                remove("cipher")
                 put("uuid", cleanCredential)
             }
             "socks5", "http" -> {
                 remove("uuid")
                 remove("alterId")
+                remove("cipher")
                 if (cleanUsername.isNotEmpty()) put("username", cleanUsername) else remove("username")
                 if (cleanCredential.isNotEmpty()) put("password", cleanCredential) else remove("password")
             }
@@ -171,7 +175,7 @@ internal fun buildEditedProxyMap(
                     val cleanHost = input.wsHost.trim()
                     if (cleanHost.isNotEmpty()) headers["Host"] = cleanHost else headers.remove("Host")
                     if (headers.isNotEmpty()) wsMap["headers"] = headers else wsMap.remove("headers")
-                    put("ws-opts", wsMap)
+                    if (wsMap.isNotEmpty()) put("ws-opts", wsMap) else remove("ws-opts")
                 }
                 "grpc" -> {
                     remove("ws-opts")
@@ -189,6 +193,10 @@ internal fun buildEditedProxyMap(
                     remove("grpc-opts")
                 }
             }
+        } else {
+            remove("network")
+            remove("ws-opts")
+            remove("grpc-opts")
         }
 
         if (input.tlsEnabled) {

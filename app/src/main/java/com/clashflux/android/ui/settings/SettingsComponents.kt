@@ -23,7 +23,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -48,6 +47,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.AccessibleDropdownMenuItem
 import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.RequiredFieldLegend
@@ -420,27 +420,10 @@ internal fun SettingDropdownItem(
             ) {
                 options.forEach { option ->
                     val isSelected = option.equals(selectedValue, ignoreCase = true)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = formatLabel(option),
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else {
-                            null
-                        },
+                    AccessibleDropdownMenuItem(
+                        text = formatLabel(option),
+                        selected = isSelected,
+                        fontSize = 13.sp,
                         onClick = {
                             expanded = false
                             onOptionSelected(option)

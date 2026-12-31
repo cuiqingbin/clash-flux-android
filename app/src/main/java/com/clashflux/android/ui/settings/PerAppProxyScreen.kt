@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,8 +67,11 @@ import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
+
+internal const val PER_APP_FILTER_DEBOUNCE_MS = 150L
 
 internal fun hasPendingPerAppVpnChanges(
     isVpnRunning: Boolean,
@@ -78,21 +82,61 @@ internal fun hasPendingPerAppVpnChanges(
 ): Boolean = isVpnRunning && (currentMode != baselineMode || currentPackages != baselinePackages)
 
 internal fun sortInstalledApps(apps: List<AppInfo>): List<AppInfo> =
-    apps.sortedWith(compareBy({ it.isSystemApp }, { it.appName.lowercase() }))
+    apps.sortedWith(compareBy({ it.isSystemApp }, { it.normalizedAppName }))
 
 internal fun filterInstalledApps(
     apps: List<AppInfo>,
     searchQuery: String,
     hideSystemApps: Boolean
 ): List<AppInfo> {
-    val query = searchQuery.trim()
+    val query = searchQuery.trim().lowercase()
     return apps.filter { app ->
         val systemOk = !hideSystemApps || !app.isSystemApp
         val queryOk = query.isEmpty() ||
-            app.appName.contains(query, ignoreCase = true) ||
-            app.packageName.contains(query, ignoreCase = true)
+            app.normalizedAppName.contains(query) ||
+            app.normalizedPackageName.contains(query)
         systemOk && queryOk
     }
+}
+
+internal fun <T> buildInstalledApps(
+    candidates: List<T>,
+    packageNameOf: (T) -> String,
+    isSystemAppOf: (T) -> Boolean,
+    selfPackageName: String,
+    includeSystemApps: Boolean,
+    onlySystemApps: Boolean = false,
+    resolveLabel: (T) -> String
+): List<AppInfo> {
+    val unsorted = candidates.mapNotNull { candidate ->
+        val pkgName = packageNameOf(candidate)
+        if (pkgName == selfPackageName) return@mapNotNull null
+        val isSystem = isSystemAppOf(candidate)
+        if (onlySystemApps) {
+            if (!isSystem) return@mapNotNull null
+        } else if (!includeSystemApps && isSystem) {
+            return@mapNotNull null
+        }
+        val name = resolveLabel(candidate)
+        AppInfo(
+            packageName = pkgName,
+            appName = name,
+            isSystemApp = isSystem
+        )
+    }
+    return sortInstalledApps(unsorted)
+}
+
+internal fun mergeInstalledApps(
+    existing: List<AppInfo>,
+    additional: List<AppInfo>
+): List<AppInfo> {
+    if (additional.isEmpty()) return existing
+    if (existing.isEmpty()) return sortInstalledApps(additional)
+    val merged = LinkedHashMap<String, AppInfo>(existing.size + additional.size)
+    existing.forEach { merged[it.packageName] = it }
+    additional.forEach { merged[it.packageName] = it }
+    return sortInstalledApps(merged.values.toList())
 }
 
 @Composable
@@ -150,252 +194,309 @@ fun PerAppProxyScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var systemAppsLoaded by remember { mutableStateOf(false) }
+    var isLoadingSystemApps by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        val includeSystemOnStart = !settings.hideSystemApps
         val loaded = loadInstalledAppsSafely {
             withContext(Dispatchers.IO) {
                 val pm = context.packageManager
                 val selfPkg = context.packageName
-                val unsorted = pm.getInstalledPackages(0).mapNotNull { pkg ->
+                val installed = pm.getInstalledPackages(0).mapNotNull { pkg ->
                     val ai = pkg.applicationInfo ?: return@mapNotNull null
-                    if (pkg.packageName == selfPkg) return@mapNotNull null
-                    val name = pm.getApplicationLabel(ai).toString()
-                    val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    AppInfo(
-                        packageName = pkg.packageName,
-                        appName = name,
-                        isSystemApp = isSystem
-                    )
+                    pkg.packageName to ai
                 }
-                sortInstalledApps(unsorted)
+                buildInstalledApps(
+                    candidates = installed,
+                    packageNameOf = { it.first },
+                    isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                    selfPackageName = selfPkg,
+                    includeSystemApps = includeSystemOnStart,
+                    onlySystemApps = false,
+                    resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() }
+                )
             }
         }
         apps = loaded
+        systemAppsLoaded = includeSystemOnStart
         isLoading = false
     }
 
-    val filteredApps = remember(apps, searchQuery, settings.hideSystemApps) {
-        filterInstalledApps(
-            apps = apps,
-            searchQuery = searchQuery,
-            hideSystemApps = settings.hideSystemApps
-        )
+    LaunchedEffect(settings.hideSystemApps, isLoading) {
+        if (!isLoading && !settings.hideSystemApps && !systemAppsLoaded) {
+            isLoadingSystemApps = true
+            try {
+                val systemApps = loadInstalledAppsSafely {
+                    withContext(Dispatchers.IO) {
+                        val pm = context.packageManager
+                        val selfPkg = context.packageName
+                        val installed = pm.getInstalledPackages(0).mapNotNull { pkg ->
+                            val ai = pkg.applicationInfo ?: return@mapNotNull null
+                            pkg.packageName to ai
+                        }
+                        buildInstalledApps(
+                            candidates = installed,
+                            packageNameOf = { it.first },
+                            isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                            selfPackageName = selfPkg,
+                            includeSystemApps = true,
+                            onlySystemApps = true,
+                            resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() }
+                        )
+                    }
+                }
+                apps = mergeInstalledApps(apps, systemApps)
+                systemAppsLoaded = true
+            } finally {
+                isLoadingSystemApps = false
+            }
+        }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
+    var lastFilteredAppsRef by remember { mutableStateOf(apps) }
+    var lastHideSystemRef by remember { mutableStateOf(settings.hideSystemApps) }
+    val filteredApps by produceState(
+        initialValue = emptyList<AppInfo>(),
+        key1 = apps,
+        key2 = searchQuery,
+        key3 = settings.hideSystemApps
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = handleBackNavigation) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = stringResource(R.string.cd_navigate_back)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "分应用代理",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.semanticHeading()
-                )
-                LiveStatusText(
-                    text = if (isLoading) {
-                        "正在扫描已安装应用..."
-                    } else {
-                        "已选 ${settings.perAppPackages.size} 个应用 · 显示 ${filteredApps.size} 个"
-                    },
-                    mode = LiveRegionMode.Polite,
-                    fontSize = 11.sp,
-                    color = ClashFluxTheme.colors.mutedText
-                )
-            }
-            if (isVpnRunning) {
-                TextButton(onClick = triggerVpnRestart) {
-                    Text(
-                        "重连生效",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+        val listOrToggleChanged = lastFilteredAppsRef !== apps || lastHideSystemRef != settings.hideSystemApps
+        lastFilteredAppsRef = apps
+        lastHideSystemRef = settings.hideSystemApps
+        if (!listOrToggleChanged && searchQuery.isNotBlank()) {
+            delay(PER_APP_FILTER_DEBOUNCE_MS)
         }
+        value = withContext(Dispatchers.Default) {
+            filterInstalledApps(
+                apps = apps,
+                searchQuery = searchQuery,
+                hideSystemApps = settings.hideSystemApps
+            )
+        }
+    }
 
-        Spacer(modifier = Modifier.height(8.dp))
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "header_top") {
+            ResponsiveHeaderRow(
+                modifier = Modifier.fillMaxWidth(),
+                stackThreshold = 320.dp,
+                leading = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = handleBackNavigation) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = stringResource(R.string.cd_navigate_back)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "分应用代理",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.semanticHeading()
+                            )
+                            LiveStatusText(
+                                text = when {
+                                    isLoading -> "正在扫描已安装应用..."
+                                    isLoadingSystemApps -> "正在加载系统应用..."
+                                    else -> "已选 ${settings.perAppPackages.size} 个应用 · 显示 ${filteredApps.size} 个"
+                                },
+                                mode = LiveRegionMode.Polite,
+                                fontSize = 11.sp,
+                                color = ClashFluxTheme.colors.mutedText
+                            )
+                        }
+                    }
+                },
+                trailing = {
+                    if (isVpnRunning) {
+                        TextButton(onClick = triggerVpnRestart) {
+                            Text(
+                                "重连生效",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            )
+        }
 
         if (hasPendingVpnChanges) {
-            WarningBanner(
-                message = "分应用规则已修改，重连 VPN 后对隧道生效",
-                actionLabel = "立即重连",
-                onActionClick = triggerVpnRestart
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        // Mode selector: All / Blacklist / Whitelist
-        ResponsiveChipGroup(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalSpacing = 6.dp,
-            verticalSpacing = 6.dp,
-            selectableGroup = true
-        ) {
-            listOf(
-                PerAppMode.ALL to "全部代理",
-                PerAppMode.BYPASS_SELECTED to "黑名单直连",
-                PerAppMode.PROXY_SELECTED to "白名单代理"
-            ).forEach { (mode, label) ->
-                val selected = settings.perAppMode == mode
-                AccessibleFilterChip(
-                    selected = selected,
-                    onClick = { onModeChange(mode) },
-                    label = { Text(label, fontSize = 12.sp) }
+            item(key = "header_warning") {
+                WarningBanner(
+                    message = "分应用规则已修改，重连 VPN 后对隧道生效",
+                    actionLabel = "立即重连",
+                    onActionClick = triggerVpnRestart
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        SearchField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            label = "搜索应用",
-            placeholder = "搜索应用名称或包名",
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        ResponsiveHeaderRow(
-            modifier = Modifier.fillMaxWidth(),
-            leading = {
-                AccessibleSwitchRow(
-                    checked = settings.hideSystemApps,
-                    onCheckedChange = onHideSystemAppsChange
-                ) {
-                    Text(
-                        text = "隐藏系统应用",
-                        fontSize = 12.sp,
-                        color = ClashFluxTheme.colors.mutedText
+        item(key = "header_mode") {
+            // Mode selector: All / Blacklist / Whitelist
+            ResponsiveChipGroup(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp,
+                selectableGroup = true
+            ) {
+                listOf(
+                    PerAppMode.ALL to "全部代理",
+                    PerAppMode.BYPASS_SELECTED to "黑名单直连",
+                    PerAppMode.PROXY_SELECTED to "白名单代理"
+                ).forEach { (mode, label) ->
+                    val selected = settings.perAppMode == mode
+                    AccessibleFilterChip(
+                        selected = selected,
+                        onClick = { onModeChange(mode) },
+                        label = { Text(label, fontSize = 12.sp) }
                     )
                 }
-            },
-            trailing = {
-                if (settings.perAppMode != PerAppMode.ALL) {
-                    TextButton(onClick = {
-                        val visiblePkgs = filteredApps.map { it.packageName }.toSet()
-                        onSetPackages(settings.perAppPackages + visiblePkgs)
-                    }) {
-                        Text("全选当前", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                    }
-                    TextButton(onClick = {
-                        onSetPackages(emptySet())
-                    }) {
+            }
+        }
+
+        item(key = "header_search") {
+            SearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = "搜索应用",
+                placeholder = "搜索应用名称或包名",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item(key = "header_controls") {
+            ResponsiveHeaderRow(
+                modifier = Modifier.fillMaxWidth(),
+                leading = {
+                    AccessibleSwitchRow(
+                        checked = settings.hideSystemApps,
+                        onCheckedChange = onHideSystemAppsChange
+                    ) {
                         Text(
-                            "清空已选",
+                            text = "隐藏系统应用",
                             fontSize = 12.sp,
                             color = ClashFluxTheme.colors.mutedText
                         )
                     }
+                },
+                trailing = {
+                    if (settings.perAppMode != PerAppMode.ALL) {
+                        TextButton(onClick = {
+                            val visiblePkgs = filteredApps.map { it.packageName }.toSet()
+                            onSetPackages(settings.perAppPackages + visiblePkgs)
+                        }) {
+                            Text("全选当前", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = {
+                            onSetPackages(emptySet())
+                        }) {
+                            Text(
+                                "清空已选",
+                                fontSize = 12.sp,
+                                color = ClashFluxTheme.colors.mutedText
+                            )
+                        }
+                    }
                 }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
+            )
+        }
 
         if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                LiveProgressIndicator(
-                    stateDescriptionText = stringResource(R.string.cd_loading_apps),
-                    color = MaterialTheme.colorScheme.primary
-                )
+            item(key = "loading_state") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveProgressIndicator(
+                        stateDescriptionText = stringResource(R.string.cd_loading_apps),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         } else if (filteredApps.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                LiveStatusText(
-                    text = if (searchQuery.isEmpty()) "未检测到已安装应用" else "未匹配到相关应用",
-                    mode = LiveRegionMode.Polite,
-                    color = ClashFluxTheme.colors.mutedText,
-                    fontSize = 14.sp
-                )
+            item(key = "empty_state") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveStatusText(
+                        text = if (searchQuery.isEmpty()) "未检测到已安装应用" else "未匹配到相关应用",
+                        mode = LiveRegionMode.Polite,
+                        color = ClashFluxTheme.colors.mutedText,
+                        fontSize = 14.sp
+                    )
+                }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(filteredApps, key = { it.packageName }) { app ->
-                    val isChecked = when (settings.perAppMode) {
-                        PerAppMode.ALL -> true
-                        PerAppMode.BYPASS_SELECTED, PerAppMode.PROXY_SELECTED ->
-                            app.packageName in settings.perAppPackages
-                    }
-                    VergeCard(modifier = Modifier.fillMaxWidth()) {
-                        AccessibleCheckboxRow(
-                            checked = isChecked,
-                            onCheckedChange = { onTogglePackage(app.packageName) },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = settings.perAppMode != PerAppMode.ALL
+            items(filteredApps, key = { it.packageName }) { app ->
+                val isChecked = when (settings.perAppMode) {
+                    PerAppMode.ALL -> true
+                    PerAppMode.BYPASS_SELECTED, PerAppMode.PROXY_SELECTED ->
+                        app.packageName in settings.perAppPackages
+                }
+                VergeCard(modifier = Modifier.fillMaxWidth()) {
+                    AccessibleCheckboxRow(
+                        checked = isChecked,
+                        onCheckedChange = { onTogglePackage(app.packageName) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = settings.perAppMode != PerAppMode.ALL
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppIconThumbnail(
-                                    packageName = app.packageName,
-                                    iconCache = iconCache
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = app.appName,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (app.isSystemApp) {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(text = "系统", fontSize = 9.sp)
-                                            }
+                            AppIconThumbnail(
+                                packageName = app.packageName,
+                                iconCache = iconCache
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = app.appName,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (app.isSystemApp) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(text = "系统", fontSize = 9.sp)
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = app.packageName,
-                                        fontSize = 11.sp,
-                                        color = ClashFluxTheme.colors.mutedText,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = app.packageName,
+                                    fontSize = 11.sp,
+                                    color = ClashFluxTheme.colors.mutedText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
