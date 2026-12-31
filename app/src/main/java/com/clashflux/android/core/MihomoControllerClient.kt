@@ -278,6 +278,20 @@ object MihomoControllerClient {
         executeSuccess(request, httpClient = httpClient)
     }
 
+    suspend fun isControllerReachable(): Boolean = isControllerReachableInternal()
+
+    internal suspend fun isControllerReachableInternal(
+        httpClient: OkHttpClient = controlClient,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$baseUrl/version")
+            .get()
+            .build()
+
+        executeSuccess(request, httpClient = httpClient)
+    }
+
     suspend fun getProxies(): Map<String, LiveProxyInfo>? = getProxiesInternal()
 
     internal suspend fun getProxiesInternal(

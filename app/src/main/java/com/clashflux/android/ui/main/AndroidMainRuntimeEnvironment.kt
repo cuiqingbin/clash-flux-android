@@ -122,6 +122,8 @@ internal class AndroidMainRuntimeEnvironment(
     override suspend fun selectControllerProxy(groupName: String, nodeName: String) =
         MihomoControllerClient.selectProxy(groupName, nodeName)
 
+    override suspend fun isControllerReachable() = MihomoControllerClient.isControllerReachable()
+
     override suspend fun testControllerGroupDelay(groupName: String) =
         MihomoControllerClient.testGroupDelay(groupName)
 

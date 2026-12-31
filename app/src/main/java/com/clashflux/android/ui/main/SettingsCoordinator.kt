@@ -9,6 +9,7 @@ import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.model.ProxyMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 /**
  * 负责应用设置流管理、内核运行时设置串行应用、端口校验与 Geo 数据库更新。
@@ -122,14 +122,14 @@ internal class SettingsCoordinator(
             return Result.failure(err)
         }
 
-        withContext(ioDispatcher) {
+        return scope.async(ioDispatcher) {
             settingsApplyMutex.withLock {
                 settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
                 applyRuntimeSettingsLocked()
             }
-        }
-        feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
-        return Result.success(Unit)
+            feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
+            Result.success(Unit)
+        }.await()
     }
 
     fun setBypassLan(enabled: Boolean) {

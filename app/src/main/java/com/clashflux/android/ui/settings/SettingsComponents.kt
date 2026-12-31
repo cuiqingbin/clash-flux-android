@@ -48,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.theme.clashFluxSwitchColors
+import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ResponsiveKeyValueRow
@@ -127,6 +128,7 @@ internal fun EditProxyPortsDialog(
     initialMixed: Int,
     initialHttp: Int,
     initialSocks: Int,
+    isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (mixedPort: Int, httpPort: Int, socksPort: Int) -> Unit
 ) {
@@ -138,9 +140,13 @@ internal fun EditProxyPortsDialog(
     var socksError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         modifier = Modifier.imePadding(),
-        properties = DialogProperties(decorFitsSystemWindows = false),
+        properties = DialogProperties(
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = !isSaving,
+            dismissOnClickOutside = !isSaving
+        ),
         title = { Text("配置本地代理端口", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -160,6 +166,7 @@ internal fun EditProxyPortsDialog(
                     label = "混合端口 (Mixed Port)",
                     required = true,
                     errorMessage = mixedError,
+                    enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -173,6 +180,7 @@ internal fun EditProxyPortsDialog(
                     label = "HTTP 端口",
                     required = true,
                     errorMessage = httpError,
+                    enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -186,6 +194,7 @@ internal fun EditProxyPortsDialog(
                     label = "SOCKS5 端口",
                     required = true,
                     errorMessage = socksError,
+                    enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -195,6 +204,7 @@ internal fun EditProxyPortsDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    if (isSaving) return@Button
                     val result = validateProxyPortsInput(mixed, http, socks)
                     mixedError = result.mixedError
                     httpError = result.httpError
@@ -204,16 +214,28 @@ internal fun EditProxyPortsDialog(
                         onSave(result.mixedPort!!, result.httpPort!!, result.socksPort!!)
                     }
                 },
+                enabled = !isSaving,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 )
             ) {
-                Text("保存并应用")
+                if (isSaving) {
+                    LiveProgressIndicator(
+                        stateDescriptionText = "正在保存代理端口",
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("保存中...")
+                } else {
+                    Text("保存并应用")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text("取消")
             }
         }

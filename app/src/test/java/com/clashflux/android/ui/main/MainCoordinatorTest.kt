@@ -1263,8 +1263,14 @@ class MainCoordinatorTest {
             )
             assertTrue(proxiesSaved)
 
-            assertEquals(listOf("test-io-worker", "test-io-worker"), readThreads)
-            assertEquals(listOf("test-io-worker", "test-io-worker"), writeThreads)
+            assertEquals(
+                listOf("test-io-worker", "test-io-worker"),
+                readThreads.map { it.substringBefore(" @coroutine#") }
+            )
+            assertEquals(
+                listOf("test-io-worker", "test-io-worker"),
+                writeThreads.map { it.substringBefore(" @coroutine#") }
+            )
         } finally {
             ioDispatcher.close()
         }

@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -51,6 +53,7 @@ import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
+import com.clashflux.android.ui.components.shouldStackResponsiveHeader
 import com.clashflux.android.ui.profiles.EditRulesDialog
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
 import androidx.compose.ui.res.painterResource
@@ -60,12 +63,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal const val PROXY_FILTER_DEBOUNCE_MS = 150L
+private val PROXY_GROUP_HEADER_HORIZONTAL_CHROME = 128.dp
+private val PROXY_GROUP_HEADER_STACK_THRESHOLD = 240.dp
+private const val PROXY_GROUP_HEADER_FONT_SCALE_THRESHOLD = 1.5f
 
 @Immutable
 internal data class ProxyListDisplayState(
     val displayGroups: List<ProxyGroup>,
     val flatRows: List<ProxyListRow>,
-    val appliedQuery: String
+    val appliedQuery: String,
+    val bulkTestingGroups: Set<String> = emptySet()
 )
 
 internal sealed interface ProxyListRow {
@@ -76,7 +83,8 @@ internal sealed interface ProxyListRow {
         override val key: String,
         val group: ProxyGroup,
         val isExpanded: Boolean,
-        val hasVisibleNodes: Boolean
+        val hasVisibleNodes: Boolean,
+        val isTesting: Boolean = false
     ) : ProxyListRow {
         override val contentType: String = "proxy_group_header"
     }
@@ -141,13 +149,15 @@ internal fun buildProxyListRows(
         val groupKeyPrefix = if (groupOccurrence == 1) group.name else "${group.name}#$groupOccurrence"
         val isExpanded = if (forceExpand) true else (expandedMap[group.name] ?: true)
         val hasVisibleNodes = isExpanded && group.all.isNotEmpty()
+        val isTesting = group.all.any { it.isTesting }
 
         rows.add(
             ProxyListRow.GroupHeader(
                 key = "group:$groupKeyPrefix",
                 group = group,
                 isExpanded = isExpanded,
-                hasVisibleNodes = hasVisibleNodes
+                hasVisibleNodes = hasVisibleNodes,
+                isTesting = isTesting
             )
         )
 
@@ -182,12 +192,69 @@ internal fun computeProxyListDisplayState(
 ): ProxyListDisplayState {
     val displayGroups = filterAndSortProxyGroups(groups, searchQuery, sortByDelay)
     val flatRows = buildProxyListRows(displayGroups, expandedSnapshot, searchQuery)
+    val bulkTestingGroups = buildSet {
+        displayGroups.forEach { group ->
+            var testingCount = 0
+            for (node in group.all) {
+                if (node.isTesting && ++testingCount > 1) {
+                    add(group.name)
+                    break
+                }
+            }
+        }
+    }
     return ProxyListDisplayState(
         displayGroups = displayGroups,
         flatRows = flatRows,
-        appliedQuery = searchQuery
+        appliedQuery = searchQuery,
+        bulkTestingGroups = bulkTestingGroups
     )
 }
+
+internal fun pruneExpandedOverrides(
+    overrides: Map<String, Boolean>,
+    groups: List<ProxyGroup>
+): Map<String, Boolean> {
+    if (overrides.isEmpty()) return overrides
+    val validNames = HashSet<String>(groups.size)
+    groups.forEach { validNames.add(it.name) }
+    val pruned = overrides.filterKeys { it in validNames }
+    return if (pruned.size == overrides.size) overrides else pruned
+}
+
+internal fun toggleGroupExpandedOverride(
+    overrides: Map<String, Boolean>,
+    groupName: String,
+    currentlyExpanded: Boolean
+): Map<String, Boolean> = if (currentlyExpanded) {
+    overrides + (groupName to false)
+} else {
+    overrides - groupName
+}
+
+internal fun setAllGroupsExpandedOverrides(
+    groups: List<ProxyGroup>,
+    expandAll: Boolean
+): Map<String, Boolean> = if (expandAll) {
+    emptyMap()
+} else {
+    groups.associate { it.name to false }
+}
+
+internal fun areAllGroupsExpanded(
+    groups: List<ProxyGroup>,
+    overrides: Map<String, Boolean>
+): Boolean = groups.isNotEmpty() && groups.all { overrides[it.name] ?: true }
+
+internal fun shouldStackProxyGroupHeader(
+    containerWidth: Dp,
+    fontScale: Float
+): Boolean = shouldStackResponsiveHeader(
+    availableWidth = (containerWidth - PROXY_GROUP_HEADER_HORIZONTAL_CHROME).coerceAtLeast(0.dp),
+    stackThreshold = PROXY_GROUP_HEADER_STACK_THRESHOLD,
+    fontScale = fontScale,
+    fontScaleStackThreshold = PROXY_GROUP_HEADER_FONT_SCALE_THRESHOLD
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,15 +276,14 @@ fun ProxiesScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortByDelay by rememberSaveable { mutableStateOf(false) }
 
-    // Local expansion state scoped to the active profile, pruned as groups change
+    // Local expansion overrides scoped to the active profile: only explicit collapsed entries (false) are stored
     val profileKey = activeProfileId ?: currentProfileName
-    val expandedMap = remember(profileKey) { mutableStateMapOf<String, Boolean>() }
+    var expandedOverrides by remember(profileKey) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     LaunchedEffect(groups, profileKey) {
-        val validNames = groups.map { it.name }.toSet()
-        expandedMap.keys.toList().filterNot { it in validNames }.forEach { expandedMap.remove(it) }
-        validNames.forEach { name ->
-            if (!expandedMap.containsKey(name)) {
-                expandedMap[name] = true
+        if (expandedOverrides.isNotEmpty()) {
+            val pruned = pruneExpandedOverrides(expandedOverrides, groups)
+            if (pruned !== expandedOverrides) {
+                expandedOverrides = pruned
             }
         }
     }
@@ -225,21 +291,18 @@ fun ProxiesScreen(
     var selectedNodeMenu by remember { mutableStateOf<Pair<String, ProxyNode>?>(null) }
     var ruleCreationTargetNode by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val expandedSnapshot = expandedMap.toMap()
     var lastQuery by remember { mutableStateOf(searchQuery) }
     val listDisplayState by produceState(
-        initialValue = remember {
-            computeProxyListDisplayState(
-                groups = groups,
-                expandedSnapshot = expandedSnapshot,
-                searchQuery = searchQuery,
-                sortByDelay = sortByDelay
-            )
-        },
+        initialValue = ProxyListDisplayState(
+            displayGroups = emptyList(),
+            flatRows = emptyList(),
+            appliedQuery = "",
+            bulkTestingGroups = emptySet()
+        ),
         groups,
         searchQuery,
         sortByDelay,
-        expandedSnapshot
+        expandedOverrides
     ) {
         val queryChanged = lastQuery != searchQuery
         lastQuery = searchQuery
@@ -249,7 +312,7 @@ fun ProxiesScreen(
         value = withContext(Dispatchers.Default) {
             computeProxyListDisplayState(
                 groups = groups,
-                expandedSnapshot = expandedSnapshot,
+                expandedSnapshot = expandedOverrides,
                 searchQuery = searchQuery,
                 sortByDelay = sortByDelay
             )
@@ -258,13 +321,16 @@ fun ProxiesScreen(
     val displayGroups = listDisplayState.displayGroups
     val flatRows = listDisplayState.flatRows
     val appliedQuery = listDisplayState.appliedQuery
-    val bulkTestingGroups = remember(displayGroups) {
-        displayGroups
-            .filter { group -> group.all.count { it.isTesting } > 1 }
-            .map { it.name }
-            .toSet()
+    val bulkTestingGroups = listDisplayState.bulkTestingGroups
+    val allExpanded = remember(groups, expandedOverrides) {
+        areAllGroupsExpanded(groups, expandedOverrides)
     }
-    val allExpanded = groups.isNotEmpty() && groups.all { expandedMap[it.name] ?: true }
+    val density = LocalDensity.current
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val shouldStackHeader = remember(containerWidthPx, density.density, density.fontScale) {
+        val containerWidthDp = with(density) { containerWidthPx.toDp() }
+        shouldStackProxyGroupHeader(containerWidthDp, density.fontScale)
+    }
     val cardContainerColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
 
@@ -304,8 +370,10 @@ fun ProxiesScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    val next = !allExpanded
-                                    groups.forEach { expandedMap[it.name] = next }
+                                    expandedOverrides = setAllGroupsExpandedOverrides(
+                                        groups = groups,
+                                        expandAll = !allExpanded
+                                    )
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -381,7 +449,14 @@ fun ProxiesScreen(
                             row = row,
                             containerColor = cardContainerColor,
                             borderColor = cardBorderColor,
-                            onToggleExpand = { expandedMap[row.group.name] = !row.isExpanded },
+                            shouldStackHeader = shouldStackHeader,
+                            onToggleExpand = {
+                                expandedOverrides = toggleGroupExpandedOverride(
+                                    overrides = expandedOverrides,
+                                    groupName = row.group.name,
+                                    currentlyExpanded = row.isExpanded
+                                )
+                            },
                             onTestGroupDelay = { onTestGroupDelay(row.group.name) }
                         )
                     }
@@ -519,6 +594,7 @@ private fun ProxyGroupHeaderRow(
     row: ProxyListRow.GroupHeader,
     containerColor: Color,
     borderColor: Color,
+    shouldStackHeader: Boolean,
     onToggleExpand: () -> Unit,
     onTestGroupDelay: () -> Unit
 ) {
@@ -527,7 +603,7 @@ private fun ProxyGroupHeaderRow(
         targetValue = if (row.isExpanded) 180f else 0f,
         label = "chevronRotation"
     )
-    val isGroupTesting = group.all.any { it.isTesting }
+    val isGroupTesting = row.isTesting
     val headerShape = if (row.hasVisibleNodes) {
         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     } else {
@@ -611,7 +687,8 @@ private fun ProxyGroupHeaderRow(
                             }
                         },
                         spacing = 6.dp,
-                        stackThreshold = 240.dp
+                        stackThreshold = PROXY_GROUP_HEADER_STACK_THRESHOLD,
+                        shouldStackOverride = shouldStackHeader
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

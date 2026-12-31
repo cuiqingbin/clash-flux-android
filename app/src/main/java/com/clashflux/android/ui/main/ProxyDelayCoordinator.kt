@@ -32,7 +32,6 @@ internal class ProxyDelayCoordinator(
     private val serviceState: StateFlow<ConnectionStatus>,
     private val delayEnv: ProxyDelayEnvironment,
     private val feedbackEnv: UiFeedbackEnvironment,
-    private val queryLiveProxies: suspend () -> Map<String, MihomoControllerClient.LiveProxyInfo>?,
     private val proxyGroups: MutableStateFlow<List<ProxyGroup>>,
     private val nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>
 ) {
@@ -48,7 +47,6 @@ internal class ProxyDelayCoordinator(
         serviceState = env.serviceState,
         delayEnv = env,
         feedbackEnv = env,
-        queryLiveProxies = env::queryLiveProxies,
         proxyGroups = proxyGroups,
         nodeHostPortMap = nodeHostPortMap
     )
@@ -150,7 +148,8 @@ internal class ProxyDelayCoordinator(
 
                 val batchProbed = controllerGroupDelays != null || nativeGroupDelays.isNotEmpty()
                 val groupsSnapshot = proxyGroups.value
-                val nodesToTest = groupsSnapshot.find { it.name == groupName }?.all.orEmpty()
+                val groupsByName = groupsSnapshot.associateBy { it.name }
+                val nodesToTest = groupsByName[groupName]?.all.orEmpty()
 
                 if (batchProbed) {
                     val directNode = nodesToTest.firstOrNull { it.name.equals("DIRECT", ignoreCase = true) }
@@ -164,7 +163,7 @@ internal class ProxyDelayCoordinator(
                         }
                     }
                 } else {
-                    val controllerReachable = queryLiveProxies() != null
+                    val controllerReachable = delayEnv.isControllerReachable()
                     val allowRawTcpFallback = !controllerReachable &&
                         serviceState.value != ConnectionStatus.Connected
 
@@ -181,8 +180,9 @@ internal class ProxyDelayCoordinator(
                                     semaphore.withPermit {
                                         node.name to measureSingleNodeDelay(
                                             nodeName = node.name,
-                                            groupsSnapshot = groupsSnapshot,
-                                            allowRawTcpFallback = allowRawTcpFallback
+                                            groupsByName = groupsByName,
+                                            allowRawTcpFallback = allowRawTcpFallback,
+                                            controllerReachable = controllerReachable
                                         )
                                     }
                                 }
@@ -194,7 +194,7 @@ internal class ProxyDelayCoordinator(
                 }
 
                 if (epoch != profileEpoch.get()) return@launch
-                resolveSubGroupDelays(nodesToTest, groupsSnapshot, delayMap)
+                resolveSubGroupDelays(nodesToTest, groupsByName, delayMap)
                 applyGroupDelayResults(groupName, delayMap)
                 if (epoch == profileEpoch.get()) {
                     feedbackEnv.showToast("测速完成")
@@ -231,9 +231,10 @@ internal class ProxyDelayCoordinator(
 
             try {
                 val allowRawTcpFallback = serviceState.value != ConnectionStatus.Connected
+                val groupsByName = proxyGroups.value.associateBy { it.name }
                 val delay = measureSingleNodeDelay(
                     nodeName = nodeName,
-                    groupsSnapshot = proxyGroups.value,
+                    groupsByName = groupsByName,
                     allowRawTcpFallback = allowRawTcpFallback
                 )
                 if (epoch != profileEpoch.get()) return@launch
@@ -298,16 +299,22 @@ internal class ProxyDelayCoordinator(
 
     private suspend fun measureSingleNodeDelay(
         nodeName: String,
-        groupsSnapshot: List<ProxyGroup>,
-        allowRawTcpFallback: Boolean
+        groupsByName: Map<String, ProxyGroup>,
+        allowRawTcpFallback: Boolean,
+        controllerReachable: Boolean = true
     ): Int {
         if (nodeName.equals("REJECT", ignoreCase = true)) return -1
 
-        val controllerResult = delayEnv.testControllerProxyDelay(nodeName)
-        if (controllerResult is MihomoControllerClient.ProxyDelayResult.Success &&
-            controllerResult.delayMs in 1..65534
-        ) {
-            return controllerResult.delayMs
+        val controllerResult = if (controllerReachable) {
+            val result = delayEnv.testControllerProxyDelay(nodeName)
+            if (result is MihomoControllerClient.ProxyDelayResult.Success &&
+                result.delayMs in 1..65534
+            ) {
+                return result.delayMs
+            }
+            result
+        } else {
+            MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
         }
 
         if (nodeName.equals("DIRECT", ignoreCase = true)) {
@@ -320,7 +327,7 @@ internal class ProxyDelayCoordinator(
             return -1
         }
 
-        val subGroup = groupsSnapshot.find { it.name == nodeName }
+        val subGroup = groupsByName[nodeName]
         val targetNode = subGroup?.now ?: nodeName
         val hostPort = nodeHostPortMap[targetNode] ?: return -1
         return delayEnv.measureTcpConnectDelay(hostPort.first, hostPort.second)
@@ -328,11 +335,11 @@ internal class ProxyDelayCoordinator(
 
     private fun resolveSubGroupDelays(
         nodesToTest: List<ProxyNode>,
-        groupsSnapshot: List<ProxyGroup>,
+        groupsByName: Map<String, ProxyGroup>,
         delayMap: MutableMap<String, Int>
     ) {
         for (node in nodesToTest) {
-            val subGroup = groupsSnapshot.find { it.name == node.name } ?: continue
+            val subGroup = groupsByName[node.name] ?: continue
             val subDelay = delayMap[subGroup.now]
                 ?: subGroup.all.mapNotNull { delayMap[it.name] }.filter { it > 0 }.minOrNull()
             val currentDelay = delayMap[node.name] ?: -1

@@ -655,4 +655,121 @@ class MainCoordinatorCollaboratorsTest {
             runStartupAndCountGlobalSyncs(ConnectionStatus.Connected)
         )
     }
+
+    @Test
+    fun `ProxyGroupCoordinator selectNode persists selector on ioDispatcher before native patch and serializes rapid clicks`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+        val yaml = """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+              - name: NodeB
+                type: trojan
+                server: 2.2.2.2
+                port: 443
+              - name: NodeC
+                type: vless
+                server: 3.3.3.3
+                port: 443
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA, NodeB, NodeC]
+        """.trimIndent()
+
+        val events = mutableListOf<String>()
+        val savedSelectors = mutableMapOf<String, String>()
+        val firstControllerGate = CompletableDeferred<Unit>()
+        var firstSelectBlocked = false
+
+        val proxyEnv = object : ProxyControlEnvironment {
+            override fun getSelectorChoice(groupName: String): String? = savedSelectors[groupName]
+            override fun putSelectorChoice(groupName: String, nodeName: String) {
+                events.add("put:$nodeName")
+                savedSelectors[groupName] = nodeName
+            }
+            override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
+                if (groupName == "Proxy") {
+                    events.add("native:$nodeName")
+                    return false
+                }
+                return true
+            }
+            override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+            override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+            override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? =
+                YamlProxyGroupParser.BridgeGroupSnapshot(
+                    type = "Selector",
+                    now = savedSelectors[YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy")] ?: "NodeA",
+                    nodes = listOf(
+                        com.clashflux.android.model.ProxyNode("NodeA", "ss"),
+                        com.clashflux.android.model.ProxyNode("NodeB", "trojan"),
+                        com.clashflux.android.model.ProxyNode("NodeC", "vless")
+                    ),
+                    delays = emptyMap()
+                )
+            override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean {
+                if (groupName == "Proxy") {
+                    events.add("ctrl:$nodeName")
+                    if (nodeName == "NodeA" && !firstSelectBlocked) {
+                        firstSelectBlocked = true
+                        firstControllerGate.await()
+                    }
+                }
+                return true
+            }
+        }
+        val delayEnv = object : ProxyDelayEnvironment {
+            override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+            override suspend fun testControllerProxyDelay(proxyName: String) =
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+            override suspend fun measureDirectHttpDelay(): Int = -1
+            override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) = Unit
+        }
+
+        val coordinator = ProxyGroupCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            serviceState = serviceState,
+            proxyEnv = proxyEnv,
+            delayEnv = delayEnv,
+            feedbackEnv = feedbackEnv,
+            fileExists = { true },
+            readFileText = { yaml }
+        )
+        coordinator.parseProxyGroupsFromYamlPath("/fake/config.yaml", profileId = "p1")
+
+        // 1. selectNode updates _proxyGroups immediately, without calling putSelectorChoice synchronously
+        coordinator.selectNode("Proxy", "NodeA", activeProfileId = "p1")
+        assertEquals("NodeA", coordinator.proxyGroups.value.single().now)
+        assertTrue("putSelectorChoice must not run synchronously on caller thread", events.isEmpty())
+
+        // Start NodeA on ioDispatcher so it acquires selectMutex and suspends in selectControllerProxy
+        runCurrent()
+        assertEquals(listOf("put:NodeA", "native:NodeA", "ctrl:NodeA"), events)
+
+        // 2. Rapidly click NodeB then NodeC while NodeA is still in-flight
+        coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+        coordinator.selectNode("Proxy", "NodeC", activeProfileId = "p1")
+        assertEquals("NodeC", coordinator.proxyGroups.value.single().now)
+
+        // Release NodeA -> stale NodeB is skipped, NodeC persists before native patch and wins cleanly
+        firstControllerGate.complete(Unit)
+        runCurrent()
+
+        val selectorKey = YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy")
+        assertEquals("NodeC", savedSelectors[selectorKey])
+        assertEquals("NodeC", coordinator.proxyGroups.value.single().now)
+        assertFalse("Superseded intermediate click NodeB should be skipped", events.contains("put:NodeB"))
+        val putCIndex = events.indexOf("put:NodeC")
+        val nativeCIndex = events.indexOf("native:NodeC")
+        assertTrue("putSelectorChoice must run before patchNativeSelector", putCIndex in 0 until nativeCIndex)
+    }
 }

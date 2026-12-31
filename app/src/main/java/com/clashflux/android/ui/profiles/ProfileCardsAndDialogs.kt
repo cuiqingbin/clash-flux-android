@@ -311,30 +311,41 @@ internal fun AddProfileDialog(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var dialogError by remember { mutableStateOf<String?>(null) }
+    var isReadingLocalFile by remember { mutableStateOf(false) }
+    val isBusy = isAdding || isReadingLocalFile
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || isBusy) return@rememberLauncherForActivityResult
+        isReadingLocalFile = true
         scope.launch {
-            dialogError = null
-            readPickedConfigFile(context, uri).onSuccess { (fileName, yamlText) ->
-                val resolvedName = name.filter { it >= ' ' }.trim().ifBlank { fileName }
-                val res = onImportLocalFile(resolvedName, yamlText)
-                if (res.isFailure) {
-                    dialogError = res.exceptionOrNull()?.message ?: "本地配置导入失败"
+            try {
+                dialogError = null
+                readPickedConfigFile(context, uri).onSuccess { (fileName, yamlText) ->
+                    val resolvedName = name.filter { it >= ' ' }.trim().ifBlank { fileName }
+                    val res = onImportLocalFile(resolvedName, yamlText)
+                    if (res.isFailure) {
+                        dialogError = res.exceptionOrNull()?.message ?: "本地配置导入失败"
+                    }
+                }.onFailure { err ->
+                    dialogError = err.message ?: "读取本地配置文件失败"
                 }
-            }.onFailure { err ->
-                dialogError = err.message ?: "读取本地配置文件失败"
+            } finally {
+                isReadingLocalFile = false
             }
         }
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         modifier = Modifier.imePadding(),
-        properties = DialogProperties(decorFitsSystemWindows = false),
+        properties = DialogProperties(
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = !isBusy
+        ),
         title = { Text(text = "添加订阅配置", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -351,7 +362,7 @@ internal fun AddProfileDialog(
                         name = it
                         dialogError = null
                     },
-                    enabled = !isAdding,
+                    enabled = !isBusy,
                     label = { Text("配置名称 (可选)") },
                     placeholder = { Text("留空将自动根据链接或文件名命名") },
                     singleLine = true,
@@ -374,12 +385,12 @@ internal fun AddProfileDialog(
                     required = true,
                     placeholder = "支持 HTTPS、vless://、vmess:// 等",
                     errorMessage = urlError,
-                    enabled = !isAdding,
+                    enabled = !isBusy,
                     singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
-                        if (url.isNotEmpty() && !isAdding) {
+                        if (url.isNotEmpty() && !isBusy) {
                             IconButton(onClick = {
                                 url = ""
                                 dialogError = null
@@ -409,7 +420,7 @@ internal fun AddProfileDialog(
                                     }
                                 }
                             },
-                            enabled = !isAdding,
+                            enabled = !isBusy,
                             modifier = buttonModifier,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                         ) {
@@ -425,7 +436,7 @@ internal fun AddProfileDialog(
                     second = { buttonModifier ->
                         OutlinedButton(
                             onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                            enabled = !isAdding,
+                            enabled = !isBusy,
                             modifier = buttonModifier,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                         ) {
@@ -444,6 +455,7 @@ internal fun AddProfileDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    if (isBusy) return@Button
                     val cleanUrl = ClashConfigEditor.sanitizeYaml(url).trim()
                     if (cleanUrl.isNotBlank()) {
                         val finalName = name.filter { it >= ' ' }.trim()
@@ -457,9 +469,9 @@ internal fun AddProfileDialog(
                         }
                     }
                 },
-                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isAdding
+                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isBusy
             ) {
-                if (isAdding) {
+                if (isBusy) {
                     LiveProgressIndicator(
                         stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                         modifier = Modifier.size(16.dp),
@@ -474,7 +486,7 @@ internal fun AddProfileDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isAdding) {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
                 Text("取消")
             }
         }
