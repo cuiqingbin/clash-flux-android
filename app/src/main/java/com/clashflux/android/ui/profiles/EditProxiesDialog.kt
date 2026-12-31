@@ -4,9 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,11 +25,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
@@ -42,13 +43,46 @@ import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AdaptiveTwoColumnRow
 import com.clashflux.android.ui.components.LiveStatusText
+import com.clashflux.android.ui.components.ResponsiveChipGroup
+import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SearchField
-import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
-private data class EditableProxyItem(
+internal const val PROXY_FILTER_DEBOUNCE_MS = 150L
+
+internal data class EditableProxyItem(
     val rowId: Long,
-    val map: MutableMap<String, Any>
+    val map: Map<String, Any>,
+    val name: String = map["name"]?.toString() ?: "",
+    val server: String = map["server"]?.toString() ?: "",
+    val type: String = map["type"]?.toString() ?: "",
+    val port: String = map["port"]?.toString() ?: ""
 )
+
+internal fun toEditableProxyItem(rowId: Long, map: Map<String, Any>): EditableProxyItem =
+    EditableProxyItem(
+        rowId = rowId,
+        map = map,
+        name = map["name"]?.toString() ?: "",
+        server = map["server"]?.toString() ?: "",
+        type = map["type"]?.toString() ?: "",
+        port = map["port"]?.toString() ?: ""
+    )
+
+internal fun filterProxyItems(
+    items: List<EditableProxyItem>,
+    filterText: String
+): List<EditableProxyItem> {
+    if (filterText.isBlank()) return items
+    val query = filterText.trim()
+    return items.filter { item ->
+        item.name.contains(query, ignoreCase = true) ||
+            item.server.contains(query, ignoreCase = true) ||
+            item.type.contains(query, ignoreCase = true)
+    }
+}
 
 @Composable
 fun EditProxiesDialog(
@@ -63,7 +97,7 @@ fun EditProxiesDialog(
     var proxyItems by remember(initialProxies) {
         mutableStateOf(
             initialProxies.mapIndexed { idx, map ->
-                EditableProxyItem(rowId = idx.toLong(), map = deepCopyProxyMap(map))
+                toEditableProxyItem(rowId = idx.toLong(), map = map)
             }
         )
     }
@@ -71,19 +105,26 @@ fun EditProxiesDialog(
     var editingRowId by remember { mutableStateOf<Long?>(null) }
     var isAddingNewProxy by remember { mutableStateOf(false) }
 
-    val filteredProxies = remember(proxyItems, filterText) {
+    var lastFilteredItemsRef by remember { mutableStateOf(proxyItems) }
+    val filteredProxies by produceState(
+        initialValue = proxyItems,
+        key1 = proxyItems,
+        key2 = filterText
+    ) {
+        val itemsChanged = lastFilteredItemsRef !== proxyItems
+        lastFilteredItemsRef = proxyItems
         if (filterText.isBlank()) {
-            proxyItems
+            value = proxyItems
         } else {
-            val q = filterText.trim().lowercase()
-            proxyItems.filter { item ->
-                val name = (item.map["name"]?.toString() ?: "").lowercase()
-                val server = (item.map["server"]?.toString() ?: "").lowercase()
-                val type = (item.map["type"]?.toString() ?: "").lowercase()
-                name.contains(q) || server.contains(q) || type.contains(q)
+            if (!itemsChanged) {
+                delay(PROXY_FILTER_DEBOUNCE_MS)
+            }
+            value = withContext(Dispatchers.Default) {
+                filterProxyItems(proxyItems, filterText)
             }
         }
     }
+    val relaxTextTruncation = LocalDensity.current.fontScale >= 1.5f
 
     FullScreenEditorDialog(
         title = "编辑节点",
@@ -159,11 +200,10 @@ fun EditProxiesDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredProxies, key = { it.rowId }) { item ->
-                            val proxy = item.map
-                            val name = proxy["name"]?.toString() ?: "未命名"
-                            val type = (proxy["type"]?.toString() ?: "vless").uppercase()
-                            val server = proxy["server"]?.toString() ?: ""
-                            val port = proxy["port"]?.toString() ?: ""
+                            val displayName = item.name.ifEmpty { "未命名" }
+                            val displayType = item.type.ifEmpty { "vless" }.uppercase()
+                            val addressText = "${item.server}:${item.port}"
+                            val textMaxLines = if (relaxTextTruncation) Int.MAX_VALUE else 2
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -172,57 +212,58 @@ fun EditProxiesDialog(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                                 )
                             ) {
-                                Row(
+                                ResponsiveHeaderRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    stackThreshold = 300.dp,
+                                    leading = {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            ResponsiveChipGroup(
+                                                horizontalSpacing = 8.dp,
+                                                verticalSpacing = 4.dp
                                             ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = displayType,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
                                                 Text(
-                                                    text = type,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
+                                                    text = displayName,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = textMaxLines,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.width(8.dp))
+
+                                            Spacer(modifier = Modifier.height(4.dp))
                                             Text(
-                                                text = name,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
+                                                text = addressText,
+                                                fontSize = 12.sp,
+                                                color = ClashFluxTheme.colors.mutedText,
+                                                maxLines = textMaxLines,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "$server:$port",
-                                            fontSize = 12.sp,
-                                            color = ClashFluxTheme.colors.mutedText,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    },
+                                    trailing = {
                                         IconButton(
                                             onClick = { editingRowId = item.rowId },
                                             enabled = !isSaving
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.ic_edit),
-                                                contentDescription = stringResource(R.string.cd_proxy_edit, name),
+                                                contentDescription = stringResource(R.string.cd_proxy_edit, displayName),
                                                 tint = ClashFluxTheme.colors.mutedIcon,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -236,13 +277,13 @@ fun EditProxiesDialog(
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.ic_delete_outline),
-                                                contentDescription = stringResource(R.string.cd_proxy_delete, name),
+                                                contentDescription = stringResource(R.string.cd_proxy_delete, displayName),
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -265,11 +306,11 @@ fun EditProxiesDialog(
                 val next = proxyItems.toMutableList()
                 if (isAddingNewProxy) {
                     val assignedId = nextRowId++
-                    next.add(0, EditableProxyItem(rowId = assignedId, map = editedMap))
+                    next.add(0, toEditableProxyItem(rowId = assignedId, map = editedMap))
                 } else if (activeEditingRowId != null) {
                     val idx = next.indexOfFirst { it.rowId == activeEditingRowId }
                     if (idx >= 0) {
-                        next[idx] = next[idx].copy(map = editedMap)
+                        next[idx] = toEditableProxyItem(rowId = next[idx].rowId, map = editedMap)
                     }
                 }
                 proxyItems = next

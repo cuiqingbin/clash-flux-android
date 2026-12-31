@@ -4,7 +4,6 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,10 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
 import com.clashflux.android.model.ConnectionItem
@@ -50,7 +51,8 @@ internal fun ConnectionItemRow(
     item: ConnectionItem,
     processLabel: String,
     onLongClick: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    availableWidth: Dp? = null
 ) {
     val extendedColors = ClashFluxTheme.colors
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -74,7 +76,18 @@ internal fun ConnectionItemRow(
     }
     val copyActionLabel = stringResource(R.string.cd_connection_copy, hostDisplay)
     val closeActionLabel = stringResource(R.string.cd_connection_close, hostDisplay)
-    val fontScale = LocalDensity.current.fontScale
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
+    val fallbackContainerWidth = with(density) {
+        LocalWindowInfo.current.containerSize.width.toDp()
+    }
+    val cardContentWidth = ((availableWidth ?: (fallbackContainerWidth - 32.dp)) - 24.dp).coerceAtLeast(0.dp)
+    val stackActions = cardContentWidth < 320.dp || fontScale >= 1.5f
+    val infoColumnWidth = if (stackActions) {
+        cardContentWidth
+    } else {
+        (cardContentWidth - 100.dp).coerceAtLeast(0.dp)
+    }
 
     VergeCard(
         modifier = Modifier
@@ -90,6 +103,7 @@ internal fun ConnectionItemRow(
             Column(modifier = colModifier) {
                 ResponsiveHeaderRow(
                     stackThreshold = 240.dp,
+                    availableWidth = infoColumnWidth,
                     leading = {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -174,6 +188,7 @@ internal fun ConnectionItemRow(
                 ResponsiveHeaderRow(
                     stackThreshold = 240.dp,
                     trailingSpacing = 8.dp,
+                    availableWidth = infoColumnWidth,
                     leading = {
                         val srcText = if (item.metadata.sourceIP.isNotEmpty()) {
                             "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
@@ -221,33 +236,30 @@ internal fun ConnectionItemRow(
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackActions = maxWidth < 320.dp || fontScale >= 1.5f
-            if (stackActions) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    infoColumn(Modifier.fillMaxWidth())
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        actionButtons()
-                    }
-                }
-            } else {
+        if (stackActions) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                infoColumn(Modifier.fillMaxWidth())
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    infoColumn(Modifier.weight(1f))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        actionButtons()
-                    }
+                    actionButtons()
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                infoColumn(Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    actionButtons()
                 }
             }
         }
@@ -257,7 +269,8 @@ internal fun ConnectionItemRow(
 @Composable
 internal fun LogEntryRow(
     log: LogEntry,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    availableWidth: Dp? = null
 ) {
     val extendedColors = ClashFluxTheme.colors
     val levelColor = when (log.type.uppercase()) {
@@ -267,6 +280,11 @@ internal fun LogEntryRow(
         else -> MaterialTheme.colorScheme.primary
     }
     val copyActionLabel = stringResource(R.string.cd_log_copy)
+    val density = LocalDensity.current
+    val fallbackContainerWidth = with(density) {
+        LocalWindowInfo.current.containerSize.width.toDp()
+    }
+    val cardContentWidth = ((availableWidth ?: (fallbackContainerWidth - 32.dp)) - 22.dp).coerceAtLeast(0.dp)
 
     VergeCard(
         modifier = Modifier
@@ -280,6 +298,7 @@ internal fun LogEntryRow(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ResponsiveHeaderRow(
+                availableWidth = cardContentWidth,
                 leading = {
                     Box(
                         modifier = Modifier

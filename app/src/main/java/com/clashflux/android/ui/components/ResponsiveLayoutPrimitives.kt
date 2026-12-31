@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -144,12 +145,20 @@ fun ResponsiveChipGroup(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(verticalSpacing),
     itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     selectableGroup: Boolean = false,
+    groupLabel: String? = null,
     content: @Composable FlowRowScope.() -> Unit
 ) {
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (selectableGroup) Modifier.selectableGroup() else Modifier),
+            .then(if (selectableGroup) Modifier.selectableGroup() else Modifier)
+            .then(
+                if (!groupLabel.isNullOrBlank()) {
+                    Modifier.semantics { contentDescription = groupLabel }
+                } else {
+                    Modifier
+                }
+            ),
         horizontalArrangement = horizontalArrangement,
         verticalArrangement = verticalArrangement,
         itemVerticalAlignment = itemVerticalAlignment,
@@ -162,6 +171,9 @@ fun ResponsiveChipGroup(
  * in standard viewports and automatically stacks [trailing] below [leading] (with wrapping
  * support via [FlowRow]) when the container width falls below [stackThreshold] or the system
  * font scale reaches [fontScaleStackThreshold].
+ *
+ * When [availableWidth] is supplied by an ancestor container, [BoxWithConstraints] subcomposition
+ * is skipped to avoid nested [androidx.compose.ui.layout.SubcomposeLayout] overhead inside lists.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -175,24 +187,26 @@ fun ResponsiveHeaderRow(
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     stackThreshold: Dp = 300.dp,
     fontScaleStackThreshold: Float = 1.5f,
-    shouldStackOverride: Boolean? = null
+    shouldStackOverride: Boolean? = null,
+    availableWidth: Dp? = null
 ) {
-    if (shouldStackOverride != null) {
-        ResponsiveHeaderRowContent(
-            shouldStack = shouldStackOverride,
-            leading = leading,
-            trailing = trailing,
-            modifier = modifier.fillMaxWidth(),
-            spacing = spacing,
-            verticalSpacing = verticalSpacing,
-            trailingSpacing = trailingSpacing,
-            verticalAlignment = verticalAlignment
-        )
-    } else {
-        val fontScale = LocalDensity.current.fontScale
-        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    when {
+        shouldStackOverride != null -> {
+            ResponsiveHeaderRowContent(
+                shouldStack = shouldStackOverride,
+                leading = leading,
+                trailing = trailing,
+                modifier = modifier.fillMaxWidth(),
+                spacing = spacing,
+                verticalSpacing = verticalSpacing,
+                trailingSpacing = trailingSpacing,
+                verticalAlignment = verticalAlignment
+            )
+        }
+        availableWidth != null -> {
+            val fontScale = LocalDensity.current.fontScale
             val shouldStack = shouldStackResponsiveHeader(
-                availableWidth = maxWidth,
+                availableWidth = availableWidth,
                 stackThreshold = stackThreshold,
                 fontScale = fontScale,
                 fontScaleStackThreshold = fontScaleStackThreshold
@@ -201,12 +215,33 @@ fun ResponsiveHeaderRow(
                 shouldStack = shouldStack,
                 leading = leading,
                 trailing = trailing,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = modifier.fillMaxWidth(),
                 spacing = spacing,
                 verticalSpacing = verticalSpacing,
                 trailingSpacing = trailingSpacing,
                 verticalAlignment = verticalAlignment
             )
+        }
+        else -> {
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+                val shouldStack = shouldStackResponsiveHeader(
+                    availableWidth = maxWidth,
+                    stackThreshold = stackThreshold,
+                    fontScale = fontScale,
+                    fontScaleStackThreshold = fontScaleStackThreshold
+                )
+                ResponsiveHeaderRowContent(
+                    shouldStack = shouldStack,
+                    leading = leading,
+                    trailing = trailing,
+                    modifier = Modifier.fillMaxWidth(),
+                    spacing = spacing,
+                    verticalSpacing = verticalSpacing,
+                    trailingSpacing = trailingSpacing,
+                    verticalAlignment = verticalAlignment
+                )
+            }
         }
     }
 }

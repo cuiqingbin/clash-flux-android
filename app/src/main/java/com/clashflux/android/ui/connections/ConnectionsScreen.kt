@@ -3,15 +3,15 @@ package com.clashflux.android.ui.connections
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -40,7 +41,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clashflux.android.R
@@ -71,6 +75,19 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private const val MAX_UID_LABEL_CACHE = 256
+internal const val CONNECTIONS_FILTER_DEBOUNCE_MS = 150L
+
+internal data class ConnectionsDisplayState(
+    val items: List<Pair<ConnectionItem, String>> = emptyList(),
+    val totalDownload: Long = 0L,
+    val totalUpload: Long = 0L,
+    val appliedQuery: String = ""
+)
+
+internal data class LogsDisplayState(
+    val items: List<LogEntry> = emptyList(),
+    val appliedQuery: String = ""
+)
 
 private fun <T> currentListSize(flow: StateFlow<List<T>>): Int = flow.value.size
 
@@ -84,6 +101,61 @@ internal fun sumConnectionTraffic(
         totalUpload += entry.first.upload
     }
     return totalDownload to totalUpload
+}
+
+internal fun computeConnectionsDisplayState(
+    connections: List<ConnectionItem>,
+    uidLabels: Map<Int, String>,
+    searchQuery: String
+): ConnectionsDisplayState {
+    val query = searchQuery.trim()
+    val filtered = ArrayList<Pair<ConnectionItem, String>>(connections.size)
+    var totalDownload = 0L
+    var totalUpload = 0L
+    for (item in connections) {
+        val procLabel = formatProcessLabel(item.metadata, uidLabels[item.metadata.uid].orEmpty())
+        val matches = if (query.isEmpty()) {
+            true
+        } else {
+            val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
+            val chain = item.chains.joinToString(" ")
+            host.contains(query, ignoreCase = true) ||
+                item.rule.contains(query, ignoreCase = true) ||
+                chain.contains(query, ignoreCase = true) ||
+                item.metadata.network.contains(query, ignoreCase = true) ||
+                procLabel.contains(query, ignoreCase = true)
+        }
+        if (matches) {
+            filtered.add(item to procLabel)
+            totalDownload += item.download
+            totalUpload += item.upload
+        }
+    }
+    return ConnectionsDisplayState(
+        items = filtered,
+        totalDownload = totalDownload,
+        totalUpload = totalUpload,
+        appliedQuery = query
+    )
+}
+
+internal fun filterLogs(
+    logs: List<LogEntry>,
+    selectedLogLevel: String,
+    searchQuery: String
+): LogsDisplayState {
+    val query = searchQuery.trim()
+    val filtered = logs.filter { log ->
+        val levelMatch = selectedLogLevel == "ALL" || log.type.equals(selectedLogLevel, ignoreCase = true)
+        val queryMatch = query.isEmpty() ||
+            log.payload.contains(query, ignoreCase = true) ||
+            log.type.contains(query, ignoreCase = true)
+        levelMatch && queryMatch
+    }
+    return LogsDisplayState(
+        items = filtered,
+        appliedQuery = query
+    )
 }
 
 @Composable
@@ -141,6 +213,7 @@ fun ConnectionsScreen(
 ) {
     val uidLabelCache = remember { mutableStateMapOf<Int, String>() }
     val uidLabelOrder = remember { ArrayDeque<Int>() }
+    var uidLabelsVersion by remember { mutableIntStateOf(0) }
 
     var localSelectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 连接记录, 1 = 实时日志
     val activeTab = selectedTab ?: localSelectedTab
@@ -188,142 +261,144 @@ fun ConnectionsScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        ResponsiveHeaderRow(
-            leading = {
-                Column {
-                    Text(
-                        text = "连接详情与日志",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.semanticHeading()
-                    )
-                    ConnectionsSubtitleText(
-                        connectionsCount = connectionsCountProvider,
-                        logsCount = logsCountProvider
-                    )
-                }
-            },
-            trailing = {
-                if (activeTab == 0) {
-                    LiveStreamPauseButton(
-                        isPaused = effectiveConnectionsPaused,
-                        pauseContentDescription = stringResource(R.string.cd_pause_connections),
-                        resumeContentDescription = stringResource(R.string.cd_resume_connections),
-                        onToggle = toggleConnectionsPaused
-                    )
-                } else {
-                    LiveStreamPauseButton(
-                        isPaused = isLogPaused,
-                        pauseContentDescription = stringResource(R.string.cd_pause_logs),
-                        resumeContentDescription = stringResource(R.string.cd_resume_logs),
-                        onToggle = {
-                            if (isLogPaused) {
-                                isLogPaused = false
-                            } else {
-                                pausedLogsSnapshot = logsFlow.value
-                                isLogPaused = true
-                            }
+    val kernelLogLevelOptions = remember {
+        SettingsRepository.VALID_LOG_LEVELS.map { it to it.uppercase() }
+    }
+    val displayLogLevelOptions = remember {
+        listOf(
+            "ALL" to "全部",
+            "INFO" to "INFO",
+            "DEBUG" to "DEBUG",
+            "WARN" to "WARN",
+            "ERROR" to "ERROR"
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val listItemWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
+        val renderSharedHeader: LazyListScope.() -> Unit = {
+            item(key = "header_title") {
+                ResponsiveHeaderRow(
+                    availableWidth = listItemWidth,
+                    leading = {
+                        Column {
+                            Text(
+                                text = "连接详情与日志",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.semanticHeading()
+                            )
+                            ConnectionsSubtitleText(
+                                connectionsCount = connectionsCountProvider,
+                                logsCount = logsCountProvider
+                            )
                         }
-                    )
-                }
-                IconButton(
-                    onClick = {
+                    },
+                    trailing = {
                         if (activeTab == 0) {
-                            onCloseAll()
-                            actionAnnouncement = closedAllMessage
-                            announcementNonce++
+                            LiveStreamPauseButton(
+                                isPaused = effectiveConnectionsPaused,
+                                pauseContentDescription = stringResource(R.string.cd_pause_connections),
+                                resumeContentDescription = stringResource(R.string.cd_resume_connections),
+                                onToggle = toggleConnectionsPaused
+                            )
                         } else {
-                            pausedLogsSnapshot = emptyList()
-                            onClearLogs()
-                            actionAnnouncement = clearedLogsMessage
-                            announcementNonce++
+                            LiveStreamPauseButton(
+                                isPaused = isLogPaused,
+                                pauseContentDescription = stringResource(R.string.cd_pause_logs),
+                                resumeContentDescription = stringResource(R.string.cd_resume_logs),
+                                onToggle = {
+                                    if (isLogPaused) {
+                                        isLogPaused = false
+                                    } else {
+                                        pausedLogsSnapshot = logsFlow.value
+                                        isLogPaused = true
+                                    }
+                                }
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (activeTab == 0) {
+                                    onCloseAll()
+                                    actionAnnouncement = closedAllMessage
+                                    announcementNonce++
+                                } else {
+                                    pausedLogsSnapshot = emptyList()
+                                    onClearLogs()
+                                    actionAnnouncement = clearedLogsMessage
+                                    announcementNonce++
+                                }
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete_sweep),
+                                contentDescription = stringResource(
+                                    if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
+                                ),
+                                tint = ClashFluxTheme.colors.danger
+                            )
                         }
                     }
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_delete_sweep),
-                        contentDescription = stringResource(
-                            if (activeTab == 0) R.string.cd_close_all_connections else R.string.cd_clear_logs
-                        ),
-                        tint = ClashFluxTheme.colors.danger
+                )
+            }
+
+            actionAnnouncement?.let { message ->
+                item(key = "header_announcement") {
+                    LiveStatusText(
+                        text = message,
+                        mode = LiveRegionMode.Polite,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClashFluxTheme.colors.mutedText
                     )
                 }
             }
-        )
 
-        actionAnnouncement?.let { message ->
-            LiveStatusText(
-                text = message,
-                mode = LiveRegionMode.Polite,
-                style = MaterialTheme.typography.bodySmall,
-                color = ClashFluxTheme.colors.mutedText,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        ConnectionsTabBar(
-            activeTab = activeTab,
-            connectionsCount = connectionsCountProvider,
-            logsCount = logsCountProvider,
-            onSelectTab = selectTab
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        SearchField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            label = if (activeTab == 0) "搜索连接记录" else "搜索实时日志",
-            placeholder = if (activeTab == 0) {
-                "搜索域名、应用、IP、规则或出站节点..."
-            } else {
-                "搜索日志关键字、域名或规则..."
+            item(key = "header_tabs") {
+                ConnectionsTabBar(
+                    activeTab = activeTab,
+                    connectionsCount = connectionsCountProvider,
+                    logsCount = logsCountProvider,
+                    onSelectTab = selectTab
+                )
             }
-        )
 
-        if (activeTab == 1) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "内核日志:",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ClashFluxTheme.colors.mutedText
+            item(key = "header_search") {
+                SearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = if (activeTab == 0) "搜索连接记录" else "搜索实时日志",
+                    placeholder = if (activeTab == 0) {
+                        "搜索域名、应用、IP、规则或出站节点..."
+                    } else {
+                        "搜索日志关键字、域名或规则..."
+                    }
                 )
-                LogFilterChipGroup(
-                    options = remember {
-                        SettingsRepository.VALID_LOG_LEVELS.map { it to it.uppercase() }
-                    },
-                    isSelected = { level -> currentLogLevel.equals(level, ignoreCase = true) },
-                    onSelect = onLogLevelChange
-                )
-                LogFilterChipGroup(
-                    options = remember {
-                        listOf(
-                            "ALL" to "全部",
-                            "INFO" to "INFO",
-                            "DEBUG" to "DEBUG",
-                            "WARN" to "WARN",
-                            "ERROR" to "ERROR"
+            }
+
+            if (activeTab == 1) {
+                item(key = "header_log_filters") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LogFilterChipGroup(
+                            groupTitle = "内核日志等级",
+                            options = kernelLogLevelOptions,
+                            isSelected = { level -> currentLogLevel.equals(level, ignoreCase = true) },
+                            onSelect = onLogLevelChange
                         )
-                    },
-                    isSelected = { key -> selectedLogLevel == key },
-                    onSelect = { selectedLogLevel = it }
-                )
+                        LogFilterChipGroup(
+                            groupTitle = "显示日志筛选",
+                            options = displayLogLevelOptions,
+                            isSelected = { key -> selectedLogLevel == key },
+                            onSelect = { selectedLogLevel = it }
+                        )
+                    }
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
 
         if (activeTab == 0) {
             ConnectionsTabContent(
@@ -331,9 +406,13 @@ fun ConnectionsScreen(
                 searchQuery = searchQuery,
                 uidLabelCache = uidLabelCache,
                 uidLabelOrder = uidLabelOrder,
+                uidLabelsVersion = uidLabelsVersion,
+                onUidLabelsUpdated = { uidLabelsVersion++ },
                 effectiveConnectionsPaused = effectiveConnectionsPaused,
                 onToggleConnectionsPaused = toggleConnectionsPaused,
-                onCloseConnection = onCloseConnection
+                onCloseConnection = onCloseConnection,
+                listItemWidth = listItemWidth,
+                headerContent = renderSharedHeader
             )
         } else {
             LogsTabContent(
@@ -342,7 +421,9 @@ fun ConnectionsScreen(
                 pausedLogsSnapshot = pausedLogsSnapshot,
                 selectedLogLevel = selectedLogLevel,
                 searchQuery = searchQuery,
-                onResumeLogs = { isLogPaused = false }
+                onResumeLogs = { isLogPaused = false },
+                listItemWidth = listItemWidth,
+                headerContent = renderSharedHeader
             )
         }
     }
@@ -350,28 +431,45 @@ fun ConnectionsScreen(
 
 @Composable
 private fun LogFilterChipGroup(
+    groupTitle: String,
     options: List<Pair<String, String>>,
     isSelected: (String) -> Boolean,
     onSelect: (String) -> Unit
 ) {
-    ResponsiveChipGroup(
-        horizontalSpacing = 6.dp,
-        verticalSpacing = 4.dp,
-        selectableGroup = true
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        options.forEach { (key, label) ->
-            val active = isSelected(key)
-            AccessibleFilterChip(
-                selected = active,
-                onClick = { onSelect(key) },
-                label = {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            )
+        Text(
+            text = groupTitle,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = ClashFluxTheme.colors.mutedText,
+            modifier = Modifier.semanticHeading()
+        )
+        ResponsiveChipGroup(
+            horizontalSpacing = 6.dp,
+            verticalSpacing = 4.dp,
+            selectableGroup = true,
+            groupLabel = groupTitle
+        ) {
+            options.forEach { (key, label) ->
+                val active = isSelected(key)
+                AccessibleFilterChip(
+                    selected = active,
+                    onClick = { onSelect(key) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "$groupTitle $label"
+                    },
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                )
+            }
         }
     }
 }
@@ -438,14 +536,18 @@ private fun ConnectionsTabBar(
 }
 
 @Composable
-private fun ColumnScope.ConnectionsTabContent(
+private fun ConnectionsTabContent(
     connectionsFlow: StateFlow<List<ConnectionItem>>,
     searchQuery: String,
     uidLabelCache: SnapshotStateMap<Int, String>,
     uidLabelOrder: ArrayDeque<Int>,
+    uidLabelsVersion: Int,
+    onUidLabelsUpdated: () -> Unit,
     effectiveConnectionsPaused: Boolean,
     onToggleConnectionsPaused: () -> Unit,
-    onCloseConnection: (String) -> Unit
+    onCloseConnection: (String) -> Unit,
+    listItemWidth: Dp,
+    headerContent: LazyListScope.() -> Unit
 ) {
     val context = LocalContext.current
     val connections by connectionsFlow.collectAsStateWithLifecycle()
@@ -471,88 +573,104 @@ private fun ColumnScope.ConnectionsTabContent(
             val oldestUid = uidLabelOrder.removeFirst()
             uidLabelCache.remove(oldestUid)
         }
+        onUidLabelsUpdated()
     }
 
-    val uidLabelsVersion = uidLabelCache.size
-    val filteredConnections = remember(connections, searchQuery, uidLabelsVersion) {
-        val query = searchQuery.trim()
-        val mapped = connections.map { item ->
-            item to formatProcessLabel(item.metadata, uidLabelCache[item.metadata.uid].orEmpty())
+    var lastConnectionsRef by remember { mutableStateOf(connections) }
+    var lastUidVersionRef by remember { mutableIntStateOf(uidLabelsVersion) }
+    val displayState by produceState(
+        initialValue = ConnectionsDisplayState(),
+        key1 = connections,
+        key2 = searchQuery,
+        key3 = uidLabelsVersion
+    ) {
+        val dataChanged = lastConnectionsRef !== connections || lastUidVersionRef != uidLabelsVersion
+        lastConnectionsRef = connections
+        lastUidVersionRef = uidLabelsVersion
+        val uidLabelsSnapshot = uidLabelCache.toMap()
+        if (!dataChanged && searchQuery.isNotBlank()) {
+            delay(CONNECTIONS_FILTER_DEBOUNCE_MS)
         }
-        if (query.isEmpty()) {
-            mapped
-        } else {
-            mapped.filter { (item, procLabel) ->
-                val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
-                val chain = item.chains.joinToString(" ")
-                host.contains(query, ignoreCase = true) ||
-                    item.rule.contains(query, ignoreCase = true) ||
-                    chain.contains(query, ignoreCase = true) ||
-                    item.metadata.network.contains(query, ignoreCase = true) ||
-                    procLabel.contains(query, ignoreCase = true)
-            }
-        }
-    }
-
-    if (effectiveConnectionsPaused) {
-        WarningBanner(
-            message = "连接列表实时刷新已暂停 (${connections.size} 条快照 · 仍可关闭单条或全部连接)",
-            actionLabel = "点击恢复",
-            onBannerClick = onToggleConnectionsPaused
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-    if (filteredConnections.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center
-        ) {
-            LiveStatusText(
-                text = if (searchQuery.isEmpty()) "暂无连接记录（访问网页后将实时显示）" else "未匹配到相关连接",
-                mode = LiveRegionMode.Polite,
-                color = ClashFluxTheme.colors.mutedText,
-                style = MaterialTheme.typography.bodyMedium
+        value = withContext(Dispatchers.Default) {
+            computeConnectionsDisplayState(
+                connections = connections,
+                uidLabels = uidLabelsSnapshot,
+                searchQuery = searchQuery
             )
         }
-    } else {
-        val (activeDown, activeUp) = remember(filteredConnections) {
-            sumConnectionTraffic(filteredConnections)
-        }
-        ResponsiveHeaderRow(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            leading = {
-                Text(
-                    text = "当前 ${filteredConnections.size} 条 · 点击复制或长按",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ClashFluxTheme.colors.mutedText
-                )
-            },
-            trailingSpacing = 10.dp,
-            trailing = {
-                TrafficDirectionCounter(
-                    direction = TrafficDirection.DOWNLOAD,
-                    valueText = TrafficStats.formatBytes(activeDown)
-                )
-                TrafficDirectionCounter(
-                    direction = TrafficDirection.UPLOAD,
-                    valueText = TrafficStats.formatBytes(activeUp)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        headerContent()
+
+        if (effectiveConnectionsPaused) {
+            item(key = "connections_paused_banner") {
+                WarningBanner(
+                    message = "连接列表实时刷新已暂停 (${connections.size} 条快照 · 仍可关闭单条或全部连接)",
+                    actionLabel = "点击恢复",
+                    onBannerClick = onToggleConnectionsPaused
                 )
             }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredConnections, key = { it.first.id }) { (item, processLabel) ->
+        }
+
+        if (displayState.items.isEmpty()) {
+            item(key = "connections_empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveStatusText(
+                        text = if (displayState.appliedQuery.isEmpty()) {
+                            "暂无连接记录（访问网页后将实时显示）"
+                        } else {
+                            "未匹配到相关连接"
+                        },
+                        mode = LiveRegionMode.Polite,
+                        color = ClashFluxTheme.colors.mutedText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        } else {
+            item(key = "connections_summary") {
+                ResponsiveHeaderRow(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    availableWidth = (listItemWidth - 24.dp).coerceAtLeast(0.dp),
+                    leading = {
+                        Text(
+                            text = "当前 ${displayState.items.size} 条 · 点击复制或长按",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ClashFluxTheme.colors.mutedText
+                        )
+                    },
+                    trailingSpacing = 10.dp,
+                    trailing = {
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.DOWNLOAD,
+                            valueText = TrafficStats.formatBytes(displayState.totalDownload)
+                        )
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.UPLOAD,
+                            valueText = TrafficStats.formatBytes(displayState.totalUpload)
+                        )
+                    }
+                )
+            }
+
+            items(displayState.items, key = { it.first.id }) { (item, processLabel) ->
                 ConnectionItemRow(
                     item = item,
                     processLabel = processLabel,
+                    availableWidth = listItemWidth,
                     onLongClick = {
                         val target = item.metadata.host.ifEmpty { item.metadata.destinationIP }
                         val addr = if (item.metadata.destinationPort.isNotEmpty()) {
@@ -584,13 +702,15 @@ private fun ColumnScope.ConnectionsTabContent(
 }
 
 @Composable
-private fun ColumnScope.LogsTabContent(
+private fun LogsTabContent(
     logsFlow: StateFlow<List<LogEntry>>,
     isLogPaused: Boolean,
     pausedLogsSnapshot: List<LogEntry>,
     selectedLogLevel: String,
     searchQuery: String,
-    onResumeLogs: () -> Unit
+    onResumeLogs: () -> Unit,
+    listItemWidth: Dp,
+    headerContent: LazyListScope.() -> Unit
 ) {
     val context = LocalContext.current
     val displayedLogs = if (isLogPaused) {
@@ -599,47 +719,71 @@ private fun ColumnScope.LogsTabContent(
         logsFlow.collectAsStateWithLifecycle().value
     }
 
-    val filteredLogs = remember(displayedLogs, selectedLogLevel, searchQuery) {
-        val query = searchQuery.trim()
-        displayedLogs.filter { log ->
-            val levelMatch = selectedLogLevel == "ALL" || log.type.equals(selectedLogLevel, ignoreCase = true)
-            val queryMatch = query.isEmpty() ||
-                log.payload.contains(query, ignoreCase = true) ||
-                log.type.contains(query, ignoreCase = true)
-            levelMatch && queryMatch
+    var lastLogsRef by remember { mutableStateOf(displayedLogs) }
+    var lastLogLevelRef by remember { mutableStateOf(selectedLogLevel) }
+    val logsDisplayState by produceState(
+        initialValue = LogsDisplayState(),
+        key1 = displayedLogs,
+        key2 = selectedLogLevel,
+        key3 = searchQuery
+    ) {
+        val dataOrLevelChanged = lastLogsRef !== displayedLogs || lastLogLevelRef != selectedLogLevel
+        lastLogsRef = displayedLogs
+        lastLogLevelRef = selectedLogLevel
+        if (!dataOrLevelChanged && searchQuery.isNotBlank()) {
+            delay(CONNECTIONS_FILTER_DEBOUNCE_MS)
+        }
+        value = withContext(Dispatchers.Default) {
+            filterLogs(
+                logs = displayedLogs,
+                selectedLogLevel = selectedLogLevel,
+                searchQuery = searchQuery
+            )
         }
     }
 
-    if (isLogPaused) {
-        WarningBanner(
-            message = "日志流已暂停 (${displayedLogs.size} 条快照 · 点击复制按钮或长按日志可复制)",
-            actionLabel = "点击恢复",
-            onBannerClick = onResumeLogs
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-    if (filteredLogs.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center
-        ) {
-            LiveStatusText(
-                text = if (searchQuery.isEmpty()) "暂无内核日志记录" else "未匹配到相关日志",
-                mode = LiveRegionMode.Polite,
-                color = ClashFluxTheme.colors.mutedText,
-                style = MaterialTheme.typography.bodyMedium
-            )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        headerContent()
+
+        if (isLogPaused) {
+            item(key = "logs_paused_banner") {
+                WarningBanner(
+                    message = "日志流已暂停 (${displayedLogs.size} 条快照 · 点击复制按钮或长按日志可复制)",
+                    actionLabel = "点击恢复",
+                    onBannerClick = onResumeLogs
+                )
+            }
         }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredLogs, key = { it.id }) { log ->
+
+        if (logsDisplayState.items.isEmpty()) {
+            item(key = "logs_empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveStatusText(
+                        text = if (logsDisplayState.appliedQuery.isEmpty()) {
+                            "暂无内核日志记录"
+                        } else {
+                            "未匹配到相关日志"
+                        },
+                        mode = LiveRegionMode.Polite,
+                        color = ClashFluxTheme.colors.mutedText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        } else {
+            items(logsDisplayState.items, key = { it.id }) { log ->
                 LogEntryRow(
                     log = log,
+                    availableWidth = listItemWidth,
                     onLongClick = {
                         val text = "[${log.timeText}] [${log.type.uppercase()}] ${log.payload}"
                         copyToClipboard(context, "kernel_log", text, "已复制日志内容")
