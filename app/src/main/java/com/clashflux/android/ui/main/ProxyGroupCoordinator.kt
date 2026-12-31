@@ -199,7 +199,7 @@ internal class ProxyGroupCoordinator(
     }
 
     fun testGroupDelay(groupName: String) {
-        delayCoordinator.testGroupDelay(groupName, ::syncLiveProxyGroupsFromCore)
+        delayCoordinator.testGroupDelay(groupName)
     }
 
     fun testNodeDelay(groupName: String, nodeName: String) {
@@ -272,14 +272,11 @@ internal class ProxyGroupCoordinator(
             if (!fileExists(filePath)) return
             val resolvedProfileId = profileId ?: resolveProfileIdByPath(filePath)
             val selectorReader: (String) -> String? = { groupName ->
-                val scopedKey = YamlProxyGroupParser.scopedSelectorKey(resolvedProfileId, groupName)
-                proxyEnv.getSelectorChoice(scopedKey) ?: if (scopedKey != groupName) {
-                    proxyEnv.getSelectorChoice(groupName)?.takeUnless {
-                        it.equals("DIRECT", ignoreCase = true) || it.equals("REJECT", ignoreCase = true)
-                    }
-                } else {
-                    null
-                }
+                YamlProxyGroupParser.resolveSavedSelectorChoice(
+                    profileId = resolvedProfileId,
+                    groupName = groupName,
+                    readPreference = proxyEnv::getSelectorChoice
+                )
             }
             val diskFile = File(filePath)
             val parsed = if (diskFile.isFile) {

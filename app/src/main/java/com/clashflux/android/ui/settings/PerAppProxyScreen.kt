@@ -1,6 +1,8 @@
 package com.clashflux.android.ui.settings
 
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -174,7 +176,7 @@ fun PerAppProxyScreen(
             withContext(Dispatchers.IO) {
                 val pm = context.packageManager
                 val selfPkg = context.packageName
-                val installed = pm.getInstalledPackages(0).mapNotNull { pkg ->
+                val installed = pm.getInstalledPackagesCompat().mapNotNull { pkg ->
                     val ai = pkg.applicationInfo ?: return@mapNotNull null
                     pkg.packageName to ai
                 }
@@ -202,7 +204,7 @@ fun PerAppProxyScreen(
                     withContext(Dispatchers.IO) {
                         val pm = context.packageManager
                         val selfPkg = context.packageName
-                        val installed = pm.getInstalledPackages(0).mapNotNull { pkg ->
+                        val installed = pm.getInstalledPackagesCompat().mapNotNull { pkg ->
                             val ai = pkg.applicationInfo ?: return@mapNotNull null
                             pkg.packageName to ai
                         }
@@ -369,6 +371,14 @@ fun PerAppProxyScreen(
         )
     }
 }
+
+private fun PackageManager.getInstalledPackagesCompat() =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+    } else {
+        @Suppress("DEPRECATION")
+        getInstalledPackages(0)
+    }
 
 internal suspend fun loadInstalledAppsSafely(
     loader: suspend () -> List<AppInfo>

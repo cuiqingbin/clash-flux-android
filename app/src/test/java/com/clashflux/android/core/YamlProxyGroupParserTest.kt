@@ -4,6 +4,7 @@ import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -196,5 +197,54 @@ class YamlProxyGroupParserTest {
         val autoGroup = ProxyGroup(name = "Auto", type = "URLTest", now = "HK-01", all = emptyList())
         val liveSelector = ProxyGroup(name = "Proxy", type = "Selector", now = "HK-01", all = emptyList())
         assertEquals("Proxy", YamlProxyGroupParser.selectPrimaryGroup(listOf(autoGroup, liveSelector))?.name)
+    }
+
+    @Test
+    fun `resolveSavedSelectorChoice prefers scoped key falls back safely and filters DIRECT or REJECT`() {
+        val prefs = mapOf(
+            "profile:p1:Proxy" to "HK-01",
+            "profile:p1:DirectGroup" to "DIRECT",
+            "Proxy" to "JP-01",
+            "LegacyProxy" to "SG-01",
+            "LegacyDirect" to "direct",
+            "LegacyReject" to "REJECT"
+        )
+
+        // Hits scoped key directly (including explicit scoped DIRECT)
+        assertEquals(
+            "HK-01",
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "Proxy") { prefs[it] }
+        )
+        assertEquals(
+            "DIRECT",
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "DirectGroup") { prefs[it] }
+        )
+
+        // Falls back to unscoped key when scoped key is absent
+        assertEquals(
+            "SG-01",
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyProxy") { prefs[it] }
+        )
+
+        // Filters DIRECT / REJECT on unscoped fallback to prevent cross-profile leaks
+        assertNull(
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyDirect") { prefs[it] }
+        )
+        assertNull(
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyReject") { prefs[it] }
+        )
+
+        // Without profileId (null or blank), reads unscoped key directly
+        assertEquals(
+            "JP-01",
+            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "Proxy") { prefs[it] }
+        )
+        assertEquals(
+            "direct",
+            YamlProxyGroupParser.resolveSavedSelectorChoice("   ", "LegacyDirect") { prefs[it] }
+        )
+        assertNull(
+            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "MissingGroup") { prefs[it] }
+        )
     }
 }

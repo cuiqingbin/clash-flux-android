@@ -39,14 +39,7 @@ internal object VpnSelectorRestorer {
                 file = configFile,
                 readText = readText
             ) { groupName ->
-                val scopedKey = YamlProxyGroupParser.scopedSelectorKey(profileId, groupName)
-                readPreference(scopedKey) ?: if (scopedKey != groupName) {
-                    readPreference(groupName)?.takeUnless {
-                        it.equals("DIRECT", ignoreCase = true) || it.equals("REJECT", ignoreCase = true)
-                    }
-                } else {
-                    null
-                }
+                YamlProxyGroupParser.resolveSavedSelectorChoice(profileId, groupName, readPreference)
             }
 
             if (parsed.groups.isNotEmpty()) {

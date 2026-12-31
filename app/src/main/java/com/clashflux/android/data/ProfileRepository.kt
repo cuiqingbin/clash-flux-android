@@ -294,11 +294,6 @@ class ProfileRepository @JvmOverloads internal constructor(
                                 indexStore.writeProfilesUnlocked(updated)
                                 val refreshedTarget = updated.find { it.id == profileId } ?: latestProfile
                                 updated to refreshedTarget
-                            } catch (e: CancellationException) {
-                                if (yamlWritten) {
-                                    indexStore.rollbackUpdatedYaml(latestFile, previousYaml)
-                                }
-                                throw e
                             } catch (e: Throwable) {
                                 if (yamlWritten) {
                                     indexStore.rollbackUpdatedYaml(latestFile, previousYaml)
@@ -530,7 +525,6 @@ class ProfileRepository @JvmOverloads internal constructor(
 
     companion object {
         const val MAX_SUBSCRIPTION_BYTES = RemoteSubscriptionFetcher.MAX_SUBSCRIPTION_BYTES
-        const val MAX_REDIRECT_HOPS = RemoteSubscriptionFetcher.MAX_REDIRECT_HOPS
 
         internal fun defaultHttpClient(): OkHttpClient = RemoteSubscriptionFetcher.defaultHttpClient()
 

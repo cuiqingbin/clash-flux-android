@@ -242,22 +242,13 @@ internal class VpnUnderlyingNetworkMonitor(
         var isDefaultCallbackMode = true
 
         initialPhysicalNetwork?.let { network ->
-            val initialDnsAddresses = runCatching { platform.getDnsServerAddresses(network) }.getOrNull()
-            val initialEffects = synchronized(networkCallbackLock) {
-                if (isDualGenerationActive(callbackToken, localToken)) {
-                    syncUnderlyingNetworkAndDnsLocked(
-                        platform = platform,
-                        network = network,
-                        rawDnsAddresses = initialDnsAddresses,
-                        closeStaleOnSwitch = false
-                    )
-                } else {
-                    null
-                }
-            }
-            if (initialEffects != null) {
-                applySideEffectsUnlocked(callbackToken, localToken, initialEffects)
-            }
+            syncAndApplyUnderlyingNetwork(
+                platform = platform,
+                network = network,
+                callbackToken = callbackToken,
+                localToken = localToken,
+                closeStaleOnSwitch = false
+            )
         }
 
         val listener = object : UnderlyingNetworkListener {
@@ -269,22 +260,13 @@ internal class VpnUnderlyingNetworkMonitor(
                         shouldAcceptNetworkLocked(platform, network, caps, isDefaultCallbackMode)
                 }
                 if (!accepted) return
-                val dnsAddresses = runCatching { platform.getDnsServerAddresses(network) }.getOrNull()
-                val effects = synchronized(networkCallbackLock) {
-                    if (!isDualGenerationActive(callbackToken, localToken)) {
-                        null
-                    } else {
-                        syncUnderlyingNetworkAndDnsLocked(
-                            platform = platform,
-                            network = network,
-                            rawDnsAddresses = dnsAddresses,
-                            closeStaleOnSwitch = true
-                        )
-                    }
-                }
-                if (effects != null) {
-                    applySideEffectsUnlocked(callbackToken, localToken, effects)
-                }
+                syncAndApplyUnderlyingNetwork(
+                    platform = platform,
+                    network = network,
+                    callbackToken = callbackToken,
+                    localToken = localToken,
+                    closeStaleOnSwitch = true
+                )
             }
 
             override fun onCapabilitiesChanged(
@@ -306,22 +288,13 @@ internal class VpnUnderlyingNetworkMonitor(
                 }
                 if (!shouldSwitchAndQuery) return
 
-                val dnsAddresses = runCatching { platform.getDnsServerAddresses(network) }.getOrNull()
-                val effects = synchronized(networkCallbackLock) {
-                    if (!isDualGenerationActive(callbackToken, localToken)) {
-                        null
-                    } else {
-                        syncUnderlyingNetworkAndDnsLocked(
-                            platform = platform,
-                            network = network,
-                            rawDnsAddresses = dnsAddresses,
-                            closeStaleOnSwitch = true
-                        )
-                    }
-                }
-                if (effects != null) {
-                    applySideEffectsUnlocked(callbackToken, localToken, effects)
-                }
+                syncAndApplyUnderlyingNetwork(
+                    platform = platform,
+                    network = network,
+                    callbackToken = callbackToken,
+                    localToken = localToken,
+                    closeStaleOnSwitch = true
+                )
             }
 
             override fun onLinkPropertiesChanged(network: Network, dnsAddresses: List<String>) {
@@ -473,7 +446,18 @@ internal class VpnUnderlyingNetworkMonitor(
     }
 
     fun unregister(clearGlobalState: Boolean) {
+        releaseRegistration(clearGlobalState = clearGlobalState, markClosed = false)
+    }
+
+    fun close(clearGlobalState: Boolean = false) {
+        releaseRegistration(clearGlobalState = clearGlobalState, markClosed = true)
+    }
+
+    private fun releaseRegistration(clearGlobalState: Boolean, markClosed: Boolean) {
         val reg = synchronized(networkCallbackLock) {
+            if (markClosed) {
+                closed = true
+            }
             instanceGeneration.incrementAndGet()
             underlyingNetworkVersion.incrementAndGet()
             dnsUpdateVersion.incrementAndGet()
@@ -489,22 +473,29 @@ internal class VpnUnderlyingNetworkMonitor(
         runCatching { reg.unregister() }
     }
 
-    fun close(clearGlobalState: Boolean = false) {
-        val reg = synchronized(networkCallbackLock) {
-            closed = true
-            instanceGeneration.incrementAndGet()
-            underlyingNetworkVersion.incrementAndGet()
-            dnsUpdateVersion.incrementAndGet()
-            if (clearGlobalState) {
-                activeNetworkCallbackToken.incrementAndGet()
-                VpnServiceStateBus.setCurrentUnderlyingNetwork(null)
-                lastNotifiedDnsServers = emptyList()
+    private fun syncAndApplyUnderlyingNetwork(
+        platform: UnderlyingNetworkPlatform,
+        network: Network,
+        callbackToken: Long,
+        localToken: Long,
+        closeStaleOnSwitch: Boolean
+    ) {
+        val dnsAddresses = runCatching { platform.getDnsServerAddresses(network) }.getOrNull()
+        val effects = synchronized(networkCallbackLock) {
+            if (!isDualGenerationActive(callbackToken, localToken)) {
+                null
+            } else {
+                syncUnderlyingNetworkAndDnsLocked(
+                    platform = platform,
+                    network = network,
+                    rawDnsAddresses = dnsAddresses,
+                    closeStaleOnSwitch = closeStaleOnSwitch
+                )
             }
-            val existing = activeRegistration
-            activeRegistration = null
-            existing
-        } ?: return
-        runCatching { reg.unregister() }
+        }
+        if (effects != null) {
+            applySideEffectsUnlocked(callbackToken, localToken, effects)
+        }
     }
 
     private fun dispatchCloseAllConnections(callbackToken: Long, localToken: Long) {

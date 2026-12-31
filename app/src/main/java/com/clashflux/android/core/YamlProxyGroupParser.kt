@@ -101,6 +101,26 @@ object YamlProxyGroupParser {
     }
 
     /**
+     * Resolves a saved selector choice by checking the profile-scoped key first and falling back
+     * to the legacy unscoped group key while ignoring built-in `DIRECT`/`REJECT` values so they
+     * never leak across profiles.
+     */
+    fun resolveSavedSelectorChoice(
+        profileId: String?,
+        groupName: String,
+        readPreference: (String) -> String?
+    ): String? {
+        val scopedKey = scopedSelectorKey(profileId, groupName)
+        return readPreference(scopedKey) ?: if (scopedKey != groupName) {
+            readPreference(groupName)?.takeUnless {
+                it.equals("DIRECT", ignoreCase = true) || it.equals("REJECT", ignoreCase = true)
+            }
+        } else {
+            null
+        }
+    }
+
+    /**
      * Returns true when [groupType] represents a manual selector group, accepting both
      * YAML (`select`) and Mihomo live REST / JNI bridge (`Selector`) type names.
      */

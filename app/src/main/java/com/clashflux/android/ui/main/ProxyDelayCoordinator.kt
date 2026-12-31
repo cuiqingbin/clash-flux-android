@@ -169,7 +169,7 @@ internal class ProxyDelayCoordinator(
         }
     }
 
-    fun testGroupDelay(groupName: String, syncLiveGroups: suspend () -> Unit) {
+    fun testGroupDelay(groupName: String) {
         if (groupDelayJobs[groupName]?.isActive == true) return
         val epoch = profileEpoch.get()
         val job = scope.launch(ioDispatcher) {

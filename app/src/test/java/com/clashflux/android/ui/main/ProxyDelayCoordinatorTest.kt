@@ -178,13 +178,11 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
 
-        var syncCalls = 0
-        coordinator.testGroupDelay("Main") { syncCalls++ }
+        coordinator.testGroupDelay("Main")
         advanceUntilIdle()
 
         assertTrue("Max concurrent probes must be <= 6, was ${maxConcurrent.get()}", maxConcurrent.get() in 1..6)
         assertEquals(12, tcpProbedHosts.size)
-        assertEquals(0, syncCalls)
 
         val mainGroup = groups.value.first { it.name == "Main" }
         assertEquals(33, mainGroup.all.first { it.name == "Node-1" }.delay)
@@ -274,14 +272,12 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-        var syncCalls = 0
         val startVirtualMs = testScheduler.currentTime
-        coordinator.testGroupDelay("Proxy") { syncCalls++ }
+        coordinator.testGroupDelay("Proxy")
         advanceUntilIdle()
         val elapsedVirtualMs = testScheduler.currentTime - startVirtualMs
 
         assertEquals("Normal failed nodes must not be retried per-node", 0, perNodeCalls.get())
-        assertEquals("Trailing syncLiveGroups must not be called", 0, syncCalls)
         assertEquals("Elapsed virtual time should equal the single batch delay", 120L, elapsedVirtualMs)
 
         val proxyGroup = groups.value.first { it.name == "Proxy" }
@@ -320,12 +316,10 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-        var syncCalls = 0
-        coordinator.testGroupDelay("Proxy") { syncCalls++ }
+        coordinator.testGroupDelay("Proxy")
         advanceUntilIdle()
 
         assertEquals(0, perNodeCalls.get())
-        assertEquals(0, syncCalls)
         val nodes = groups.value.single().all
         assertTrue(nodes.all { it.delay == -1 && !it.isTesting })
     }
@@ -361,7 +355,7 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-        coordinator.testGroupDelay("Main") {}
+        coordinator.testGroupDelay("Main")
         advanceUntilIdle()
 
         val mainAfter = groups.value.first { it.name == "Main" }
@@ -459,7 +453,7 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
 
-        coordinator.testGroupDelay("Proxy") {}
+        coordinator.testGroupDelay("Proxy")
         advanceUntilIdle()
 
         assertEquals(1, env.reachabilityCalls.get())
@@ -513,7 +507,7 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
 
-        coordinator.testGroupDelay("Proxy") {}
+        coordinator.testGroupDelay("Proxy")
         advanceUntilIdle()
 
         assertEquals(0, env.liveProxiesCalls.get())
@@ -558,7 +552,7 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-        coordinator.testGroupDelay("Proxy") {}
+        coordinator.testGroupDelay("Proxy")
         advanceUntilIdle()
 
         assertEquals(0, env.liveProxiesCalls.get())
@@ -606,7 +600,7 @@ class ProxyDelayCoordinatorTest {
         }
         val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
 
-        coordinator.testGroupDelay("Main") {}
+        coordinator.testGroupDelay("Main")
         advanceUntilIdle()
 
         assertEquals(1, env.reachabilityCalls.get())

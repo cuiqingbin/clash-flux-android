@@ -1,6 +1,7 @@
 package com.clashflux.android.ui.connections
 
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -346,7 +347,12 @@ internal fun lookupAppLabelForUid(pm: PackageManager, uid: Int): String {
     return runCatching {
         val pkgName = pm.getPackagesForUid(uid)?.firstOrNull()
         if (!pkgName.isNullOrBlank()) {
-            val info = pm.getApplicationInfo(pkgName, 0)
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkgName, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkgName, 0)
+            }
             pm.getApplicationLabel(info).toString()
         } else {
             ""

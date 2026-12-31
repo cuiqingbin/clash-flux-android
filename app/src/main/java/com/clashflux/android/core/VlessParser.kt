@@ -256,24 +256,41 @@ object VlessParser {
         return params
     }
 
+    private fun applyAlpnParam(map: MutableMap<String, Any>, rawAlpn: String?) {
+        val alpnRaw = rawAlpn?.takeIf { it.isNotEmpty() } ?: return
+        map["alpn"] = alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun applyTransportOptions(
+        map: MutableMap<String, Any>,
+        type: String,
+        path: String?,
+        wsHost: String?,
+        grpcServiceName: String?
+    ) {
+        if (type.equals("ws", ignoreCase = true)) {
+            val wsMap = linkedMapOf<String, Any>()
+            if (!path.isNullOrEmpty()) wsMap["path"] = path
+            if (!wsHost.isNullOrEmpty()) wsMap["headers"] = linkedMapOf("Host" to wsHost)
+            map["ws-opts"] = wsMap
+        } else if (type.equals("grpc", ignoreCase = true) && !grpcServiceName.isNullOrEmpty()) {
+            map["grpc-opts"] = linkedMapOf("grpc-service-name" to grpcServiceName)
+        }
+    }
+
     private fun applyTransportOptions(
         map: MutableMap<String, Any>,
         type: String,
         queryParams: Map<String, String>,
         fallbackHost: String?
     ) {
-        val path = queryParams["path"]
-        val wsHost = queryParams["host"]?.takeIf { it.isNotEmpty() } ?: fallbackHost
-        val serviceName = queryParams["servicename"] ?: queryParams["service-name"]
-
-        if (type.equals("ws", ignoreCase = true)) {
-            val wsMap = linkedMapOf<String, Any>()
-            if (!path.isNullOrEmpty()) wsMap["path"] = path
-            if (!wsHost.isNullOrEmpty()) wsMap["headers"] = linkedMapOf("Host" to wsHost)
-            map["ws-opts"] = wsMap
-        } else if (type.equals("grpc", ignoreCase = true) && !serviceName.isNullOrEmpty()) {
-            map["grpc-opts"] = linkedMapOf("grpc-service-name" to serviceName)
-        }
+        applyTransportOptions(
+            map = map,
+            type = type,
+            path = queryParams["path"],
+            wsHost = queryParams["host"]?.takeIf { it.isNotEmpty() } ?: fallbackHost,
+            grpcServiceName = queryParams["servicename"] ?: queryParams["service-name"]
+        )
     }
 
     private fun parseVless(uriString: String, index: Int): Map<String, Any>? {
@@ -354,8 +371,7 @@ object VlessParser {
         val parsed = parseStandardUri(uriString, schemePrefix, "Hysteria2 节点 $index") ?: return null
         val q = parsed.queryParams
         val sni = q["sni"] ?: q["peer"] ?: parsed.server
-        val insecure = q["insecure"] == "1" || q["insecure"].equals("true", ignoreCase = true) ||
-            q["allowinsecure"] == "1" || q["allowinsecure"].equals("true", ignoreCase = true)
+        val insecure = isTruthyParam(q["insecure"]) || isTruthyParam(q["allowinsecure"])
 
         val map = linkedMapOf<String, Any>(
             "name" to parsed.remark,
@@ -377,9 +393,7 @@ object VlessParser {
         q["hop-interval"]?.takeIf { it.isNotEmpty() }?.let { rawHop ->
             map["hop-interval"] = rawHop.toIntOrNull() ?: rawHop
         }
-        q["alpn"]?.takeIf { it.isNotEmpty() }?.let { alpnRaw ->
-            map["alpn"] = alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        }
+        applyAlpnParam(map, q["alpn"])
         return map
     }
 
@@ -408,9 +422,7 @@ object VlessParser {
         )
         password?.takeIf { it.isNotEmpty() }?.let { map["password"] = it }
         (q["sni"] ?: q["peer"])?.takeIf { it.isNotEmpty() }?.let { map["sni"] = it }
-        q["alpn"]?.takeIf { it.isNotEmpty() }?.let { alpnRaw ->
-            map["alpn"] = alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        }
+        applyAlpnParam(map, q["alpn"])
         (q["congestion_control"] ?: q["congestion-controller"])?.takeIf { it.isNotEmpty() }?.let {
             map["congestion-controller"] = it
         }
@@ -617,9 +629,9 @@ object VlessParser {
                     else -> pluginOpts[key] = value
                 }
                 "v2ray-plugin" -> when (key) {
-                    "tls" -> pluginOpts["tls"] = value == "1" || value.equals("true", ignoreCase = true)
+                    "tls" -> pluginOpts["tls"] = isTruthyParam(value)
                     "skip-cert-verify", "allowinsecure" ->
-                        pluginOpts["skip-cert-verify"] = value == "1" || value.equals("true", ignoreCase = true)
+                        pluginOpts["skip-cert-verify"] = isTruthyParam(value)
                     else -> pluginOpts[key] = value
                 }
                 else -> pluginOpts[key] = value
@@ -678,14 +690,13 @@ object VlessParser {
                 map["tls"] = true
                 if (sni.isNotEmpty()) map["servername"] = sni
             }
-            if (net.equals("ws", ignoreCase = true)) {
-                val wsMap = linkedMapOf<String, Any>()
-                if (path.isNotEmpty()) wsMap["path"] = path
-                if (host.isNotEmpty()) wsMap["headers"] = linkedMapOf("Host" to host)
-                map["ws-opts"] = wsMap
-            } else if (net.equals("grpc", ignoreCase = true) && path.isNotEmpty()) {
-                map["grpc-opts"] = linkedMapOf("grpc-service-name" to path)
-            }
+            applyTransportOptions(
+                map = map,
+                type = net,
+                path = path,
+                wsHost = host,
+                grpcServiceName = path
+            )
             map
         } catch (_: Exception) {
             null

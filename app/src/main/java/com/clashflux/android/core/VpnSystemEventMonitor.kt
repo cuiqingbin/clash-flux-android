@@ -65,28 +65,13 @@ private class CallbackSystemEventPlatform(
 /**
  * 系统电源/Doze 状态与应用安装变更广播监听组件，负责按需挂起/恢复内核以及防抖同步已安装应用 UID 映射。
  */
-internal class VpnSystemEventMonitor private constructor(
+internal class VpnSystemEventMonitor internal constructor(
     private val serviceScope: CoroutineScope,
     private val platform: SystemEventPlatform,
-    private val suspendCore: (Boolean) -> Unit,
-    private val syncInstalledApps: () -> Unit,
-    private val logWarning: (String) -> Unit
+    private val suspendCore: (Boolean) -> Unit = { suspend -> MihomoCoreManager.suspendCore(suspend) },
+    private val syncInstalledApps: () -> Unit = {},
+    private val logWarning: (String) -> Unit = { message -> Log.w(TAG, message) }
 ) {
-
-    internal constructor(
-        serviceScope: CoroutineScope,
-        platform: SystemEventPlatform,
-        suspendCore: (Boolean) -> Unit = { suspend -> MihomoCoreManager.suspendCore(suspend) },
-        syncInstalledApps: () -> Unit = {},
-        logWarning: (String) -> Unit = { message -> Log.w(TAG, message) },
-        @Suppress("UNUSED_PARAMETER") unusedMarker: Unit = Unit
-    ) : this(
-        serviceScope = serviceScope,
-        platform = platform,
-        suspendCore = suspendCore,
-        syncInstalledApps = syncInstalledApps,
-        logWarning = logWarning
-    )
 
     internal constructor(
         contextProvider: () -> Context,
