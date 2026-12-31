@@ -1,0 +1,56 @@
+# AGENTS.md
+
+本文件为在 `cuiqingbin/clash-flux-android` 仓库中协作的开发者与自动化编码代理提供本地构建、验证命令与工程规范。
+
+## 环境要求
+
+- **JDK**：JDK 21（通过 `JAVA_HOME` 或 `JAVA21_HOME` 指定）
+- **Android SDK**：`compileSdk = 36` / `targetSdk = 36`（通过 `ANDROID_HOME` 或 `local.properties` 中的 `sdk.dir` 指定）
+- **构建工具**：Gradle 9.9.4（通过仓库内 `./gradlew` Wrapper 执行，AGP 9.0.1）
+
+## 与 CI 一致的本地验证命令
+
+`.github/workflows/ci.yml` 定义了 4 GiB JVM 堆参数：
+
+```bash
+CI_GRADLE_JVMARGS="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+```
+
+> 说明：`gradle.properties` 中默认配置为 `-Xmx2048m` 以兼顾轻量本地开发；在本地复现 CI 完整构建或 R8 混淆时，建议显式传入上述 `CI_GRADLE_JVMARGS` 参数。
+
+### 1. Debug 单元测试、AndroidTest 编译与 Lint（对应 `ci` 作业）
+
+```bash
+./gradlew testDebugUnitTest compileDebugAndroidTestKotlin lintDebug --continue \
+  -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+```
+
+产物报告路径：
+- 单元测试报告：`app/build/reports/tests/testDebugUnitTest/`
+- Android Lint 报告：`app/build/reports/lint-results-debug.html`
+
+### 2. Release/R8 冒烟构建与关键 Lint（对应 `release-smoke` 作业）
+
+```bash
+./gradlew :app:assembleRelease :app:lintVitalRelease \
+  -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+```
+
+产物报告路径：
+- Release 关键 Lint 报告：`app/build/reports/lint-results-release.html`
+
+> 说明：在未设置 `RELEASE_REQUIRE_SIGNING=true` 且未配置正式签名凭据时，`app/build.gradle.kts` 会自动回退至 Debug 签名完成 R8 全模式混淆、资源压缩与 `lintVitalRelease` 验证，无需发布密钥。
+
+### 3. `release-smoke` 高风险触发路径
+
+在 `main` 分支 `push` 时 `release-smoke` 无条件运行；在 `pull_request` 中修改以下任意路径时自动触发：
+- 构建与混淆配置：`app/proguard-rules.pro`、`app/build.gradle.kts`、`build.gradle.kts`、`settings.gradle.kts`、`gradle.properties`
+- 依赖与工具链：`gradle/libs.versions.toml`、`gradle/wrapper/**`
+- JNI 与序列化保留范围：`app/src/main/java/com/github/kr328/clash/core/**`、`app/src/main/java/com/clashflux/android/model/**`、`app/src/main/java/com/clashflux/android/core/**`、`app/src/main/jniLibs/**`
+- 清单、资源与工作流：`app/src/main/AndroidManifest.xml`、`app/src/main/res/**`、`.github/workflows/ci.yml`
+
+## 变更与安全护栏
+
+- **Gradle Wrapper**：所有 CI/Release 工作流均启用了 `gradle/actions/wrapper-validation`。升级 Gradle 版本时需执行两轮 `./gradlew wrapper` 并显式保留 `--gradle-distribution-sha256-sum`，确保 `gradle/wrapper/gradle-wrapper.jar` 与 `gradle/wrapper/gradle-wrapper.properties` 一致。
+- **GitHub Actions 固定 SHA**：工作流中引用的所有 Action 均需固定为完整 40 位 commit SHA 并附 `# vX.Y.Z` 注释。
+- **语言规范**：PR 标题、PR 说明、代码审查意见与文档默认使用简体中文，代码标识符、文件路径、Gradle 任务与技术专有名词保持英文。

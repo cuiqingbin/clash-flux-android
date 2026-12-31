@@ -2,7 +2,7 @@ name: Actions Cache Cleanup
 
 on:
   schedule:
-    - cron: '0 3 * * 0'
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -29,17 +29,32 @@ jobs:
           total_mib="$(printf '%s' "$caches_json" | jq '([.[].sizeInBytes] | add // 0) / 1048576 | round')"
           echo "Cleanup start: ${total_count} caches (~${total_mib} MiB)"
 
-          # 1. 删除所有遗留 *-v1-* 与已废弃的 gradle-transforms-v2-* 条目
-          # 2. 对其余 gradle-*-v2-* 条目按前缀分组，仅保留最近访问的 2 个条目
+          # 1. 删除所有遗留 *-v1[-|]*、已废弃的 gradle-transforms-v2-* 与废弃 verify 作业缓存条目
+          # 2. 对其余 gradle-*-v2[-|]* 条目按前缀（管道符键按前缀+平台+作业名）分组，每组仅保留最近访问的 2 个条目
           mapfile -t ids_to_delete < <(
             printf '%s' "$caches_json" | jq -r '
+              def is_obsolete:
+                (.key | test("-v1[-|]"))
+                or (.key | startswith("gradle-transforms-v2-"))
+                or (.key | test("^gradle-home-v2\\|([^|]+\\|)?verify(\\[|$)"));
+              def v2_group:
+                if (.key | test("^gradle-[a-z-]+-v2-")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2)-") | .p)? // null)
+                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+\\[")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+)\\[") | .p)? // null)
+                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[-|]+")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[-|]+)") | .p)? // null)
+                else
+                  null
+                end;
               (
-                [ .[] | select((.key | contains("-v1-")) or (.key | startswith("gradle-transforms-v2-"))) | .id ]
+                [ .[] | select(is_obsolete) | .id ]
               ) + (
                 [ .[]
-                  | select((.key | contains("-v1-") | not) and (.key | startswith("gradle-transforms-v2-") | not))
-                  | select(.key | test("^gradle-[a-z-]+-v2-"))
-                  | . + { prefix: (.key | capture("^(?<p>gradle-[a-z-]+-v2)-").p) }
+                  | select(is_obsolete | not)
+                  | select(.key | test("^gradle-[a-z-]+-v2[-|]"))
+                  | . + { prefix: v2_group }
+                  | select(.prefix != null)
                 ]
                 | group_by(.prefix)
                 | map(sort_by(.lastAccessedAt // .createdAt) | reverse | .[2:] | .[].id)

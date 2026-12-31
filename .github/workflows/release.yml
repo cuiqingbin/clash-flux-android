@@ -22,7 +22,44 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CI_GRADLE_JVMARGS: -Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
+
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-cleanup: on-success
+          cache-read-only: true
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          gradle-home-cache-excludes: |
+            caches/transforms-*
+            caches/*/transforms
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests and Lint
+        run: ./gradlew testDebugUnitTest lintDebug -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}"
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -35,6 +72,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-tags: true
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Resolve Release Version
         env:
@@ -97,9 +137,6 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run unit tests and Lint
-        run: ./gradlew testDebugUnitTest lintDebug
-
       - name: Validate and Decode Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -133,7 +170,7 @@ jobs:
           if [ -n "${RELEASE_VERSION_CODE:-}" ]; then
             gradle_args+=("-PreleaseVersionCode=${RELEASE_VERSION_CODE}")
           fi
-          ./gradlew assembleRelease -x lintVitalRelease "${gradle_args[@]}"
+          ./gradlew assembleRelease -x lintVitalRelease -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}" "${gradle_args[@]}"
 
       - name: Remove Temporary Release Keystore
         if: always()
@@ -209,7 +246,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [verify, build]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
