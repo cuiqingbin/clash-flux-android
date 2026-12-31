@@ -94,7 +94,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: 0
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
@@ -118,7 +118,12 @@ jobs:
             exit 0
           fi
 
-          mapfile -t changed_files < <(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")
+          if ! diff_output="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"; then
+            echo "git diff failed; running release-smoke defensively."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t changed_files <<< "$diff_output"
           matched="false"
           for file in "${changed_files[@]}"; do
             case "$file" in
