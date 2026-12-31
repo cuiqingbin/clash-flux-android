@@ -22,6 +22,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1469,6 +1470,46 @@ class MainCoordinatorTest {
         geoGate.complete(true)
         runCurrent()
         assertFalse(coordinator.isUpdatingGeo.value)
+
+        // Concurrent addProfile / importLocalProfile while addProfile is in-flight
+        val remoteAddGate = CompletableDeferred<Unit>()
+        profileStore.addGate = remoteAddGate
+        val firstRemoteAdd = async { coordinator.addProfile("RemoteA", "https://example.com/a.yaml") }
+        runCurrent()
+        assertTrue(coordinator.isAddingProfile.value)
+        assertEquals(1, profileStore.addCalls)
+
+        val rejectedRemote = coordinator.addProfile("RemoteB", "https://example.com/b.yaml")
+        val rejectedLocal = coordinator.importLocalProfile("LocalA", sampleYaml)
+        assertTrue(rejectedRemote.isFailure)
+        assertTrue(rejectedLocal.isFailure)
+        assertTrue(rejectedRemote.exceptionOrNull()?.message?.contains("正在导入配置") == true)
+        assertTrue(rejectedLocal.exceptionOrNull()?.message?.contains("正在导入配置") == true)
+        assertEquals(1, profileStore.addCalls)
+
+        remoteAddGate.complete(Unit)
+        runCurrent()
+        assertTrue(firstRemoteAdd.await().isSuccess)
+        assertFalse(coordinator.isAddingProfile.value)
+
+        // Concurrent addProfile / importLocalProfile while importLocalProfile is in-flight
+        val localAddGate = CompletableDeferred<Unit>()
+        profileStore.addGate = localAddGate
+        val firstLocalImport = async { coordinator.importLocalProfile("LocalB", sampleYaml) }
+        runCurrent()
+        assertTrue(coordinator.isAddingProfile.value)
+        assertEquals(2, profileStore.addCalls)
+
+        val rejectedRemoteDuringLocal = coordinator.addProfile("RemoteC", "https://example.com/c.yaml")
+        val rejectedLocalDuringLocal = coordinator.importLocalProfile("LocalC", sampleYaml)
+        assertTrue(rejectedRemoteDuringLocal.isFailure)
+        assertTrue(rejectedLocalDuringLocal.isFailure)
+        assertEquals(2, profileStore.addCalls)
+
+        localAddGate.complete(Unit)
+        runCurrent()
+        assertTrue(firstLocalImport.await().isSuccess)
+        assertFalse(coordinator.isAddingProfile.value)
     }
 
     @Test
@@ -1905,6 +1946,8 @@ class MainCoordinatorTest {
         var nextWriteYamlFailure: Throwable? = null
         var nextYaml: String = ""
         var yamlByIdWriter: ((String, String) -> Unit)? = null
+        var addGate: CompletableDeferred<Unit>? = null
+        var addCalls = 0
         var updateGate: CompletableDeferred<Unit>? = null
         val selectGates = mutableMapOf<String, CompletableDeferred<Unit>>()
         val updatedIds = mutableListOf<String>()
@@ -1928,6 +1971,8 @@ class MainCoordinatorTest {
         }
 
         override suspend fun addProfile(nameInput: String, rawInput: String): Result<Pair<List<Profile>, Profile>> {
+            addCalls++
+            addGate?.await()
             nextAddFailure?.let { return Result.failure(it) }
             val id = UUID.randomUUID().toString()
             val path = "/fake/$id.yaml"
