@@ -47,6 +47,93 @@ internal class ProbeClientCache<K : Any>(
     }
 }
 
+internal suspend fun executeDirectHttpDelayProbe(
+    client: OkHttpClient,
+    url: String = MihomoControllerClient.DEFAULT_TEST_URL,
+    nowMs: () -> Long = { System.currentTimeMillis() }
+): Int {
+    return try {
+        val start = nowMs()
+        val req = Request.Builder()
+            .url(url)
+            .head()
+            .build()
+        client.newCall(req).awaitResponse().use { resp ->
+            if (resp.isSuccessful || resp.code == 204) {
+                (nowMs() - start).toInt().coerceAtLeast(1)
+            } else {
+                -1
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        -1
+    }
+}
+
+internal fun resolveTcpProbeAddress(
+    target: String,
+    hasUnderlyingNetwork: Boolean,
+    underlyingLookup: (String) -> Array<InetAddress>?,
+    fallbackLookup: (String) -> InetAddress = { InetAddress.getByName(it) }
+): InetAddress {
+    return if (hasUnderlyingNetwork) {
+        underlyingLookup(target)?.firstOrNull()
+            ?: throw UnknownHostException("Unable to resolve $target on underlying network")
+    } else {
+        fallbackLookup(target)
+    }
+}
+
+internal suspend fun executeTcpConnectDelayProbe(
+    host: String,
+    port: Int,
+    hasUnderlyingNetwork: Boolean,
+    underlyingLookup: (String) -> Array<InetAddress>?,
+    fallbackLookup: (String) -> InetAddress = { InetAddress.getByName(it) },
+    socketFactory: () -> Socket = { Socket() },
+    timeoutMs: Int = 3000,
+    nowMs: () -> Long = { System.currentTimeMillis() }
+): Int {
+    return NetworkClients.measureTcpConnect(
+        host = host,
+        port = port,
+        timeoutMs = timeoutMs,
+        nowMs = nowMs,
+        resolver = { target ->
+            resolveTcpProbeAddress(
+                target = target,
+                hasUnderlyingNetwork = hasUnderlyingNetwork,
+                underlyingLookup = underlyingLookup,
+                fallbackLookup = fallbackLookup
+            )
+        },
+        socketFactory = socketFactory
+    )
+}
+
+internal suspend fun executeNativeHealthCheck(
+    groupName: String,
+    triggerHealthCheck: (CompletableDeferred<Unit>, String) -> Unit,
+    queryGroupJson: (String) -> String,
+    timeoutMs: Long = 4500L
+): Map<String, Int> {
+    val result = mutableMapOf<String, Int>()
+    try {
+        val deferred = CompletableDeferred<Unit>()
+        triggerHealthCheck(deferred, groupName)
+        withTimeoutOrNull(timeoutMs) { deferred.await() }
+        val snapshot = YamlProxyGroupParser.parseBridgeGroupSnapshot(queryGroupJson(groupName))
+        if (snapshot != null) {
+            result.putAll(snapshot.delays)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {}
+    return result
+}
+
 /**
  * Android 平台上的 [MainRuntimeEnvironment] 实现，将 VPN 服务、Mihomo 内核、
  * REST Controller、底层网络探针与 Toast 反馈从 [MainViewModel] 中剥离。
@@ -130,59 +217,25 @@ internal class AndroidMainRuntimeEnvironment(
     override suspend fun testControllerProxyDelay(proxyName: String) =
         MihomoControllerClient.testProxyDelayResult(proxyName)
 
-    override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> {
-        val result = mutableMapOf<String, Int>()
-        try {
-            val deferred = CompletableDeferred<Unit>()
-            Bridge.nativeHealthCheck(deferred, groupName)
-            withTimeoutOrNull(4500) { deferred.await() }
-            val snapshot = YamlProxyGroupParser.parseBridgeGroupSnapshot(
-                Bridge.nativeQueryGroup(groupName, "default")
-            )
-            if (snapshot != null) {
-                result.putAll(snapshot.delays)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {}
-        return result
-    }
+    override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> =
+        executeNativeHealthCheck(
+            groupName = groupName,
+            triggerHealthCheck = { deferred, group -> Bridge.nativeHealthCheck(deferred, group) },
+            queryGroupJson = { group -> Bridge.nativeQueryGroup(group, "default") }
+        )
 
-    override suspend fun measureDirectHttpDelay(): Int {
-        return try {
-            val start = System.currentTimeMillis()
-            val req = Request.Builder()
-                .url(MihomoControllerClient.DEFAULT_TEST_URL)
-                .head()
-                .build()
-            val client = probeClientCache.resolve(ClashVpnService.currentUnderlyingNetwork)
-            client.newCall(req).awaitResponse().use { resp ->
-                if (resp.isSuccessful || resp.code == 204) {
-                    (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-                } else {
-                    -1
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            -1
-        }
-    }
+    override suspend fun measureDirectHttpDelay(): Int =
+        executeDirectHttpDelayProbe(
+            client = probeClientCache.resolve(ClashVpnService.currentUnderlyingNetwork)
+        )
 
     override suspend fun measureTcpConnectDelay(host: String, port: Int): Int {
         val underlying = ClashVpnService.currentUnderlyingNetwork
-        return NetworkClients.measureTcpConnect(
+        return executeTcpConnectDelayProbe(
             host = host,
             port = port,
-            resolver = { target ->
-                underlying?.getAllByName(target)?.firstOrNull()
-                    ?: if (underlying == null) {
-                        InetAddress.getByName(target)
-                    } else {
-                        throw UnknownHostException("Unable to resolve $target on underlying network")
-                    }
-            },
+            hasUnderlyingNetwork = underlying != null,
+            underlyingLookup = { target -> underlying?.getAllByName(target) },
             socketFactory = { underlying?.socketFactory?.createSocket() ?: Socket() }
         )
     }
