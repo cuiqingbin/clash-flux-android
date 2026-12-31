@@ -5,30 +5,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,26 +26,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
 import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
 import com.clashflux.android.theme.ClashFluxTheme
-import com.clashflux.android.ui.components.ContextMenuItem
 import com.clashflux.android.ui.components.LiveProgressIndicator
-import com.clashflux.android.ui.components.ResponsiveHeaderRow
-import com.clashflux.android.ui.components.ScrollableActionSheet
-import com.clashflux.android.ui.components.copyToClipboard
-import com.clashflux.android.ui.components.semanticHeading
 import kotlinx.coroutines.launch
-import androidx.compose.ui.res.painterResource
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilesScreen(
     profiles: List<Profile>,
@@ -86,23 +66,14 @@ fun ProfilesScreen(
     val scope = rememberCoroutineScope()
 
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
-
-    var menuProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editInfoProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editFileProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editRulesProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editProxiesProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var profileToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var profileToRestoreId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeDialog by rememberSaveable(stateSaver = ProfileDialogStateSaver) {
+        mutableStateOf<ProfileDialogState?>(null)
+    }
     var pendingExportProfileId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val menuProfile = remember(profiles, menuProfileId) { profiles.findById(menuProfileId) }
-    val editInfoProfile = remember(profiles, editInfoProfileId) { profiles.findById(editInfoProfileId) }
-    val editFileProfile = remember(profiles, editFileProfileId) { profiles.findById(editFileProfileId) }
-    val editRulesProfile = remember(profiles, editRulesProfileId) { profiles.findById(editRulesProfileId) }
-    val editProxiesProfile = remember(profiles, editProxiesProfileId) { profiles.findById(editProxiesProfileId) }
-    val profileToDelete = remember(profiles, profileToDeleteId) { profiles.findById(profileToDeleteId) }
-    val profileToRestore = remember(profiles, profileToRestoreId) { profiles.findById(profileToRestoreId) }
+    val activeDialogProfile = remember(profiles, activeDialog) {
+        profiles.findById(activeDialog?.profileId)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-yaml")
@@ -151,43 +122,10 @@ fun ProfilesScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                ResponsiveHeaderRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    stackThreshold = 320.dp,
-                    leading = {
-                        Column {
-                            Text(
-                                text = "配置订阅",
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.semanticHeading()
-                            )
-                            Text(
-                                text = "长按配置卡片或点击「⋮」唤出编辑菜单",
-                                fontSize = 12.sp,
-                                color = ClashFluxTheme.colors.mutedText
-                            )
-                        }
-                    },
-                    trailing = {
-                        if (hasRemoteProfiles) {
-                            OutlinedButton(
-                                onClick = onUpdateAllProfiles,
-                                enabled = busyProfileIds.isEmpty(),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_sync),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("更新全部", fontSize = 12.sp)
-                            }
-                        }
-                    }
+                ProfilesScreenHeader(
+                    hasRemoteProfiles = hasRemoteProfiles,
+                    isUpdateAllEnabled = busyProfileIds.isEmpty(),
+                    onUpdateAllProfiles = onUpdateAllProfiles
                 )
             }
 
@@ -213,8 +151,8 @@ fun ProfilesScreen(
                         isUpdating = profile.id in busyProfileIds,
                         onSelect = { onSelectProfile(profile.id) },
                         onUpdate = { onUpdateProfile(profile.id) },
-                        onDelete = { profileToDeleteId = profile.id },
-                        onShowMenu = { menuProfileId = profile.id }
+                        onDelete = { activeDialog = ProfileDialogState.DeleteConfirm(profile.id) },
+                        onShowMenu = { activeDialog = ProfileDialogState.ActionMenu(profile.id) }
                     )
                 }
             }
@@ -268,303 +206,80 @@ fun ProfilesScreen(
             )
         }
 
-        profileToRestore?.let { restoreTarget ->
-            var isRestoringBackup by remember(restoreTarget.id) { mutableStateOf(false) }
-            AlertDialog(
-                onDismissRequest = { if (!isRestoringBackup) profileToRestoreId = null },
-                properties = DialogProperties(
-                    dismissOnBackPress = !isRestoringBackup,
-                    dismissOnClickOutside = !isRestoringBackup
-                ),
-                title = { Text("恢复上次备份", fontWeight = FontWeight.Bold) },
-                text = { Text("确定要将「${restoreTarget.name}」回滚到上一次修改/更新前的 YAML 备份吗？") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (isRestoringBackup) return@Button
-                            isRestoringBackup = true
-                            scope.launch {
-                                try {
-                                    onRestoreProfileBackup(restoreTarget.id)
-                                } finally {
-                                    isRestoringBackup = false
-                                    profileToRestoreId = null
-                                }
-                            }
-                        },
-                        enabled = !isRestoringBackup,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        if (isRestoringBackup) {
-                            LiveProgressIndicator(
-                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("恢复中...")
-                        } else {
-                            Text("确认恢复")
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { profileToRestoreId = null },
-                        enabled = !isRestoringBackup
-                    ) {
-                        Text("取消")
-                    }
+        val currentDialog = activeDialog
+        val targetProfile = activeDialogProfile
+        if (currentDialog != null && targetProfile != null) {
+            when (currentDialog) {
+                is ProfileDialogState.RestoreConfirm -> {
+                    ProfileRestoreBackupDialog(
+                        profile = targetProfile,
+                        onDismiss = { activeDialog = null },
+                        onRestoreProfileBackup = onRestoreProfileBackup
+                    )
                 }
-            )
-        }
 
-        if (profileToDelete != null) {
-            AlertDialog(
-                onDismissRequest = { profileToDeleteId = null },
-                title = { Text("删除配置", fontWeight = FontWeight.Bold) },
-                text = { Text("确定要删除配置「${profileToDelete.name}」吗？此操作无法撤销。") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            onDeleteProfile(profileToDelete.id)
-                            profileToDeleteId = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        )
-                    ) {
-                        Text("删除")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { profileToDeleteId = null }) {
-                        Text("取消")
-                    }
+                is ProfileDialogState.DeleteConfirm -> {
+                    ProfileDeleteConfirmDialog(
+                        profile = targetProfile,
+                        onDismiss = { activeDialog = null },
+                        onConfirmDelete = { onDeleteProfile(targetProfile.id) }
+                    )
                 }
-            )
-        }
 
-        if (menuProfile != null) {
-            val targetProfile = menuProfile
-            ScrollableActionSheet(
-                onDismissRequest = { menuProfileId = null },
-                title = targetProfile.name,
-                subtitle = if (targetProfile.isSelected) "当前正在使用" else "配置管理",
-                titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                subtitleStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                subtitleColor = if (targetProfile.isSelected) ClashFluxTheme.colors.success else ClashFluxTheme.colors.mutedText,
-                paneTitle = targetProfile.name,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                contentSpacing = 0.dp
-            ) {
-                if (!targetProfile.isSelected) {
-                    ContextMenuItem(
-                        icon = R.drawable.ic_check_circle,
-                        title = "使用",
-                        subtitle = "切换至此订阅配置并应用",
-                        tint = ClashFluxTheme.colors.success,
-                        onClick = {
-                            onSelectProfile(targetProfile.id)
-                            menuProfileId = null
+                is ProfileDialogState.ActionMenu -> {
+                    ProfileActionMenuSheet(
+                        profile = targetProfile,
+                        isBusy = targetProfile.id in busyProfileIds,
+                        hasProfileBackup = hasProfileBackup,
+                        onDismiss = { activeDialog = null },
+                        onSelectProfile = { onSelectProfile(targetProfile.id) },
+                        onOpenDialog = { nextDialog -> activeDialog = nextDialog },
+                        onUpdateProfile = { onUpdateProfile(targetProfile.id) },
+                        onExportProfile = { exportingProfile ->
+                            pendingExportProfileId = exportingProfile.id
+                            val safeName = exportingProfile.name
+                                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                .ifBlank { "clash-profile" }
+                            activeDialog = null
+                            exportLauncher.launch("$safeName.yaml")
                         }
                     )
                 }
 
-                ContextMenuItem(
-                    icon = R.drawable.ic_edit,
-                    title = "编辑信息",
-                    subtitle = "修改订阅名称和链接地址",
-                    onClick = {
-                        editInfoProfileId = targetProfile.id
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_description,
-                    title = "编辑文件",
-                    subtitle = "直接编辑 YAML 原始配置文件",
-                    onClick = {
-                        editFileProfileId = targetProfile.id
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_alt_route,
-                    title = "编辑规则",
-                    subtitle = "图形化添加前置/后置规则、过滤分流策略",
-                    onClick = {
-                        editRulesProfileId = targetProfile.id
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_dns,
-                    title = "编辑节点",
-                    subtitle = "查看、添加或修改配置文件中的代理节点",
-                    onClick = {
-                        editProxiesProfileId = targetProfile.id
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_content_copy,
-                    title = "复制链接",
-                    subtitle = "复制此配置的订阅或节点 URL",
-                    onClick = {
-                        copyToClipboard(
-                            context,
-                            "profile_url",
-                            targetProfile.url,
-                            "已复制订阅链接至剪贴板",
-                            isSensitive = true
-                        )
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_refresh,
-                    title = "更新订阅",
-                    subtitle = "从远端重新拉取节点和规则",
-                    enabled = targetProfile.id !in busyProfileIds,
-                    onClick = {
-                        onUpdateProfile(targetProfile.id)
-                        menuProfileId = null
-                    }
-                )
-
-                ContextMenuItem(
-                    icon = R.drawable.ic_save_alt,
-                    title = "导出 YAML",
-                    subtitle = "保存当前配置文件到本地存储或网盘",
-                    onClick = {
-                        pendingExportProfileId = targetProfile.id
-                        val safeName = targetProfile.name
-                            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                            .ifBlank { "clash-profile" }
-                        menuProfileId = null
-                        exportLauncher.launch("$safeName.yaml")
-                    }
-                )
-
-                var hasBackup by remember(targetProfile.id) { mutableStateOf(false) }
-                LaunchedEffect(targetProfile.id) {
-                    hasBackup = hasProfileBackup(targetProfile.id)
-                }
-                if (hasBackup) {
-                    ContextMenuItem(
-                        icon = R.drawable.ic_history,
-                        title = "恢复上次备份",
-                        subtitle = "一键回滚至上次编辑或更新前的配置版本",
-                        tint = ClashFluxTheme.colors.warning,
-                        onClick = {
-                            profileToRestoreId = targetProfile.id
-                            menuProfileId = null
-                        }
+                is ProfileDialogState.EditInfo -> {
+                    ProfileEditInfoHost(
+                        profile = targetProfile,
+                        onDismiss = { activeDialog = null },
+                        onEditProfileInfo = onEditProfileInfo
                     )
                 }
 
-                val isBusy = targetProfile.id in busyProfileIds
-                ContextMenuItem(
-                    icon = R.drawable.ic_delete_outline,
-                    title = "删除",
-                    subtitle = if (isBusy) "配置正在更新中，暂不可删除" else "移除此配置及其本地文件",
-                    tint = MaterialTheme.colorScheme.error,
-                    enabled = !isBusy,
-                    onClick = {
-                        profileToDeleteId = targetProfile.id
-                        menuProfileId = null
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-        }
-
-        if (editInfoProfile != null) {
-            val p = editInfoProfile
-            EditProfileInfoDialog(
-                initialName = p.name,
-                initialUrl = p.url,
-                onDismiss = { editInfoProfileId = null },
-                onSave = { newName, newUrl ->
-                    onEditProfileInfo(p.id, newName, newUrl)
-                    editInfoProfileId = null
+                is ProfileDialogState.EditFile -> {
+                    ProfileEditFileHost(
+                        profile = targetProfile,
+                        loadProfileYaml = loadProfileYaml,
+                        onSaveProfileYaml = onSaveProfileYaml,
+                        onDismiss = { activeDialog = null }
+                    )
                 }
-            )
-        }
 
-        editFileProfile?.let { p ->
-            ProfileAsyncEditorHost(
-                loadKey = "file:${p.id}",
-                loadData = { loadProfileYaml(p.id) },
-                onDismiss = { editFileProfileId = null },
-                onSave = { updatedContent -> onSaveProfileYaml(p.id, updatedContent) },
-                successMessage = "配置文件已保存",
-                failureMessage = "配置文件保存失败",
-                loadingMessage = "正在读取配置文件..."
-            ) { initialContent, isSaving, saveError, handleDismiss, handleSave ->
-                EditProfileFileDialog(
-                    profileName = p.name,
-                    initialContent = initialContent,
-                    isSaving = isSaving,
-                    saveError = saveError,
-                    onDismiss = handleDismiss,
-                    onSave = handleSave
-                )
-            }
-        }
+                is ProfileDialogState.EditRules -> {
+                    ProfileEditRulesHost(
+                        profile = targetProfile,
+                        loadProfileRulesData = loadProfileRulesData,
+                        onSaveProfileRules = onSaveProfileRules,
+                        onDismiss = { activeDialog = null }
+                    )
+                }
 
-        editRulesProfile?.let { p ->
-            ProfileAsyncEditorHost(
-                loadKey = "rules:${p.id}",
-                loadData = { loadProfileRulesData(p.id) },
-                onDismiss = { editRulesProfileId = null },
-                onSave = { updatedRules -> onSaveProfileRules(p.id, updatedRules) },
-                successMessage = "分流规则已更新并生效",
-                failureMessage = "分流规则保存失败",
-                loadingMessage = "正在解析分流规则..."
-            ) { (initialRules, policies), isSaving, saveError, handleDismiss, handleSave ->
-                EditRulesDialog(
-                    profileName = p.name,
-                    initialRules = initialRules,
-                    availablePolicies = policies,
-                    isSaving = isSaving,
-                    saveError = saveError,
-                    onDismiss = handleDismiss,
-                    onSave = handleSave
-                )
-            }
-        }
-
-        editProxiesProfile?.let { p ->
-            ProfileAsyncEditorHost(
-                loadKey = "proxies:${p.id}",
-                loadData = { loadProfileProxies(p.id) },
-                onDismiss = { editProxiesProfileId = null },
-                onSave = { updatedProxies -> onSaveProfileProxies(p.id, updatedProxies) },
-                successMessage = "节点列表已保存并生效",
-                failureMessage = "节点列表保存失败",
-                loadingMessage = "正在解析节点列表..."
-            ) { initialProxies, isSaving, saveError, handleDismiss, handleSave ->
-                EditProxiesDialog(
-                    profileName = p.name,
-                    initialProxies = initialProxies,
-                    isSaving = isSaving,
-                    saveError = saveError,
-                    onDismiss = handleDismiss,
-                    onSave = handleSave
-                )
+                is ProfileDialogState.EditProxies -> {
+                    ProfileEditProxiesHost(
+                        profile = targetProfile,
+                        loadProfileProxies = loadProfileProxies,
+                        onSaveProfileProxies = onSaveProfileProxies,
+                        onDismiss = { activeDialog = null }
+                    )
+                }
             }
         }
     }
