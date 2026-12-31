@@ -284,4 +284,99 @@ class VlessParserTest {
         assertTrue(VlessParser.isClashYaml(clashYamlWithEmbeddedNodeScheme))
         assertFalse(VlessParser.isNodeUri(clashYamlWithEmbeddedNodeScheme))
     }
+
+    @Test
+    fun `parses credentials containing literal at signs across supported schemes`() {
+        val socksFullB64 =
+            Base64.getEncoder().encodeToString("bob@corp:sec@ret@socks-b64.example.com:1081".toByteArray(StandardCharsets.UTF_8))
+        val ssFullB64 =
+            Base64.getEncoder().encodeToString("chacha20-ietf-poly1305:b64@pass@ss-b64.example.com:8389".toByteArray(StandardCharsets.UTF_8))
+        val subText =
+            listOf(
+                "vless://user@uuid@vless.example.com:443?security=tls&sni=vless.sni#VlessAt",
+                "trojan://user@p@ss@trojan.example.com:443#TrojanAt",
+                "hy2://hy@pass@hy2.example.com:443#Hy2At",
+                "tuic://11111111-2222-3333-4444-555555555555:tuic@pass@tuic.example.com:8443#TuicAt",
+                "wireguard://priv@key=@wg.example.com:51820?publickey=pubKey456=#WgAt",
+                "socks5://alice@corp:p@ss@socks.example.com:1080#SocksPlainAt",
+                "socks5://$socksFullB64#SocksB64At",
+                "ss://aes-256-gcm:ss@p@ss@ss.example.com:8388#SsPlainAt",
+                "ss://$ssFullB64#SsB64At",
+            ).joinToString("\n")
+
+        val yamlText = VlessParser.parseToClashYaml(subText)
+        val proxies = ClashConfigEditor.extractProxies(yamlText)
+        assertEquals(9, proxies.size)
+
+        assertEquals("user@uuid", proxies[0]["uuid"])
+        assertEquals("vless.example.com", proxies[0]["server"])
+
+        assertEquals("user@p@ss", proxies[1]["password"])
+        assertEquals("trojan.example.com", proxies[1]["server"])
+
+        assertEquals("hy@pass", proxies[2]["password"])
+        assertEquals("hy2.example.com", proxies[2]["server"])
+
+        assertEquals("11111111-2222-3333-4444-555555555555", proxies[3]["uuid"])
+        assertEquals("tuic@pass", proxies[3]["password"])
+        assertEquals("tuic.example.com", proxies[3]["server"])
+
+        assertEquals("priv@key=", proxies[4]["private-key"])
+        assertEquals("wg.example.com", proxies[4]["server"])
+
+        assertEquals("alice@corp", proxies[5]["username"])
+        assertEquals("p@ss", proxies[5]["password"])
+        assertEquals("socks.example.com", proxies[5]["server"])
+
+        assertEquals("bob@corp", proxies[6]["username"])
+        assertEquals("sec@ret", proxies[6]["password"])
+        assertEquals("socks-b64.example.com", proxies[6]["server"])
+        assertEquals(1081, proxies[6]["port"])
+
+        assertEquals("aes-256-gcm", proxies[7]["cipher"])
+        assertEquals("ss@p@ss", proxies[7]["password"])
+        assertEquals("ss.example.com", proxies[7]["server"])
+
+        assertEquals("chacha20-ietf-poly1305", proxies[8]["cipher"])
+        assertEquals("b64@pass", proxies[8]["password"])
+        assertEquals("ss-b64.example.com", proxies[8]["server"])
+        assertEquals(8389, proxies[8]["port"])
+    }
+
+    @Test
+    fun `deduplicates colliding pre-numbered proxy names across mixed orderings`() {
+        val orderA =
+            listOf(
+                "trojan://p1@a.example.com:443#HK",
+                "trojan://p2@b.example.com:443#HK%20(2)",
+                "trojan://p3@c.example.com:443#HK",
+            ).joinToString("\n")
+        val yamlA = VlessParser.parseToClashYaml(orderA)
+        val namesA = ClashConfigEditor.extractProxies(yamlA).map { it["name"] }
+        assertEquals(listOf("HK", "HK (2)", "HK (3)"), namesA)
+        assertEquals(namesA.size, namesA.toSet().size)
+
+        val rootA = Yaml().load<Map<String, Any>>(yamlA)
+        val groupsA = rootA["proxy-groups"] as List<*>
+        val autoGroupA = groupsA[1] as Map<*, *>
+        assertEquals(namesA, autoGroupA["proxies"])
+
+        val orderB =
+            listOf(
+                "trojan://p1@a.example.com:443#HK",
+                "trojan://p2@b.example.com:443#HK",
+                "trojan://p3@c.example.com:443#HK%20(2)",
+            ).joinToString("\n")
+        val yamlB = VlessParser.parseToClashYaml(orderB)
+        val namesB = ClashConfigEditor.extractProxies(yamlB).map { it["name"] }
+        assertEquals(listOf("HK", "HK (2)", "HK (2) (2)"), namesB)
+        assertEquals(namesB.size, namesB.toSet().size)
+
+        val rootB = Yaml().load<Map<String, Any>>(yamlB)
+        val groupsB = rootB["proxy-groups"] as List<*>
+        val selectGroupB = groupsB[0] as Map<*, *>
+        val autoGroupB = groupsB[1] as Map<*, *>
+        assertEquals(namesB, autoGroupB["proxies"])
+        assertEquals(namesB + listOf("⚡ 自动选择", "DIRECT"), selectGroupB["proxies"])
+    }
 }
