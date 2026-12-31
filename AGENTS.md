@@ -43,7 +43,7 @@ CI_GRADLE_JVMARGS="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 ```
 
 产物报告路径：
-- Release 关键 Lint 报告：`app/build/reports/lint-results-release.html`
+- Release 关键 Lint 报告：`app/build/reports/lint-results-release*.html`（当 `:app:lintVitalRelease` 未检出致命问题时，AGP 可能不生成 HTML 报告，工作流已配置 `if-no-files-found: ignore`）
 
 > 说明：在未设置 `RELEASE_REQUIRE_SIGNING=true` 且未配置正式签名凭据时，`app/build.gradle.kts` 会自动回退至 Debug 签名完成 R8 全模式混淆、资源压缩与 `lintVitalRelease` 验证，无需发布密钥。
 
@@ -59,6 +59,6 @@ CI_GRADLE_JVMARGS="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 
 - **代码格式门禁（Spotless + ktlint）**：根目录 `.editorconfig` 与 `gradle.properties` 中的 `kotlin.code.style=official` 对齐（4 空格缩进、UTF-8、LF、去除行尾空格、禁用通配符导入、兼容 `@Composable` PascalCase 函数命名）。提交前请运行 `./gradlew spotlessApply` 并确保 `./gradlew spotlessCheck` 在开启 Configuration Cache 模式下通过。
 - **严格警告门禁（零警告策略）**：`app/build.gradle.kts` 已启用 Kotlin 编译器 `allWarningsAsErrors = true` 与 Android Lint `warningsAsErrors = true`（仅对 `GradleDependency`、`NewerVersionAvailable`、`AndroidGradlePluginVersion`、`OldTargetApi`、`ChromeOsAbiSupport` 等外部版本提示或已知平台架构约束配置 `disable`）。所有代码、资源与 API 兼容性警告均会阻断构建，禁止通过全局关闭警告或宽泛 `@Suppress` 绕过检查。
-- **Gradle Wrapper**：所有 CI/Release 工作流均启用了 `gradle/actions/wrapper-validation`。升级 Gradle 版本时需执行两轮 `./gradlew wrapper` 并显式保留 `--gradle-distribution-sha256-sum`，确保 `gradle/wrapper/gradle-wrapper.jar` 与 `gradle/wrapper/gradle-wrapper.properties` 一致。
+- **Gradle Wrapper**：所有 CI/Release 工作流均通过 `gradle/actions/setup-gradle` 的 `validate-wrappers: true` 统一执行 Wrapper 校验。升级 Gradle 版本时需执行两轮 `./gradlew wrapper` 并显式保留 `--gradle-distribution-sha256-sum`，确保 `gradle/wrapper/gradle-wrapper.jar` 与 `gradle/wrapper/gradle-wrapper.properties` 一致。
 - **GitHub Actions 固定 SHA**：工作流中引用的所有 Action 均需固定为完整 40 位 commit SHA 并附 `# vX.Y.Z` 注释。
 - **语言规范**：PR 标题、PR 说明、代码审查意见与文档默认使用简体中文，代码标识符、文件路径、Gradle 任务与技术专有名词保持英文。

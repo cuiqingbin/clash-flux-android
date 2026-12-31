@@ -29,24 +29,57 @@ jobs:
           total_mib="$(printf '%s' "$caches_json" | jq '([.[].sizeInBytes] | add // 0) / 1048576 | round')"
           echo "Cleanup start: ${total_count} caches (~${total_mib} MiB)"
 
-          # 1. 删除所有遗留 *-v1[-|]*、已废弃的 gradle-transforms-v2-* 与废弃 verify 作业缓存条目
-          # 2. 对其余 gradle-*-v2[-|]* 条目按前缀（管道符键按前缀+平台+作业名）分组，每组仅保留最近访问的 2 个条目
+          print_prefix_summary() {
+            local json_payload="$1"
+            echo "剩余缓存按前缀汇总："
+            printf '%s' "$json_payload" | jq -r '
+              def cache_prefix:
+                if (.key | test("^gradle-[a-z-]+-v2-")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2)-") | .p)? // "other")
+                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+\\[")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+)\\[") | .p)? // "other")
+                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^|\\[]+")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^|\\[]+)") | .p)? // "other")
+                else
+                  "other"
+                end;
+              if length == 0 then
+                "  (none)"
+              else
+                map(. + { prefix: cache_prefix })
+                | group_by(.prefix)
+                | map({
+                    prefix: .[0].prefix,
+                    count: length,
+                    mib: (([.[].sizeInBytes] | add // 0) / 1048576 | round)
+                  })
+                | sort_by(-.mib, .prefix)
+                | .[]
+                | "  - \(.prefix): \(.count) caches (~\(.mib) MiB)"
+              end
+            '
+          }
+
+          # 1. 删除所有遗留 *-v1[-|]*、已废弃的 gradle-transforms-v2-*，以及不在活跃作业白名单（ci、release-smoke，需与 ci.yml 活跃作业保持一致）内的 gradle-home-v2|* 缓存条目
+          # 2. 对其余 gradle-*-v2[-|]* 条目按前缀（管道符键按前缀+平台+作业名）分组：大体积 gradle-dependencies-v2 仅保留最近访问的 1 个条目，其余分组保留最近访问的 2 个条目
           mapfile -t ids_to_delete < <(
             printf '%s' "$caches_json" | jq -r '
               def is_obsolete:
                 (.key | test("-v1[-|]"))
                 or (.key | startswith("gradle-transforms-v2-"))
-                or (.key | test("^gradle-home-v2\\|([^|]+\\|)?verify(\\[|$)"));
+                or ((.key | startswith("gradle-home-v2|")) and ((.key | test("^gradle-home-v2\\|([^|]+\\|)?(ci|release-smoke)(\\[|$)")) | not));
               def v2_group:
                 if (.key | test("^gradle-[a-z-]+-v2-")) then
                   ((.key | capture("^(?<p>gradle-[a-z-]+-v2)-") | .p)? // null)
                 elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+\\[")) then
                   ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[]+)\\[") | .p)? // null)
-                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[-|]+")) then
-                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^\\[-|]+)") | .p)? // null)
+                elif (.key | test("^gradle-[a-z-]+-v2\\|[^|]+\\|[^|\\[]+")) then
+                  ((.key | capture("^(?<p>gradle-[a-z-]+-v2\\|[^|]+\\|[^|\\[]+)") | .p)? // null)
                 else
                   null
                 end;
+              def keep_count($prefix):
+                if $prefix == "gradle-dependencies-v2" then 1 else 2 end;
               (
                 [ .[] | select(is_obsolete) | .id ]
               ) + (
@@ -57,7 +90,13 @@ jobs:
                   | select(.prefix != null)
                 ]
                 | group_by(.prefix)
-                | map(sort_by(.lastAccessedAt // .createdAt) | reverse | .[2:] | .[].id)
+                | map(
+                    (.[0].prefix) as $prefix
+                    | sort_by(.lastAccessedAt // .createdAt)
+                    | reverse
+                    | .[keep_count($prefix):]
+                    | .[].id
+                  )
                 | flatten
               )
               | unique
@@ -67,6 +106,7 @@ jobs:
 
           if [ "${#ids_to_delete[@]}" -eq 0 ]; then
             echo "No obsolete caches to delete."
+            print_prefix_summary "$caches_json"
             exit 0
           fi
 
@@ -84,7 +124,8 @@ jobs:
             fi
           done
 
-          remaining_json="$(gh cache list --limit 1000 --json id,sizeInBytes)"
+          remaining_json="$(gh cache list --limit 1000 --json id,key,sizeInBytes)"
           remaining_count="$(printf '%s' "$remaining_json" | jq 'length')"
           remaining_mib="$(printf '%s' "$remaining_json" | jq '([.[].sizeInBytes] | add // 0) / 1048576 | round')"
           echo "Cleanup complete: deleted=${deleted}, skipped=${skipped}, remaining=${remaining_count} caches (~${remaining_mib} MiB)"
+          print_prefix_summary "$remaining_json"
