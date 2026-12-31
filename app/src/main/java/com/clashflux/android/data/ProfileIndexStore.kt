@@ -6,6 +6,7 @@ import com.clashflux.android.core.resolveActiveProfileConfig
 import com.clashflux.android.model.Profile
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -30,8 +31,17 @@ internal class ProfileIndexStore(
     private val json: Json = Json { ignoreUnknownKeys = true }
 ) {
 
+    private data class CachedIndexSnapshot(
+        val rawJson: String,
+        val lastModified: Long,
+        val length: Long
+    )
+
     @Volatile
     private var unrecoveredCorruptIndexName: String? = null
+
+    private var cachedIndexSnapshot: CachedIndexSnapshot? = null
+    internal val indexWriteDiskReadCountForTesting = AtomicInteger(0)
 
     private val profilesIndexFile: File
         get() = File(baseDir, "profiles.json")
@@ -45,6 +55,7 @@ internal class ProfileIndexStore(
     internal fun readProfilesUnlocked(failOnUnrecoverableCorruption: Boolean = false): List<Profile> {
         val file = profilesIndexFile
         if (!file.exists()) {
+            clearIndexCache()
             var quarantined = unrecoveredCorruptIndexName
             if (quarantined == null || !File(baseDir, quarantined).exists()) {
                 quarantined = findLatestQuarantinedCorruptIndexName()
@@ -61,9 +72,11 @@ internal class ProfileIndexStore(
                 throw IllegalStateException("配置索引 profiles.json 为空或仅包含空白字符")
             }
             val parsed = json.decodeFromString<List<Profile>>(raw)
+            updateIndexCache(file, raw)
             unrecoveredCorruptIndexName = null
             parsed
         } catch (e: Exception) {
+            clearIndexCache()
             val corruptFile = quarantineCorruptIndexFile(file)
             val recovered = tryRecoverProfilesFromBackup(file)
             if (recovered != null) {
@@ -87,16 +100,42 @@ internal class ProfileIndexStore(
         val encoded = json.encodeToString(list)
         val indexFile = profilesIndexFile
         if (indexFile.exists() && indexFile.length() > 0L) {
-            val existing = runCatching { indexFile.readText() }.getOrNull()
-            if (!existing.isNullOrBlank() && existing != encoded) {
-                val existingValid = runCatching { json.decodeFromString<List<Profile>>(existing) }.isSuccess
-                if (existingValid) {
-                    AtomicFileOps.writeTextAtomic(profilesIndexBackupFile, existing)
+            val cached = cachedIndexSnapshot
+            val existing = if (cached != null &&
+                cached.lastModified == indexFile.lastModified() &&
+                cached.length == indexFile.length()
+            ) {
+                cached.rawJson
+            } else {
+                indexWriteDiskReadCountForTesting.incrementAndGet()
+                val diskRaw = runCatching { indexFile.readText() }.getOrNull()
+                if (!diskRaw.isNullOrBlank() &&
+                    runCatching { json.decodeFromString<List<Profile>>(diskRaw) }.isSuccess
+                ) {
+                    diskRaw
+                } else {
+                    null
                 }
+            }
+            if (!existing.isNullOrBlank() && existing != encoded) {
+                AtomicFileOps.writeTextAtomic(profilesIndexBackupFile, existing)
             }
         }
         AtomicFileOps.writeTextAtomic(indexFile, encoded)
+        updateIndexCache(indexFile, encoded)
         unrecoveredCorruptIndexName = null
+    }
+
+    private fun updateIndexCache(indexFile: File, rawJson: String) {
+        cachedIndexSnapshot = CachedIndexSnapshot(
+            rawJson = rawJson,
+            lastModified = indexFile.lastModified(),
+            length = indexFile.length()
+        )
+    }
+
+    private fun clearIndexCache() {
+        cachedIndexSnapshot = null
     }
 
     internal data class YamlFileSnapshot(
@@ -174,6 +213,7 @@ internal class ProfileIndexStore(
             if (raw.isBlank()) return@runCatching null
             val parsed = json.decodeFromString<List<Profile>>(raw)
             AtomicFileOps.writeTextAtomic(indexFile, raw)
+            updateIndexCache(indexFile, raw)
             parsed
         }.getOrNull()
     }

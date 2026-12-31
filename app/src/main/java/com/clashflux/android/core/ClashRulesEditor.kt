@@ -17,15 +17,47 @@ internal object ClashRulesEditor {
         "google.com", "googlezip.net", "1e100.net"
     )
 
+    private val defaultLanRules = listOf(
+        ClashRule(id = "", type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+        ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
+        ClashRule(id = "", type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
+        ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
+        ClashRule(id = "", type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
+    )
+    private const val ALL_LAN_RULES_MASK = (1 shl 5) - 1
+
+    private fun buildCustomRuleKey(rule: ClashRule): String =
+        "${rule.type.uppercase()}|${rule.payload.trim()}|${rule.policy}"
+
     fun mergeCustomRules(newYaml: String, customRules: List<ClashRule>): String {
         if (customRules.isEmpty()) return newYaml
         val sanitized = YamlDocumentCodec.sanitizeYaml(newYaml)
-        val incoming = parseRules(sanitized, generateIds = false)
-        val incomingKeys = incoming.map { "${it.type.uppercase()}|${it.payload.trim()}|${it.policy}" }.toSet()
-        val dedupedCustom = customRules.filter { rule ->
-            "${rule.type.uppercase()}|${rule.payload.trim()}|${rule.policy}" !in incomingKeys
+        val incoming = parseRulesSanitized(sanitized, generateIds = false)
+
+        val customKeys = ArrayList<String>(customRules.size)
+        val pendingKeys = HashSet<String>(customRules.size * 2)
+        val customPolicies = HashSet<String>(customRules.size * 2)
+        for (rule in customRules) {
+            val key = buildCustomRuleKey(rule)
+            customKeys.add(key)
+            pendingKeys.add(key)
+            customPolicies.add(rule.policy)
         }
-        return if (dedupedCustom.isEmpty()) sanitized else saveRules(sanitized, dedupedCustom + incoming)
+
+        for (rule in incoming) {
+            if (rule.policy !in customPolicies) continue
+            pendingKeys.remove(buildCustomRuleKey(rule))
+            if (pendingKeys.isEmpty()) break
+        }
+
+        if (pendingKeys.isEmpty()) return sanitized
+        val dedupedCustom = ArrayList<ClashRule>(customRules.size)
+        for (i in customRules.indices) {
+            if (customKeys[i] in pendingKeys) {
+                dedupedCustom.add(customRules[i])
+            }
+        }
+        return if (dedupedCustom.isEmpty()) sanitized else saveRulesSanitized(sanitized, dedupedCustom + incoming)
     }
 
     fun prepareRuntimeRules(rawYaml: String, bypassLan: Boolean): String {
@@ -38,7 +70,7 @@ internal object ClashRulesEditor {
         val rules = parseRulesSanitized(sanitized, generateIds = false)
         if (rules.isEmpty()) return sanitized
         val (finalRules, changed) = transformRuntimeRules(rules, bypassLan)
-        return if (changed) saveRules(sanitized, finalRules) else sanitized
+        return if (changed) saveRulesSanitized(sanitized, finalRules) else sanitized
     }
 
     fun transformRuntimeRules(rules: List<ClashRule>, bypassLan: Boolean): Pair<List<ClashRule>, Boolean> {
@@ -48,16 +80,29 @@ internal object ClashRulesEditor {
         var changed = normalized !== rules
 
         if (bypassLan) {
-            val lanRules = listOf(
-                ClashRule(id = "", type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-                ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
-                ClashRule(id = "", type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
-                ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
-                ClashRule(id = "", type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
-            )
-            val existingKeys = finalRules.map { "${it.type.uppercase()}:${it.payload.lowercase()}" }.toSet()
-            val missingLan = lanRules.filter { "${it.type}:${it.payload.lowercase()}" !in existingKeys }
-            if (missingLan.isNotEmpty()) {
+            var presentMask = 0
+            for (rule in finalRules) {
+                if (rule.type.equals("IP-CIDR", ignoreCase = true)) {
+                    when {
+                        rule.payload.equals("192.168.0.0/16", ignoreCase = true) -> presentMask = presentMask or (1 shl 0)
+                        rule.payload.equals("10.0.0.0/8", ignoreCase = true) -> presentMask = presentMask or (1 shl 1)
+                        rule.payload.equals("172.16.0.0/12", ignoreCase = true) -> presentMask = presentMask or (1 shl 2)
+                        rule.payload.equals("169.254.0.0/16", ignoreCase = true) -> presentMask = presentMask or (1 shl 3)
+                    }
+                } else if (rule.type.equals("GEOIP", ignoreCase = true) &&
+                    rule.payload.equals("lan", ignoreCase = true)
+                ) {
+                    presentMask = presentMask or (1 shl 4)
+                }
+                if (presentMask == ALL_LAN_RULES_MASK) break
+            }
+            if (presentMask != ALL_LAN_RULES_MASK) {
+                val missingLan = ArrayList<ClashRule>(defaultLanRules.size)
+                for (idx in defaultLanRules.indices) {
+                    if ((presentMask and (1 shl idx)) == 0) {
+                        missingLan.add(defaultLanRules[idx])
+                    }
+                }
                 finalRules = missingLan + finalRules
                 changed = true
             }
@@ -111,11 +156,10 @@ internal object ClashRulesEditor {
 
     private fun parseRulesSanitized(sanitized: String, generateIds: Boolean): List<ClashRule> {
         rulesParseCount.incrementAndGet()
-        val normalized = YamlDocumentCodec.sanitizeYaml(sanitized)
-        if (normalized.isBlank()) return emptyList()
+        if (sanitized.isBlank()) return emptyList()
 
-        if (YamlDocumentCodec.isFlowStyleRoot(normalized)) {
-            val root = YamlDocumentCodec.loadYamlMapFullDocument(normalized) ?: return emptyList()
+        if (YamlDocumentCodec.isFlowStyleRootSanitized(sanitized)) {
+            val root = YamlDocumentCodec.loadYamlMapFullDocumentSanitized(sanitized) ?: return emptyList()
             val rawRules = root["rules"] as? List<*> ?: return emptyList()
             return rawRules.mapNotNull { item ->
                 item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) }
@@ -125,7 +169,7 @@ internal object ClashRulesEditor {
         val rules = mutableListOf<ClashRule>()
         var inRulesSection = false
 
-        for (line in normalized.lineSequence()) {
+        for (line in sanitized.lineSequence()) {
             val keyAndRest = YamlDocumentCodec.extractTopLevelKeyAndRest(line)
             if (keyAndRest != null) {
                 if (keyAndRest.first == "rules") {
@@ -167,6 +211,11 @@ internal object ClashRulesEditor {
             appendLine(rule.toRuleLine())
         }
     }.trimEnd()
+
+    private fun saveRulesSanitized(sanitizedYaml: String, newRules: List<ClashRule>): String {
+        val rendered = renderRulesSection(newRules)
+        return YamlDocumentCodec.replaceTopLevelSectionSanitized(sanitizedYaml, "rules", rendered)
+    }
 
     fun saveRulesWithSection(yamlContent: String, newRules: List<ClashRule>): Pair<String, String> {
         val rendered = renderRulesSection(newRules)

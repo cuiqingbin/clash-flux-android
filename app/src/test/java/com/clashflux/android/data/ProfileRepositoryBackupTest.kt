@@ -646,4 +646,103 @@ class ProfileRepositoryBackupTest {
         assertTrue(writeAfterRestart.exceptionOrNull()?.message.orEmpty().contains("损坏"))
         assertTrue(File(dir, "profiles").listFiles().orEmpty().isEmpty())
     }
+
+    @Test
+    fun writeProfileYaml_outOfLockAllowsConcurrentReadsAndCleansTempFilesOnConcurrentDelete() = runBlocking {
+        val dir = tempFolder.newFolder("write_out_of_lock_delete")
+        val repo = ProfileRepository(dir)
+        val v1 = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val v2 = "mixed-port: 7893\nrules:\n  - MATCH,DIRECT\n"
+        val (_, created) = repo.importLocalYamlProfile("ConcurrentWrite", v1).getOrThrow()
+
+        // 阶段二锁外期间并发调用 loadProfiles / selectProfile / hasProfileBackup 不应被阻塞，且并发删除后应清理临时文件并返回 null
+        var concurrentLoadedSize = 0
+        var concurrentSelectedId: String? = null
+        var concurrentHasBackup = true
+        val result = repo.writeProfileYamlInternal(created.id, v2) {
+            concurrentLoadedSize = repo.loadProfiles().size
+            concurrentSelectedId = repo.selectProfile(created.id).getOrThrow().second?.id
+            concurrentHasBackup = repo.hasProfileBackup(created.id)
+            repo.deleteProfile(created.id).getOrThrow()
+        }
+
+        assertTrue("并发删除应正常返回 success(null) 而非抛错", result.isSuccess)
+        assertEquals(null, result.getOrNull())
+        assertEquals(1, concurrentLoadedSize)
+        assertEquals(created.id, concurrentSelectedId)
+        assertFalse(concurrentHasBackup)
+        assertFalse("已删除的配置不得被重新写入孤立 YAML", File(created.filePath).exists())
+        val leftoverTmps = File(dir, "profiles").listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+        assertTrue("并发删除后不得残留 .tmp 临时文件", leftoverTmps.isEmpty())
+    }
+
+    @Test
+    fun writeProfileYaml_retriesOnceOnFingerprintConflictAndFailsCleanlyOnPersistentConflict() = runBlocking {
+        val dir = tempFolder.newFolder("write_fingerprint_retry")
+        val repo = ProfileRepository(dir)
+        val v1 = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val (_, created) = repo.importLocalYamlProfile("RetryProfile", v1).getOrThrow()
+        val yamlFile = File(created.filePath)
+
+        // 1. 仅第一次阶段二期间发生外部指纹变化 -> 自动重试一次并成功
+        var singleConflictHooks = 0
+        val retrySuccess = repo.writeProfileYamlInternal(created.id, "mixed-port: 8892\nrules:\n  - MATCH,DIRECT\n") {
+            singleConflictHooks++
+            if (singleConflictHooks == 1) {
+                yamlFile.writeText("mixed-port: 7999\n# concurrent modification\nrules:\n  - MATCH,DIRECT\n")
+                yamlFile.setLastModified(System.currentTimeMillis() + 5_000L)
+            }
+        }
+        assertTrue("单次指纹冲突重试一次后应成功", retrySuccess.isSuccess)
+        assertEquals(2, singleConflictHooks)
+        assertTrue(repo.readProfileYaml(created.id).contains("mixed-port: 8892"))
+        assertTrue(repo.hasProfileBackup(created.id))
+
+        // 2. 连续两次阶段二期间都发生指纹变化 -> 最多重试一次后返回明确失败且清理临时文件
+        var persistentConflictHooks = 0
+        val retryFail = repo.writeProfileYamlInternal(created.id, "mixed-port: 9992\nrules:\n  - MATCH,DIRECT\n") {
+            persistentConflictHooks++
+            yamlFile.writeText("mixed-port: ${7000 + persistentConflictHooks}\n# conflict-$persistentConflictHooks\nrules:\n  - MATCH,DIRECT\n")
+            yamlFile.setLastModified(System.currentTimeMillis() + 10_000L + persistentConflictHooks * 2_000L)
+        }
+        assertTrue("连续两次指纹冲突应返回失败", retryFail.isFailure)
+        assertEquals(2, persistentConflictHooks)
+        assertTrue(retryFail.exceptionOrNull()?.message.orEmpty().contains("并发修改"))
+        val leftoverTmps = File(dir, "profiles").listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+        assertTrue("冲突失败后不得残留 .tmp 临时文件", leftoverTmps.isEmpty())
+    }
+
+    @Test
+    fun indexCache_avoidsRedundantDiskReadsAndInvalidatesOnExternalModification() = runBlocking {
+        val dir = tempFolder.newFolder("index_cache_test")
+        val repo = ProfileRepository(dir)
+        val yaml = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val (_, first) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
+        val (_, second) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
+
+        // 正常连续元数据更新应全部命中索引缓存，不再触发 writeProfilesUnlocked 回退读盘
+        repo.resetIndexWriteDiskReadCountForTesting()
+        repo.selectProfile(first.id).getOrThrow()
+        repo.editProfileInfo(second.id, "SecondRenamed", "").getOrThrow()
+        repo.selectProfile(second.id).getOrThrow()
+        assertEquals("正常索引写入应复用内存快照缓存，0 次冗余读盘", 0, repo.indexWriteDiskReadCountForTesting())
+
+        // 模拟外部直接修改 profiles.json（改变长度与修改时间），验证 writeProfilesUnlocked 缓存失效回退读盘
+        val indexStore = ProfileIndexStore(dir)
+        val loadedBeforeExternalEdit = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+        indexStore.indexWriteDiskReadCountForTesting.set(0)
+
+        val indexFile = File(dir, "profiles.json")
+        val externallyFormatted = indexFile.readText() + "   \n"
+        indexFile.writeText(externallyFormatted)
+        indexFile.setLastModified(System.currentTimeMillis() + 5_000L)
+
+        indexStore.writeProfilesUnlocked(loadedBeforeExternalEdit.map { it.copy(isSelected = it.id == first.id) })
+        assertEquals(
+            "外部修改 profiles.json 后应使缓存失效并触发 1 次回退读盘",
+            1,
+            indexStore.indexWriteDiskReadCountForTesting.get()
+        )
+        assertEquals(externallyFormatted, File(dir, "profiles.json.bak").readText())
+    }
 }

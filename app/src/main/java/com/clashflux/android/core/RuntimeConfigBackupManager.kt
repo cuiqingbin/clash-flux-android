@@ -100,10 +100,16 @@ internal object RuntimeConfigBackupManager {
             cleanupRuntimeBackupFile(backupFile)
             return
         }
-        runCatching {
+        val restored = runCatching {
             AtomicFileOps.copyFileAtomic(backupFile, targetFile, requireNonEmpty = true)
+        }.onFailure { err ->
+            runCatching { Log.e(TAG, "Failed restoring previous config.yaml from backup", err) }
+        }.getOrDefault(false)
+        if (restored) {
+            cleanupRuntimeBackupFile(backupFile)
+        } else {
+            runCatching { Log.w(TAG, "Keeping runtime backup file because restore failed: ${backupFile.name}") }
         }
-        cleanupRuntimeBackupFile(backupFile)
     }
 
     internal fun getDefaultConfig(): String {

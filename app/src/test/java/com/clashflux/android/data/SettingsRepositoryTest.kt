@@ -4,7 +4,12 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.model.ProxyMode
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,5 +149,82 @@ class SettingsRepositoryTest {
         assertTrue(snapshot.differsFrom(base.copy(bypassLan = false)))
         assertTrue(snapshot.differsFrom(base.copy(perAppMode = PerAppMode.ALL)))
         assertTrue(snapshot.differsFrom(base.copy(perAppPackages = emptySet())))
+    }
+
+    @Test
+    fun corruptPreferencesFile_recoversOnReadAllowsWritesAndPersistsAcrossReopen() = runBlocking {
+        val storeFile = File(tempFolder.root, "corrupt_read_then_write.preferences_pb")
+        storeFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x7F, 0x13, 0x37, 0x42))
+
+        val firstJob = Job()
+        val firstScope = CoroutineScope(firstJob + Dispatchers.IO)
+        val firstDataStore = PreferenceDataStoreFactory.create(
+            corruptionHandler = createSettingsCorruptionHandler(),
+            scope = firstScope,
+            produceFile = { storeFile }
+        )
+        val firstRepo = SettingsRepository(firstDataStore)
+
+        val defaultSnapshot = firstRepo.settingsFlow.first()
+        assertFalse(defaultSnapshot.allowLan)
+        assertEquals(SettingsRepository.DEFAULT_MIXED_PORT, defaultSnapshot.mixedPort)
+        assertEquals(emptySet<String>(), defaultSnapshot.perAppPackages)
+
+        firstRepo.setAllowLan(true)
+        firstRepo.setProxyPorts(mixedPort = 18892, httpPort = 18890, socksPort = 18891)
+        firstRepo.togglePerAppPackage("com.example.recovered")
+
+        val updatedSnapshot = firstRepo.getSnapshot()
+        assertTrue(updatedSnapshot.allowLan)
+        assertEquals(18892, updatedSnapshot.mixedPort)
+        assertEquals(18890, updatedSnapshot.httpPort)
+        assertEquals(18891, updatedSnapshot.socksPort)
+        assertEquals(setOf("com.example.recovered"), updatedSnapshot.perAppPackages)
+
+        firstJob.cancelAndJoin()
+
+        val secondJob = Job()
+        val secondScope = CoroutineScope(secondJob + Dispatchers.IO)
+        try {
+            val reopenedDataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = createSettingsCorruptionHandler(),
+                scope = secondScope,
+                produceFile = { storeFile }
+            )
+            val reopenedRepo = SettingsRepository(reopenedDataStore)
+            val persisted = reopenedRepo.getSnapshot()
+            assertTrue(persisted.allowLan)
+            assertEquals(18892, persisted.mixedPort)
+            assertEquals(18890, persisted.httpPort)
+            assertEquals(18891, persisted.socksPort)
+            assertEquals(setOf("com.example.recovered"), persisted.perAppPackages)
+        } finally {
+            secondJob.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun corruptPreferencesFile_recoversOnDirectWriteWithoutPriorRead() = runTest {
+        val storeFile = File(tempFolder.root, "corrupt_write_first.preferences_pb")
+        storeFile.writeBytes("not-a-valid-protobuf-payload".toByteArray())
+
+        val dataStore = PreferenceDataStoreFactory.create(
+            corruptionHandler = createSettingsCorruptionHandler(),
+            scope = backgroundScope,
+            produceFile = { storeFile }
+        )
+        val repo = SettingsRepository(dataStore)
+
+        // 未先读取时直接触发写入，不应抛出 CorruptionException
+        repo.setAllowLan(true)
+        repo.setProxyPorts(mixedPort = 19892, httpPort = 19890, socksPort = 19891)
+        repo.togglePerAppPackage("com.example.direct")
+
+        val snapshot = repo.getSnapshot()
+        assertTrue(snapshot.allowLan)
+        assertEquals(19892, snapshot.mixedPort)
+        assertEquals(19890, snapshot.httpPort)
+        assertEquals(19891, snapshot.socksPort)
+        assertEquals(setOf("com.example.direct"), snapshot.perAppPackages)
     }
 }

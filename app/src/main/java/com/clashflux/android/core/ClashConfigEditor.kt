@@ -29,6 +29,9 @@ object ClashConfigEditor {
     internal val sanitizeCallCount: AtomicInteger
         get() = YamlDocumentCodec.sanitizeCallCount
 
+    internal val sanitizeYamlCount: AtomicInteger
+        get() = YamlDocumentCodec.sanitizeYamlCount
+
     internal val topLevelScanCount: AtomicInteger
         get() = YamlDocumentCodec.topLevelScanCount
 

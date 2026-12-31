@@ -3,6 +3,7 @@ package com.clashflux.android.data
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -19,8 +20,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
+internal fun createSettingsCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> =
+    ReplaceFileCorruptionHandler { emptyPreferences() }
+
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "clash_flux_settings"
+    name = "clash_flux_settings",
+    corruptionHandler = createSettingsCorruptionHandler()
 )
 
 enum class PerAppMode(val label: String) {

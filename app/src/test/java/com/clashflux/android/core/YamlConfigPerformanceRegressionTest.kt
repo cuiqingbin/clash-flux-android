@@ -267,4 +267,86 @@ class YamlConfigPerformanceRegressionTest {
 
         println("10k-rule single-pass counters verified: parse=${parseMs}ms, saveProxiesWithSections=${saveMs}ms")
     }
+
+    @Test
+    fun tenThousandRules_prepareRuntimeAndMergeCustomRulesExecuteSingleSanitizeAndPreserveSemantics() {
+        val largeYaml = buildLargeYaml(10_000)
+
+        // 1. prepareRuntimeYaml 在 10,000 规则下仅执行 1 趟 sanitizeYaml 且 0 次全量解析
+        ClashConfigEditor.resetParseCountersForTesting()
+        val t0 = System.nanoTime()
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(largeYaml, bypassLan = true)
+        val prepareMs = (System.nanoTime() - t0) / 1_000_000L
+        assertEquals(1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(1, ClashConfigEditor.rulesParseCount.get())
+        assertTrue(runtimeYaml.contains("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"))
+        assertTrue(runtimeYaml.contains("GEOIP,lan,DIRECT,no-resolve"))
+
+        // 2. prepareRuntimeRules 直接入口仅执行 1 趟 sanitizeYaml
+        ClashConfigEditor.resetParseCountersForTesting()
+        val rulesOnly = ClashConfigEditor.prepareRuntimeRules(largeYaml, bypassLan = true)
+        assertEquals(1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertTrue(rulesOnly.contains("GEOIP,lan,DIRECT,no-resolve"))
+
+        // 3. mergeCustomRules 在 10,000 规则下仅执行 1 趟 sanitizeYaml，并保持大小写/空白/重复自定义规则去重语义一致
+        val customRules = listOf(
+            // 与 incoming 中的 DOMAIN-SUFFIX,site5000.example.com,Proxy 重复（大小写和前后空白不同）
+            ClashRule(id = "", type = "domain-suffix", payload = "  site5000.example.com  ", policy = "Proxy", isCustom = true),
+            // 唯一自定义规则，且在 customRules 中重复出现两次时应保留两次（与原 filter 语义一致）
+            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
+            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
+            // 不同 policy 不算重复，应保留
+            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "site1.example.com", policy = "DIRECT", isCustom = true)
+        )
+        ClashConfigEditor.resetParseCountersForTesting()
+        val t1 = System.nanoTime()
+        val mergedYaml = ClashConfigEditor.mergeCustomRules(largeYaml, customRules)
+        val mergeMs = (System.nanoTime() - t1) / 1_000_000L
+        assertEquals("mergeCustomRules 在 10k 规则下应仅执行 1 趟 sanitizeYaml", 1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        val mergedRules = ClashConfigEditor.parseRules(mergedYaml, generateIds = false)
+        assertEquals(10_004, mergedRules.size)
+        assertEquals("custom-only.example.com", mergedRules[0].payload)
+        assertEquals("custom-only.example.com", mergedRules[1].payload)
+        assertEquals("site1.example.com", mergedRules[2].payload)
+        assertEquals("DIRECT", mergedRules[2].policy)
+        assertEquals("site0.example.com", mergedRules[3].payload)
+        assertEquals(
+            "重复的 site5000.example.com 自定义规则不应再次插入",
+            1,
+            mergedRules.count { it.payload == "site5000.example.com" && it.policy == "Proxy" }
+        )
+
+        println("10k-rule sanitize & merge verified: prepareRuntimeYaml=${prepareMs}ms, mergeCustomRules=${mergeMs}ms")
+    }
+
+    @Test
+    fun transformRuntimeRules_bitmaskHandlesMixedCaseLanRulesAndEarlyExit() {
+        val allPresentMixedCase = listOf(
+            ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "Ip-Cidr", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy")
+        )
+        val (unchangedRules, changedWhenAllPresent) = ClashRulesEditor.transformRuntimeRules(allPresentMixedCase, bypassLan = true)
+        assertEquals(false, changedWhenAllPresent)
+        assertEquals(allPresentMixedCase.size, unchangedRules.size)
+
+        val partialMixedCase = listOf(
+            ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy")
+        )
+        val (completedRules, changedWhenPartial) = ClashRulesEditor.transformRuntimeRules(partialMixedCase, bypassLan = true)
+        assertEquals(true, changedWhenPartial)
+        assertEquals(
+            listOf("10.0.0.0/8", "172.16.0.0/12", "169.254.0.0/16"),
+            completedRules.take(3).map { it.payload }
+        )
+        assertEquals(6, completedRules.size)
+    }
 }

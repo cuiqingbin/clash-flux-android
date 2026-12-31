@@ -46,9 +46,20 @@ class MihomoCoreManagerParserTest {
         assertNotNull(v6)
         assertEquals(443, v6!!.port)
 
+        val v6Scoped = MihomoCoreManager.parseInetSocketAddress("[fe80::1%1]:443")
+        assertNotNull("带区域标识符的链路本地 IPv6 应保持兼容", v6Scoped)
+        assertEquals(443, v6Scoped!!.port)
+
         assertNull(MihomoCoreManager.parseInetSocketAddress(""))
         assertNull(MihomoCoreManager.parseInetSocketAddress("127.0.0.1"))
         assertNull(MihomoCoreManager.parseInetSocketAddress("[::1:443"))
+        assertNull("空方括号 IPv6 不得静默回退 127.0.0.1", MihomoCoreManager.parseInetSocketAddress("[]:443"))
+        assertNull("纯空白方括号 IPv6 必须拒绝", MihomoCoreManager.parseInetSocketAddress("[   ]:443"))
+        assertNull("方括号后非法字符必须拒绝", MihomoCoreManager.parseInetSocketAddress("[::1]junk:443"))
+        assertNull("方括号内非 IPv6 字面量必须拒绝", MihomoCoreManager.parseInetSocketAddress("[127.0.0.1]:443"))
+        assertNull("非 IP 域名必须拒绝，避免同步 DNS 阻塞", MihomoCoreManager.parseInetSocketAddress("example.com:443"))
+        assertNull("未加方括号的 IPv6 必须拒绝", MihomoCoreManager.parseInetSocketAddress("2001:db8::1:443"))
+        assertNull("非法方括号字符必须拒绝", MihomoCoreManager.parseInetSocketAddress("127.0.0.1]:443"))
         assertNull(MihomoCoreManager.parseInetSocketAddress("127.0.0.1:99999"))
         assertNull(MihomoCoreManager.parseInetSocketAddress("127.0.0.1:-1"))
         assertNull(MihomoCoreManager.parseInetSocketAddress(":8080"))
@@ -68,6 +79,16 @@ class MihomoCoreManagerParserTest {
         assertNotNull(errEntry)
         assertEquals("ERROR", errEntry!!.type)
         assertEquals("handshake failed", errEntry.payload)
+
+        val fatalBracketEntry = MihomoCoreManager.parseLogMessage("[fatal] kernel panic")
+        assertNotNull(fatalBracketEntry)
+        assertEquals("ERROR", fatalBracketEntry!!.type)
+        assertEquals("kernel panic", fatalBracketEntry.payload)
+
+        val fatalPlainEntry = MihomoCoreManager.parseLogMessage("FATAL: unrecoverable state")
+        assertNotNull(fatalPlainEntry)
+        assertEquals("ERROR", fatalPlainEntry!!.type)
+        assertEquals("unrecoverable state", fatalPlainEntry.payload)
 
         val debugEntry = MihomoCoreManager.parseLogMessage("[debug]: dialer created")
         assertNotNull(debugEntry)
@@ -247,10 +268,22 @@ class MihomoCoreManagerParserTest {
         val utc = java.time.ZoneId.of("UTC")
         assertEquals("00:00:00", formatClockTime("1704067200", utc, acceptNumericEpoch = true))
         assertEquals("00:00:00", formatClockTime("1704067200000", utc, acceptNumericEpoch = true))
+        assertEquals("23:59:59", formatClockTime("253402300799999", utc, acceptNumericEpoch = true))
+        assertNull("超过 9999-12-31T23:59:59.999Z 上界应返回 null", formatClockTime("253402300800000", utc, acceptNumericEpoch = true))
+        assertNull("纳秒级时间戳应返回 null 而非抛异常", formatClockTime("1797203658657000000", utc, acceptNumericEpoch = true))
+        assertNull("Long.MAX_VALUE 应返回 null 而非抛异常", formatClockTime(Long.MAX_VALUE.toString(), utc, acceptNumericEpoch = true))
         assertEquals("1704067200", formatClockTime("1704067200", utc, acceptNumericEpoch = false))
         assertEquals("08:09:10", formatClockTime("08:09:10", utc, acceptNumericEpoch = false))
         assertEquals("abcdef", formatClockTime("abcdefghij", utc, acceptNumericEpoch = false, fallbackTruncateLength = 6))
         assertNull(formatClockTime("   ", utc))
+
+        val hugeEpochLog = MihomoCoreManager.parseLogMessage(
+            """{"level":"error","payload":"overflow ts","time":"1797203658657000000"}"""
+        )
+        assertNotNull(hugeEpochLog)
+        assertEquals("ERROR", hugeEpochLog!!.type)
+        assertEquals("overflow ts", hugeEpochLog.payload)
+        assertTrue(clockPattern.matches(hugeEpochLog.timeText))
     }
 
     @Test

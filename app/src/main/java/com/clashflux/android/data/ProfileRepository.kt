@@ -10,6 +10,7 @@ import com.clashflux.android.model.Profile
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -62,8 +63,25 @@ class ProfileRepository @JvmOverloads internal constructor(
     private constructor(context: Context) : this(context.applicationContext.filesDir)
 
     private val storageMutex = Mutex()
+    private val profileWriteMutexes = ConcurrentHashMap<String, Mutex>()
     private val indexStore = ProfileIndexStore(baseDir)
     private val subscriptionFetcher = RemoteSubscriptionFetcher(httpClient, allowCleartextForTesting)
+
+    private sealed interface WriteCommitOutcome {
+        data class Success(val profile: Profile) : WriteCommitOutcome
+        data object Deleted : WriteCommitOutcome
+        data object Conflict : WriteCommitOutcome
+    }
+
+    private fun mutexForProfile(profileId: String): Mutex =
+        profileWriteMutexes.computeIfAbsent(profileId) { Mutex() }
+
+    internal fun indexWriteDiskReadCountForTesting(): Int =
+        indexStore.indexWriteDiskReadCountForTesting.get()
+
+    internal fun resetIndexWriteDiskReadCountForTesting() {
+        indexStore.indexWriteDiskReadCountForTesting.set(0)
+    }
 
     override suspend fun loadProfiles(): List<Profile> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
@@ -104,14 +122,12 @@ class ProfileRepository @JvmOverloads internal constructor(
                 resolved.inferredName ?: deriveNameFromInput(cleanInput)
             }
 
-            storageMutex.withLock {
-                persistNewProfileLocked(
-                    finalName = finalName,
-                    url = cleanInput,
-                    yamlContent = resolved.yamlContent,
-                    userInfo = resolved.userInfo
-                )
-            }
+            persistNewProfile(
+                finalName = finalName,
+                url = cleanInput,
+                yamlContent = resolved.yamlContent,
+                userInfo = resolved.userInfo
+            )
         }
 
     override suspend fun importLocalYamlProfile(nameInput: String, yamlText: String): Result<Pair<List<Profile>, Profile>> =
@@ -128,16 +144,14 @@ class ProfileRepository @JvmOverloads internal constructor(
                 return@withContext Result.failure(IllegalArgumentException(syntaxError))
             }
 
-            storageMutex.withLock {
-                persistNewProfileLocked(
-                    finalName = cleanName,
-                    url = "",
-                    yamlContent = resolvedYaml
-                )
-            }
+            persistNewProfile(
+                finalName = cleanName,
+                url = "",
+                yamlContent = resolvedYaml
+            )
         }
 
-    private fun persistNewProfileLocked(
+    private suspend fun persistNewProfile(
         finalName: String,
         url: String,
         yamlContent: String,
@@ -147,7 +161,7 @@ class ProfileRepository @JvmOverloads internal constructor(
         val yamlFile = File(indexStore.profilesDir, "$id.yaml")
         var yamlWritten = false
         return try {
-            val current = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+            // 先在全局锁外落盘新 YAML，避免大文件写入阻塞并发索引访问
             writeTextAtomic(yamlFile, yamlContent)
             yamlWritten = true
             if (!yamlFile.exists() || yamlFile.length() == 0L) {
@@ -155,22 +169,25 @@ class ProfileRepository @JvmOverloads internal constructor(
                 return Result.failure(IllegalStateException("写入配置文件失败"))
             }
 
-            val newProfile = Profile(
-                id = id,
-                name = finalName,
-                url = url,
-                filePath = yamlFile.absolutePath,
-                updatedAt = System.currentTimeMillis(),
-                uploadBytes = userInfo.uploadBytes,
-                downloadBytes = userInfo.downloadBytes,
-                totalBytes = userInfo.totalBytes,
-                expireTimestamp = userInfo.expireTimestamp,
-                isSelected = true
-            )
+            storageMutex.withLock {
+                val current = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                val newProfile = Profile(
+                    id = id,
+                    name = finalName,
+                    url = url,
+                    filePath = yamlFile.absolutePath,
+                    updatedAt = System.currentTimeMillis(),
+                    uploadBytes = userInfo.uploadBytes,
+                    downloadBytes = userInfo.downloadBytes,
+                    totalBytes = userInfo.totalBytes,
+                    expireTimestamp = userInfo.expireTimestamp,
+                    isSelected = true
+                )
 
-            val updated = current.map { it.copy(isSelected = false) } + newProfile
-            indexStore.writeProfilesUnlocked(updated)
-            Result.success(updated to newProfile)
+                val updated = current.map { it.copy(isSelected = false) } + newProfile
+                indexStore.writeProfilesUnlocked(updated)
+                Result.success(updated to newProfile)
+            }
         } catch (e: CancellationException) {
             if (yamlWritten) {
                 runCatching { yamlFile.delete() }
@@ -339,32 +356,108 @@ class ProfileRepository @JvmOverloads internal constructor(
                         runSuspendCatching { file.delete() }
                         runSuspendCatching { indexStore.backupFileFor(file).delete() }
                     }
+                    profileWriteMutexes.remove(profileId)
                     finalUpdated to finalUpdated.find { it.isSelected }
                 }
             }
         }
 
     override suspend fun readProfileYaml(profileId: String): String = withContext(Dispatchers.IO) {
-        storageMutex.withLock {
+        val file = storageMutex.withLock {
             val profile = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = false)
                 .find { it.id == profileId }
-                ?: return@withLock ""
-            val file = File(profile.filePath)
-            if (file.exists()) ClashConfigEditor.sanitizeYaml(file.readText()) else ""
+                ?: return@withLock null
+            File(profile.filePath)
+        } ?: return@withContext ""
+
+        if (!file.exists()) return@withContext ""
+        try {
+            ClashConfigEditor.sanitizeYaml(file.readText())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
         }
     }
 
     override suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?> =
+        writeProfileYamlInternal(profileId = profileId, content = content)
+
+    internal suspend fun writeProfileYamlInternal(
+        profileId: String,
+        content: String,
+        onAfterStageTwo: (suspend () -> Unit)? = null
+    ): Result<Profile?> =
         withContext(Dispatchers.IO) {
             val sanitized = ClashConfigEditor.sanitizeYaml(content)
             runSuspendCatching {
-                storageMutex.withLock {
-                    val list = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                    val profile = list.find { it.id == profileId } ?: return@withLock null
-                    val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
-                    indexStore.createBackupIfPresent(file, sanitized)
-                    writeTextAtomic(file, sanitized)
-                    profile
+                mutexForProfile(profileId).withLock {
+                    var attempt = 0
+                    while (true) {
+                        // 阶段一：短持 storageMutex，确认配置存在并记录目标 YAML 快照指纹
+                        val stage1 = storageMutex.withLock {
+                            val list = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                            val profile = list.find { it.id == profileId } ?: return@withLock null
+                            val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
+                            file to indexStore.snapshotYamlFile(file)
+                        } ?: return@withLock null
+
+                        val (yamlFile, expectedSnapshot) = stage1
+                        val parentDir = yamlFile.parentFile ?: indexStore.profilesDir
+                        parentDir.mkdirs()
+
+                        // 阶段二：全局锁外读取旧内容并准备独立 .tmp 文件（新 YAML 与可选 .bak）
+                        val stagedYamlTmp = File(parentDir, "${yamlFile.name}.${UUID.randomUUID()}.tmp")
+                        var stagedBakTmp: File? = null
+                        try {
+                            if (expectedSnapshot.exists && expectedSnapshot.isFile && expectedSnapshot.length > 0L) {
+                                val existingText = runCatching { yamlFile.readText() }.getOrNull()
+                                if (!existingText.isNullOrBlank() && existingText != sanitized) {
+                                    val bakFile = indexStore.backupFileFor(yamlFile)
+                                    stagedBakTmp = File(parentDir, "${bakFile.name}.${UUID.randomUUID()}.tmp").also {
+                                        it.writeText(existingText)
+                                    }
+                                }
+                            }
+                            stagedYamlTmp.writeText(sanitized)
+                            onAfterStageTwo?.invoke()
+
+                            // 阶段三：短持 storageMutex，复核配置仍存在且指纹未变后原子重命名
+                            val committed = storageMutex.withLock {
+                                val latestProfile = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                                    .find { it.id == profileId }
+                                if (latestProfile == null) {
+                                    return@withLock WriteCommitOutcome.Deleted
+                                }
+                                val latestFile = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
+                                val currentSnapshot = indexStore.snapshotYamlFile(latestFile)
+                                if (latestFile.absolutePath != yamlFile.absolutePath || currentSnapshot != expectedSnapshot) {
+                                    return@withLock WriteCommitOutcome.Conflict
+                                }
+                                stagedBakTmp?.let { bakTmp ->
+                                    AtomicFileOps.moveAtomicOrReplace(bakTmp, indexStore.backupFileFor(latestFile))
+                                }
+                                AtomicFileOps.moveAtomicOrReplace(stagedYamlTmp, latestFile)
+                                WriteCommitOutcome.Success(latestProfile)
+                            }
+
+                            when (committed) {
+                                is WriteCommitOutcome.Success -> return@withLock committed.profile
+                                WriteCommitOutcome.Deleted -> return@withLock null
+                                WriteCommitOutcome.Conflict -> {
+                                    if (attempt >= 1) {
+                                        throw IllegalStateException("配置文件在保存期间被并发修改，请重试")
+                                    }
+                                    attempt++
+                                }
+                            }
+                        } finally {
+                            if (stagedYamlTmp.exists()) runCatching { stagedYamlTmp.delete() }
+                            stagedBakTmp?.let { if (it.exists()) runCatching { it.delete() } }
+                        }
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    error("Unreachable")
                 }
             }
         }

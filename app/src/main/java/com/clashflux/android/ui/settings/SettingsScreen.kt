@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,7 +77,11 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit = {},
     onRestartVpn: () -> Unit = {}
 ) {
-    val coreVersion = remember { MihomoCoreManager.getCoreVersion() }
+    val coreVersion by produceState(
+        initialValue = MihomoCoreManager.getCachedCoreVersion() ?: MihomoCoreManager.FALLBACK_CORE_VERSION
+    ) {
+        value = MihomoCoreManager.getCoreVersionAsync()
+    }
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     var showPortsDialog by remember { mutableStateOf(false) }

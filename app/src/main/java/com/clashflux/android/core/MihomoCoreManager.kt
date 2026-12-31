@@ -18,6 +18,7 @@ import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,10 +57,12 @@ object MihomoCoreManager {
     internal const val GEOSITE_ASSET_NAME = GeoAssetInstaller.GEOSITE_ASSET_NAME
     internal const val GEOSITE_TARGET_NAME = GeoAssetInstaller.GEOSITE_TARGET_NAME
     internal const val GEO_ASSETS_VERSION_FILE = GeoAssetInstaller.GEO_ASSETS_VERSION_FILE
+    const val FALLBACK_CORE_VERSION = "Mihomo Core (Embedded)"
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
     internal const val INVALID_TUN_SESSION_TOKEN = 0L
 
     private val coreMutex = Mutex()
+    private val coreVersionMutex = Mutex()
     private val tunLock = Any()
     private val suspendLock = Any()
     private val selectorLock = Any()
@@ -71,6 +74,7 @@ object MihomoCoreManager {
     @Volatile private var coreSuspended = false
     @Volatile private var lastLoadedConfigPath: String? = null
     @Volatile private var lastLoadedFingerprint: LoadedConfigFingerprint? = null
+    @Volatile private var cachedCoreVersion: String? = null
     @Volatile var lastLoadError: String? = null
         private set
 
@@ -97,6 +101,7 @@ object MihomoCoreManager {
         isInitialized = false
         lastLoadedConfigPath = null
         lastLoadedFingerprint = null
+        cachedCoreVersion = null
         lastLoadError = null
         synchronized(tunLock) {
             tunActive = false
@@ -115,7 +120,8 @@ object MihomoCoreManager {
                 Bridge.nativeInit(home = home, versionName = BuildConfig.VERSION_NAME, sdkVersion = Build.VERSION.SDK_INT)
             },
             onSyncTimeZone = { syncTimeZone() },
-            onSubscribeLogcat = { subscribeLogcatOnce() }
+            onSubscribeLogcat = { subscribeLogcatOnce() },
+            nativeVersion = { Bridge.nativeCoreVersion() }
         )
     }
 
@@ -125,7 +131,8 @@ object MihomoCoreManager {
         openAsset: (String) -> InputStream,
         nativeInit: (homePath: String) -> Unit,
         onSyncTimeZone: () -> Unit = {},
-        onSubscribeLogcat: () -> Unit = {}
+        onSubscribeLogcat: () -> Unit = {},
+        nativeVersion: (() -> String)? = null
     ): Boolean {
         if (isInitialized) return true
         return coreMutex.withLock {
@@ -140,6 +147,12 @@ object MihomoCoreManager {
                 nativeInit(homeDir.absolutePath)
                 onSyncTimeZone()
                 onSubscribeLogcat()
+                if (cachedCoreVersion == null && nativeVersion != null) {
+                    runCatching { nativeVersion().trim() }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { cachedCoreVersion = it }
+                }
                 isInitialized = true
                 lastLoadError = null
                 true
@@ -451,10 +464,48 @@ object MihomoCoreManager {
         }
     }
 
-    fun getCoreVersion(): String = try {
-        Bridge.nativeCoreVersion()
-    } catch (_: Throwable) {
-        "Mihomo Core (Embedded)"
+    fun getCachedCoreVersion(): String? = cachedCoreVersion
+
+    suspend fun getCoreVersionAsync(): String = getCoreVersionInternal()
+
+    internal suspend fun getCoreVersionInternal(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        nativeVersion: () -> String = { Bridge.nativeCoreVersion() }
+    ): String {
+        cachedCoreVersion?.let { return it }
+        return coreVersionMutex.withLock {
+            cachedCoreVersion?.let { return@withLock it }
+            withContext(ioDispatcher) {
+                try {
+                    val version = nativeVersion().trim()
+                    if (version.isNotEmpty()) {
+                        cachedCoreVersion = version
+                        version
+                    } else {
+                        FALLBACK_CORE_VERSION
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    FALLBACK_CORE_VERSION
+                }
+            }
+        }
+    }
+
+    fun getCoreVersion(): String {
+        cachedCoreVersion?.let { return it }
+        return try {
+            val version = Bridge.nativeCoreVersion().trim()
+            if (version.isNotEmpty()) {
+                cachedCoreVersion = version
+                version
+            } else {
+                FALLBACK_CORE_VERSION
+            }
+        } catch (_: Throwable) {
+            FALLBACK_CORE_VERSION
+        }
     }
 
     fun queryTraffic(): Pair<Long, Long> = try {

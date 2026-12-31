@@ -37,6 +37,7 @@ internal object TunNetworkConfig {
 }
 
 private val SHARED_CLOCK_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+private const val MAX_EPOCH_MILLIS: Long = 253_402_300_799_999L // 9999-12-31T23:59:59.999Z
 
 /**
  * Formats an ISO-8601 offset timestamp (and optionally Unix epoch seconds/millis when
@@ -58,11 +59,13 @@ internal fun formatClockTime(
         val numeric = clean.toLongOrNull()
         if (numeric != null) {
             val epochMs = when {
-                numeric >= 100_000_000_000L -> numeric
-                numeric >= 1_000_000_000L -> numeric * 1000L
+                numeric in 100_000_000_000L..MAX_EPOCH_MILLIS -> numeric
+                numeric in 1_000_000_000L..99_999_999_999L -> numeric * 1000L
                 else -> return null
             }
-            return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(SHARED_CLOCK_FORMATTER)
+            return runCatching {
+                Instant.ofEpochMilli(epochMs).atZone(zoneId).format(SHARED_CLOCK_FORMATTER)
+            }.getOrNull()
         }
     }
     runCatching {

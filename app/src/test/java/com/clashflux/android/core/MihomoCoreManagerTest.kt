@@ -3,6 +3,11 @@ package com.clashflux.android.core
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -614,5 +619,92 @@ class MihomoCoreManagerTest {
         assertTrue(okLoad)
         assertTrue(targetFile.readText().contains("Node-DiskBak"))
         assertFalse("config.yaml.bak 应在加载成功后被清理", backupFile.exists())
+    }
+
+    @Test
+    fun getCoreVersionInternal_dispatchesToIoCachesNonBlankSkipsFailureCachingAndPropagatesCancellation() = runBlocking {
+        assertNull(MihomoCoreManager.getCachedCoreVersion())
+
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-core-version-io")
+        }
+        val ioDispatcher = executor.asCoroutineDispatcher()
+        try {
+            // 1. 空白字符串返回回退值且不缓存
+            val blankResult = MihomoCoreManager.getCoreVersionInternal(
+                ioDispatcher = ioDispatcher,
+                nativeVersion = { "   " }
+            )
+            assertEquals(MihomoCoreManager.FALLBACK_CORE_VERSION, blankResult)
+            assertNull("空白版本号不得写入缓存", MihomoCoreManager.getCachedCoreVersion())
+
+            // 2. 非取消异常返回回退值且不缓存
+            val failedResult = MihomoCoreManager.getCoreVersionInternal(
+                ioDispatcher = ioDispatcher,
+                nativeVersion = { throw UnsatisfiedLinkError("libclash not loaded") }
+            )
+            assertEquals(MihomoCoreManager.FALLBACK_CORE_VERSION, failedResult)
+            assertNull("失败回退值不得写入缓存", MihomoCoreManager.getCachedCoreVersion())
+
+            // 3. CancellationException 必须向外传播且不缓存
+            var cancelled = false
+            try {
+                MihomoCoreManager.getCoreVersionInternal(
+                    ioDispatcher = ioDispatcher,
+                    nativeVersion = { throw CancellationException("cancelled") }
+                )
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+            assertTrue("CancellationException 必须继续向上传播", cancelled)
+            assertNull(MihomoCoreManager.getCachedCoreVersion())
+
+            // 4. 冷缓存时切换到 ioDispatcher 执行并缓存结果，重复调用命中缓存
+            val nativeCalls = AtomicInteger(0)
+            val threadName = AtomicReference<String?>(null)
+            val first = MihomoCoreManager.getCoreVersionInternal(
+                ioDispatcher = ioDispatcher,
+                nativeVersion = {
+                    nativeCalls.incrementAndGet()
+                    threadName.set(Thread.currentThread().name)
+                    "  Mihomo v1.19.0  "
+                }
+            )
+            assertEquals("Mihomo v1.19.0", first)
+            assertTrue(
+                "Expected execution on injected ioDispatcher thread, got ${threadName.get()}",
+                threadName.get().orEmpty().startsWith("test-core-version-io")
+            )
+            assertEquals("Mihomo v1.19.0", MihomoCoreManager.getCachedCoreVersion())
+            assertEquals("Mihomo v1.19.0", MihomoCoreManager.getCoreVersion())
+            assertEquals(1, nativeCalls.get())
+
+            val second = MihomoCoreManager.getCoreVersionInternal(
+                ioDispatcher = ioDispatcher,
+                nativeVersion = {
+                    nativeCalls.incrementAndGet()
+                    "should-not-be-called"
+                }
+            )
+            assertEquals("Mihomo v1.19.0", second)
+            assertEquals("缓存命中后不应再次调用 JNI", 1, nativeCalls.get())
+
+            // 5. resetRuntimeStateForTesting 清空版本缓存，initCoreInternal 成功后预热缓存
+            MihomoCoreManager.resetRuntimeStateForTesting()
+            assertNull(MihomoCoreManager.getCachedCoreVersion())
+
+            val homeDir = tempFolder.newFolder("warm_version_home")
+            val initOk = MihomoCoreManager.initCoreInternal(
+                homeDir = homeDir,
+                assetVersion = "1-canonical-geosite",
+                openAsset = { name -> "asset-$name".byteInputStream() },
+                nativeInit = { },
+                nativeVersion = { "Mihomo v1.19.1-warm" }
+            )
+            assertTrue(initOk)
+            assertEquals("Mihomo v1.19.1-warm", MihomoCoreManager.getCachedCoreVersion())
+        } finally {
+            ioDispatcher.close()
+        }
     }
 }
