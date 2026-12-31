@@ -1,6 +1,7 @@
 package com.clashflux.android.model
 
 import kotlinx.serialization.Serializable
+import java.util.Locale
 import java.util.UUID
 
 @Serializable
@@ -11,6 +12,7 @@ data class ClashRule(
     val policy: String, // e.g. DIRECT, REJECT, 🚀 节点选择
     val noResolve: Boolean = false,
     val isCustom: Boolean = false,
+    val extraFlags: List<String> = emptyList(),
 ) {
     fun toRuleLine(): String {
         val customMarker = if (isCustom) " # custom" else ""
@@ -18,7 +20,21 @@ data class ClashRule(
             if (type.equals("MATCH", ignoreCase = true)) {
                 "MATCH,$policy"
             } else {
-                val suffix = if (noResolve) ",no-resolve" else ""
+                val flags =
+                    buildList {
+                        val seen = hashSetOf<String>()
+                        for (rawFlag in extraFlags) {
+                            val trimmed = rawFlag.trim()
+                            if (trimmed.isEmpty() || trimmed.equals("no-resolve", ignoreCase = true)) continue
+                            if (seen.add(trimmed.lowercase(Locale.ROOT))) {
+                                add(trimmed)
+                            }
+                        }
+                        if (noResolve) {
+                            add("no-resolve")
+                        }
+                    }
+                val suffix = if (flags.isEmpty()) "" else ",${flags.joinToString(",")}"
                 "$type,$payload,$policy$suffix"
             }
         val escaped = ruleExpr.replace("'", "''")
@@ -138,7 +154,18 @@ data class ClashRule(
                         isCustom = isCustom,
                     )
                 } else if (parts.size >= 3) {
-                    val hasNoResolve = parts.drop(3).any { it.equals("no-resolve", ignoreCase = true) }
+                    var hasNoResolve = false
+                    val extraFlags = mutableListOf<String>()
+                    val seenExtraFlags = hashSetOf<String>()
+                    for (flag in parts.drop(3)) {
+                        val trimmedFlag = flag.trim()
+                        if (trimmedFlag.isEmpty()) continue
+                        if (trimmedFlag.equals("no-resolve", ignoreCase = true)) {
+                            hasNoResolve = true
+                        } else if (seenExtraFlags.add(trimmedFlag.lowercase(Locale.ROOT))) {
+                            extraFlags.add(trimmedFlag)
+                        }
+                    }
                     return ClashRule(
                         id = ruleId,
                         type = type,
@@ -146,6 +173,7 @@ data class ClashRule(
                         policy = parts[2],
                         noResolve = hasNoResolve,
                         isCustom = isCustom,
+                        extraFlags = extraFlags,
                     )
                 }
             }

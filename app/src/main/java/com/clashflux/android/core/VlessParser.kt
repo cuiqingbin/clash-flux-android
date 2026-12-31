@@ -79,7 +79,8 @@ object VlessParser {
 
         val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val proxies = mutableListOf<Map<String, Any>>()
-        val usedNames = hashMapOf<String, Int>()
+        val usedNames = hashSetOf<String>()
+        val nextCounts = hashMapOf<String, Int>()
         val proxyNames = mutableListOf<String>()
 
         var index = 1
@@ -87,7 +88,7 @@ object VlessParser {
             val parsed = parseNode(line, index) ?: continue
             val mutable = parsed.toMutableMap()
             val baseName = (mutable["name"]?.toString() ?: "").ifBlank { "$defaultName $index" }
-            val uniqueName = deduplicateName(baseName, usedNames)
+            val uniqueName = deduplicateName(baseName, usedNames, nextCounts)
             mutable["name"] = uniqueName
             proxies.add(mutable)
             proxyNames.add(uniqueName)
@@ -159,11 +160,20 @@ object VlessParser {
 
     private fun deduplicateName(
         baseName: String,
-        seenCounts: MutableMap<String, Int>,
+        usedNames: MutableSet<String>,
+        nextCounts: MutableMap<String, Int>,
     ): String {
-        val count = seenCounts.getOrDefault(baseName, 0) + 1
-        seenCounts[baseName] = count
-        return if (count == 1) baseName else "$baseName ($count)"
+        if (usedNames.add(baseName)) {
+            return baseName
+        }
+        var count = nextCounts.getOrDefault(baseName, 2)
+        var candidate = "$baseName ($count)"
+        while (!usedNames.add(candidate)) {
+            count++
+            candidate = "$baseName ($count)"
+        }
+        nextCounts[baseName] = count + 1
+        return candidate
     }
 
     private fun parseNode(
@@ -202,7 +212,11 @@ object VlessParser {
                 rawBody.substring(0, rawHashIdx) to
                     percentDecodeUtf8(rawBody.substring(rawHashIdx + 1).trim()).ifEmpty { defaultRemark }
             } else {
-                val searchStart = rawBody.indexOf('@').let { if (it >= 0) it + 1 else 0 }
+                // 仅在查询参数 '?' 之前的权威段内定位最后一个 '@'，避免凭据或查询参数中的 '@' 干扰 '%23' 备注解析
+                val queryIdx = rawBody.indexOf('?')
+                val authorityEnd = if (queryIdx != -1) queryIdx else rawBody.length
+                val lastAuthorityAt = if (authorityEnd > 0) rawBody.lastIndexOf('@', startIndex = authorityEnd - 1) else -1
+                val searchStart = if (lastAuthorityAt >= 0) lastAuthorityAt + 1 else 0
                 val encHashIdx = rawBody.indexOf("%23", startIndex = searchStart)
                 if (encHashIdx != -1) {
                     rawBody.substring(0, encHashIdx) to
@@ -228,7 +242,7 @@ object VlessParser {
         defaultPort: Int = 443,
     ): StandardUri? {
         val parts = splitUriParts(uriString, schemePrefix, defaultRemark) ?: return null
-        val atIdx = parts.authorityPart.indexOf('@')
+        val atIdx = parts.authorityPart.lastIndexOf('@')
         if (atIdx == -1) return null
 
         val userInfo = percentDecodeUtf8(parts.authorityPart.substring(0, atIdx).trim())
@@ -535,7 +549,7 @@ object VlessParser {
         var password: String? = null
         val hostPortRaw: String
 
-        val atIdx = authority.indexOf('@')
+        val atIdx = authority.lastIndexOf('@')
         if (atIdx != -1) {
             val userPart = authority.substring(0, atIdx).trim()
             hostPortRaw = authority.substring(atIdx + 1).trim()
@@ -555,7 +569,7 @@ object VlessParser {
         } else {
             val decodedFull = decodeBase64Utf8(authority)?.takeIf { it.contains('@') }
             if (decodedFull != null) {
-                val innerAt = decodedFull.indexOf('@')
+                val innerAt = decodedFull.lastIndexOf('@')
                 val userPart = decodedFull.substring(0, innerAt)
                 hostPortRaw = decodedFull.substring(innerAt + 1)
                 val colonIdx = userPart.indexOf(':')
@@ -600,7 +614,7 @@ object VlessParser {
             val parts = splitUriParts(uriString, "ss://", "SS 节点 $index") ?: return null
             val mainPart = parts.authorityPart
             val queryParams = parts.queryParams
-            val atIdx = mainPart.indexOf('@')
+            val atIdx = mainPart.lastIndexOf('@')
 
             val cipher: String
             val password: String
@@ -621,7 +635,7 @@ object VlessParser {
                 port = p
             } else {
                 val decoded = decodeBase64Utf8(mainPart) ?: return null
-                val at = decoded.indexOf('@')
+                val at = decoded.lastIndexOf('@')
                 if (at == -1) return null
                 val user = decoded.substring(0, at)
                 val colon = user.indexOf(':')

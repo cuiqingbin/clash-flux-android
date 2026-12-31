@@ -132,4 +132,43 @@ class VlessParserRegressionTest {
         assertEquals("", VlessParser.parseToClashYaml(badPortAlpha))
         assertEquals("", VlessParser.parseToClashYaml(emptyHost))
     }
+
+    @Test
+    fun splitUriParts_preservesAtAndEncodedHashInCredentialsWithAndWithoutQueryAt() {
+        val rawHashUri = "trojan://user@pass%23word@example.com:443#RawRemark"
+        val encodedHashUri = "trojan://user@pass%23word@example.com:443%23EncodedRemark"
+        val queryWithAtAndEncodedHashUri =
+            "trojan://user@pass%23word@example.com:443?sni=cdn.example.com&tag=a@b%23QueryRemark"
+
+        val rawNode = ClashConfigEditor.extractProxies(VlessParser.parseToClashYaml(rawHashUri)).single()
+        assertEquals("user@pass#word", rawNode["password"])
+        assertEquals("example.com", rawNode["server"])
+        assertEquals("RawRemark", rawNode["name"])
+
+        val encodedNode = ClashConfigEditor.extractProxies(VlessParser.parseToClashYaml(encodedHashUri)).single()
+        assertEquals("user@pass#word", encodedNode["password"])
+        assertEquals("example.com", encodedNode["server"])
+        assertEquals("EncodedRemark", encodedNode["name"])
+
+        val queryNode = ClashConfigEditor.extractProxies(VlessParser.parseToClashYaml(queryWithAtAndEncodedHashUri)).single()
+        assertEquals("user@pass#word", queryNode["password"])
+        assertEquals("example.com", queryNode["server"])
+        assertEquals("cdn.example.com", queryNode["sni"])
+        assertEquals("QueryRemark", queryNode["name"])
+    }
+
+    @Test
+    fun deduplicateName_skipsMultiplePreexistingNumberedNamesWithoutCollision() {
+        val sub =
+            listOf(
+                "hy2://p1@a.example.com:443#SG",
+                "hy2://p2@b.example.com:443#SG%20(2)",
+                "hy2://p3@c.example.com:443#SG%20(3)",
+                "hy2://p4@d.example.com:443#SG",
+            ).joinToString("\n")
+
+        val yaml = VlessParser.parseToClashYaml(sub)
+        val names = ClashConfigEditor.extractProxies(yaml).map { it["name"] }
+        assertEquals(listOf("SG", "SG (2)", "SG (3)", "SG (4)"), names)
+    }
 }

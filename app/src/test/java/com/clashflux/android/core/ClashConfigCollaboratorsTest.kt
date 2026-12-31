@@ -187,4 +187,36 @@ class ClashConfigCollaboratorsTest {
         assertTrue(prepared.contains("sniffer:"))
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
     }
+
+    @Test
+    fun clashRulesEditor_parsesFlowSectionsPreservesExtraFlagsAndFallsBackOnMalformedFlow() {
+        val inlineCommentLines =
+            listOf("rules: !!seq ['IP-CIDR,192.168.1.0/24,DIRECT,src', 'MATCH,PROXY'] # trailing comment")
+        val inlineParsed = ClashRulesEditor.parseRulesFromSectionLines(inlineCommentLines, generateIds = false)
+        assertEquals(2, inlineParsed.size)
+        assertEquals(listOf("src"), inlineParsed[0].extraFlags)
+        assertFalse(inlineParsed[0].noResolve)
+
+        val nextLineFlowLines =
+            listOf(
+                "rules: # 换行流式列表",
+                "  # 注释行",
+                "  [",
+                "    'IP-CIDR,10.2.0.0/16,DIRECT,src,no-resolve',",
+                "    'MATCH,DIRECT'",
+                "  ]",
+            )
+        val nextLineParsed = ClashRulesEditor.parseRulesFromSectionLines(nextLineFlowLines, generateIds = false)
+        assertEquals(2, nextLineParsed.size)
+        assertEquals(listOf("src"), nextLineParsed[0].extraFlags)
+        assertTrue(nextLineParsed[0].noResolve)
+        assertEquals("  - 'IP-CIDR,10.2.0.0/16,DIRECT,src,no-resolve'", nextLineParsed[0].toRuleLine())
+
+        val malformedLines =
+            listOf(
+                "rules: [",
+                "  'DOMAIN,unclosed.example.com,DIRECT',",
+            )
+        assertEquals(emptyList<ClashRule>(), ClashRulesEditor.parseRulesFromSectionLines(malformedLines, generateIds = false))
+    }
 }

@@ -452,4 +452,100 @@ class ClashConfigEditorTest {
         assertEquals("G1", parsed.groups.first().name)
         assertTrue(parsed.hostPortMap.containsKey("FlowNode"))
     }
+
+    @Test
+    fun `parses flow-style rules across inline comments multiline next-line and malformed fallback`() {
+        val inlineCommentYaml =
+            """
+            mode: rule
+            rules: ['DOMAIN,a.example.com,DIRECT', 'MATCH,PROXY'] # inline flow comment
+            """.trimIndent()
+        val inlineRules = ClashConfigEditor.parseRules(inlineCommentYaml)
+        assertEquals(2, inlineRules.size)
+        assertEquals("DOMAIN", inlineRules[0].type)
+        assertEquals("a.example.com", inlineRules[0].payload)
+        assertEquals("MATCH", inlineRules[1].type)
+
+        val multilineFlowYaml =
+            """
+            mode: rule
+            rules: &flow_rules [
+              'DOMAIN,first.example.com,DIRECT',
+              # 流式列表内部注释
+              'AND,((DOMAIN,a.com),(NETWORK,tcp)),PROXY',
+              'IP-CIDR,192.168.1.0/24,DIRECT,src,no-resolve',
+              'MATCH,PROXY',
+            ]
+            proxies: []
+            """.trimIndent()
+        val multilineRules = ClashConfigEditor.parseRules(multilineFlowYaml)
+        assertEquals(4, multilineRules.size)
+        assertEquals("((DOMAIN,a.com),(NETWORK,tcp))", multilineRules[1].payload)
+        assertEquals(listOf("src"), multilineRules[2].extraFlags)
+        assertTrue(multilineRules[2].noResolve)
+        assertEquals("MATCH", multilineRules[3].type)
+
+        val nextLineFlowYaml =
+            """
+            mode: rule
+            rules: # 换行起始的流式列表
+              # 前置注释
+              [
+                'IP-CIDR,10.0.0.0/8,DIRECT,src',
+                'MATCH,DIRECT'
+              ]
+            """.trimIndent()
+        val nextLineRules = ClashConfigEditor.parseRules(nextLineFlowYaml)
+        assertEquals(2, nextLineRules.size)
+        assertEquals(listOf("src"), nextLineRules[0].extraFlags)
+        assertFalse(nextLineRules[0].noResolve)
+
+        val malformedFlowYaml =
+            """
+            mode: rule
+            rules: [
+              'DOMAIN,broken.example.com,DIRECT',
+              'MATCH,PROXY'
+            """.trimIndent()
+        assertEquals(emptyList<ClashRule>(), ClashConfigEditor.parseRules(malformedFlowYaml))
+    }
+
+    @Test
+    fun `preserves mihomo extra rule flags across saveRules and prepareRuntimeRules round-trips`() {
+        val yaml =
+            """
+            mode: rule
+            rules:
+              - IP-CIDR,192.168.1.0/24,DIRECT,src
+              - IP-CIDR,10.1.0.0/16,DIRECT,src,NO-RESOLVE,no-resolve,SRC
+              - IP-CIDR,172.16.1.0/24,PROXY,no-resolve,src
+              - MATCH,PROXY
+            """.trimIndent()
+
+        val parsed = ClashConfigEditor.parseRules(yaml)
+        assertEquals(4, parsed.size)
+        assertEquals(listOf("src"), parsed[0].extraFlags)
+        assertFalse(parsed[0].noResolve)
+        assertEquals(listOf("src"), parsed[1].extraFlags)
+        assertTrue(parsed[1].noResolve)
+        assertEquals(listOf("src"), parsed[2].extraFlags)
+        assertTrue(parsed[2].noResolve)
+
+        val saved = ClashConfigEditor.saveRules(yaml, parsed)
+        assertTrue(saved.contains("'IP-CIDR,192.168.1.0/24,DIRECT,src'"))
+        assertTrue(saved.contains("'IP-CIDR,10.1.0.0/16,DIRECT,src,no-resolve'"))
+        assertTrue(saved.contains("'IP-CIDR,172.16.1.0/24,PROXY,src,no-resolve'"))
+
+        val reparsedAfterSave = ClashConfigEditor.parseRules(saved)
+        assertEquals(parsed.map { it.extraFlags to it.noResolve }, reparsedAfterSave.map { it.extraFlags to it.noResolve })
+
+        val runtimeYaml = ClashConfigEditor.prepareRuntimeRules(yaml, bypassLan = true)
+        val runtimeRules = ClashConfigEditor.parseRules(runtimeYaml)
+        val srcOnly = runtimeRules.first { it.payload == "192.168.1.0/24" }
+        assertEquals(listOf("src"), srcOnly.extraFlags)
+        assertFalse(srcOnly.noResolve)
+        val srcAndNoResolve = runtimeRules.first { it.payload == "10.1.0.0/16" }
+        assertEquals(listOf("src"), srcAndNoResolve.extraFlags)
+        assertTrue(srcAndNoResolve.noResolve)
+    }
 }

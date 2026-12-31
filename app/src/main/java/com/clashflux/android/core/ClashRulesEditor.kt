@@ -137,13 +137,8 @@ internal object ClashRulesEditor {
     ): List<ClashRule> {
         rulesParseCount.incrementAndGet()
         if (sectionLines.isEmpty()) return emptyList()
-        val firstLine = sectionLines.first()
-        val keyAndRest = YamlDocumentCodec.extractTopLevelKeyAndRest(firstLine)
-        if (keyAndRest != null && keyAndRest.first == "rules") {
-            val inlineRest = keyAndRest.second
-            if (inlineRest.startsWith("[") && inlineRest.endsWith("]")) {
-                return parseInlineRulesList(inlineRest, generateIds)
-            }
+        if (isFlowRulesSection(sectionLines)) {
+            return parseFlowRulesSection(sectionLines, generateIds)
         }
         val rules = mutableListOf<ClashRule>()
         for (i in 1 until sectionLines.size) {
@@ -199,42 +194,111 @@ internal object ClashRulesEditor {
         }
 
         val rules = mutableListOf<ClashRule>()
-        var inRulesSection = false
+        // 0 = 不在 rules 段内；1 = 待判断首个内容行；2 = 标准块级列表快速路径；3 = 流式列表收集模式
+        var sectionMode = 0
+        var rulesHeaderLine = ""
+        var flowSectionLines: MutableList<String>? = null
+
+        fun flushFlowSection() {
+            val collected = flowSectionLines ?: return
+            parseFlowRulesSection(collected, generateIds).forEach { rules.add(it) }
+            flowSectionLines = null
+        }
 
         for (line in sanitized.lineSequence()) {
+            if (YamlDocumentCodec.isTopLevelDocumentEndMarker(line)) {
+                flushFlowSection()
+                break
+            }
             val keyAndRest = YamlDocumentCodec.extractTopLevelKeyAndRest(line)
             if (keyAndRest != null) {
+                flushFlowSection()
                 if (keyAndRest.first == "rules") {
-                    inRulesSection = true
-                    val inlineRest = keyAndRest.second
-                    if (inlineRest.startsWith("[") && inlineRest.endsWith("]")) {
-                        parseInlineRulesList(inlineRest, generateIds).forEach { rules.add(it) }
-                        inRulesSection = false
+                    val normalizedInline = YamlDocumentCodec.stripLeadingYamlNodeProperties(keyAndRest.second)
+                    when {
+                        normalizedInline.startsWith("[") -> {
+                            sectionMode = 3
+                            flowSectionLines = mutableListOf(line)
+                        }
+
+                        normalizedInline.isEmpty() || normalizedInline.startsWith("#") -> {
+                            sectionMode = 1
+                            rulesHeaderLine = line
+                        }
+
+                        else -> {
+                            sectionMode = 2
+                        }
                     }
                 } else {
-                    inRulesSection = false
+                    sectionMode = 0
                 }
                 continue
             }
 
-            if (inRulesSection) {
-                val trimmed = line.trim()
-                if (trimmed.startsWith("-")) {
-                    ClashRule.fromLine(trimmed, generateId = generateIds)?.let { rules.add(it) }
+            when (sectionMode) {
+                3 -> {
+                    flowSectionLines?.add(line)
+                }
+
+                1 -> {
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                        continue
+                    }
+                    if (YamlDocumentCodec.stripLeadingYamlNodeProperties(trimmed).startsWith("[")) {
+                        sectionMode = 3
+                        flowSectionLines = mutableListOf(rulesHeaderLine, line)
+                    } else {
+                        sectionMode = 2
+                        if (trimmed.startsWith("-")) {
+                            ClashRule.fromLine(trimmed, generateId = generateIds)?.let { rules.add(it) }
+                        }
+                    }
+                }
+
+                2 -> {
+                    val trimmed = line.trim()
+                    if (trimmed.startsWith("-")) {
+                        ClashRule.fromLine(trimmed, generateId = generateIds)?.let { rules.add(it) }
+                    }
                 }
             }
         }
+        flushFlowSection()
         return rules
     }
 
-    private fun parseInlineRulesList(
-        inlineList: String,
+    private fun isFlowRulesSection(sectionLines: List<String>): Boolean {
+        if (sectionLines.isEmpty()) return false
+        val keyAndRest = YamlDocumentCodec.extractTopLevelKeyAndRest(sectionLines.first()) ?: return false
+        if (keyAndRest.first != "rules") return false
+        val normalizedInline = YamlDocumentCodec.stripLeadingYamlNodeProperties(keyAndRest.second)
+        if (normalizedInline.startsWith("[")) return true
+        if (normalizedInline.isNotEmpty() && !normalizedInline.startsWith("#")) return false
+        for (i in 1 until sectionLines.size) {
+            val trimmed = sectionLines[i].trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            return YamlDocumentCodec.stripLeadingYamlNodeProperties(trimmed).startsWith("[")
+        }
+        return false
+    }
+
+    private fun parseFlowRulesSection(
+        sectionLines: List<String>,
         generateIds: Boolean,
     ): List<ClashRule> {
+        if (sectionLines.isEmpty()) return emptyList()
         return try {
             YamlDocumentCodec.sectionParseCount.incrementAndGet()
-            val loaded = YamlDocumentCodec.createSafeYaml().load<Any>(inlineList) as? List<*> ?: return emptyList()
-            loaded.mapNotNull { item -> item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) } }
+            val loaded =
+                YamlDocumentCodec.createSafeYaml().load<Any>(sectionLines.joinToString("\n")) as? Map<*, *>
+                    ?: return emptyList()
+            val rawRules =
+                loaded["rules"] as? List<*>
+                    ?: loaded.entries.firstOrNull { it.key?.toString() == "rules" }?.value as? List<*>
+                    ?: return emptyList()
+            rawRules.mapNotNull { item -> item?.toString()?.let { ClashRule.fromLine(it, generateId = generateIds) } }
         } catch (_: Exception) {
             emptyList()
         }
