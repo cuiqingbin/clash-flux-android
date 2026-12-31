@@ -35,9 +35,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -47,6 +44,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          validate-wrappers: true
           cache-cleanup: on-success
           cache-read-only: true
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
@@ -57,8 +55,26 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run unit tests and Lint
-        run: ./gradlew testDebugUnitTest lintDebug -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}"
+      - name: Run Spotless, unit tests, AndroidTest compilation, and Android Lint
+        run: ./gradlew spotlessCheck testDebugUnitTest compileDebugAndroidTestKotlin lintDebug --continue -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}"
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-reports
+          path: app/build/reports/lint-results-debug.html
+          retention-days: 14
+          if-no-files-found: ignore
 
   build:
     runs-on: ubuntu-latest
@@ -72,9 +88,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-tags: true
-
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Resolve Release Version
         env:
@@ -127,6 +140,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          validate-wrappers: true
           cache-cleanup: on-success
           cache-read-only: true
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
@@ -170,11 +184,20 @@ jobs:
           if [ -n "${RELEASE_VERSION_CODE:-}" ]; then
             gradle_args+=("-PreleaseVersionCode=${RELEASE_VERSION_CODE}")
           fi
-          ./gradlew assembleRelease -x lintVitalRelease -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}" "${gradle_args[@]}"
+          ./gradlew assembleRelease -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}" "${gradle_args[@]}"
 
       - name: Remove Temporary Release Keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload release vital lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-vital-lint-reports
+          path: app/build/reports/lint-results-release*.html
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Verify Release APK Signature
         env:

@@ -34,9 +34,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -46,6 +43,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          validate-wrappers: true
           cache-cleanup: on-success
           cache-read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
           # 需在仓库 Settings -> Secrets and variables -> Actions 中配置 GRADLE_ENCRYPTION_KEY（使用 `openssl rand -base64 16` 生成）以持久化 Configuration Cache
@@ -93,11 +91,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Detect release-smoke trigger
         id: filter
@@ -114,6 +107,13 @@ jobs:
 
           if [ -z "${BASE_SHA:-}" ] || [ -z "${HEAD_SHA:-}" ]; then
             echo "Missing PR base/head SHA; running release-smoke defensively."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 仅在 pull_request 时按需执行无标签、无 blob 的定向拉取以支持三点 git diff
+          if ! git fetch --no-tags --filter=blob:none origin "${BASE_SHA}" "${HEAD_SHA}"; then
+            echo "git fetch failed; running release-smoke defensively."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -166,8 +166,10 @@ jobs:
         if: steps.filter.outputs.should_run == 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          validate-wrappers: true
           cache-cleanup: on-success
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+          # 仅由 ci 作业在 main 推送时写入共享依赖缓存，避免双作业重复上传大体积依赖缓存
+          cache-read-only: true
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           gradle-home-cache-excludes: |
             caches/transforms-*
@@ -186,6 +188,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-vital-lint-reports
-          path: app/build/reports/lint-results-release.html
+          path: app/build/reports/lint-results-release*.html
           retention-days: 14
           if-no-files-found: ignore
