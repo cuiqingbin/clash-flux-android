@@ -45,7 +45,11 @@ internal class ProfileIndexStore(
     internal fun readProfilesUnlocked(failOnUnrecoverableCorruption: Boolean = false): List<Profile> {
         val file = profilesIndexFile
         if (!file.exists()) {
-            val quarantined = unrecoveredCorruptIndexName
+            var quarantined = unrecoveredCorruptIndexName
+            if (quarantined == null || !File(baseDir, quarantined).exists()) {
+                quarantined = findLatestQuarantinedCorruptIndexName()
+                unrecoveredCorruptIndexName = quarantined
+            }
             if (failOnUnrecoverableCorruption && quarantined != null) {
                 throw IllegalStateException("配置索引已损坏且无可用备份（已隔离至 $quarantined），已拒绝静默覆盖")
             }
@@ -54,13 +58,11 @@ internal class ProfileIndexStore(
         return try {
             val raw = file.readText()
             if (raw.isBlank()) {
-                unrecoveredCorruptIndexName = null
-                emptyList()
-            } else {
-                val parsed = json.decodeFromString<List<Profile>>(raw)
-                unrecoveredCorruptIndexName = null
-                parsed
+                throw IllegalStateException("配置索引 profiles.json 为空或仅包含空白字符")
             }
+            val parsed = json.decodeFromString<List<Profile>>(raw)
+            unrecoveredCorruptIndexName = null
+            parsed
         } catch (e: Exception) {
             val corruptFile = quarantineCorruptIndexFile(file)
             val recovered = tryRecoverProfilesFromBackup(file)
@@ -132,14 +134,21 @@ internal class ProfileIndexStore(
     }
 
     internal fun rollbackUpdatedYaml(yamlFile: File, previousYaml: String?) {
-        val backup = backupFileFor(yamlFile)
-        val restored = when {
-            backup.exists() && backup.length() > 0L -> runCatching { backup.readText() }.getOrNull() ?: previousYaml
-            else -> previousYaml
+        if (previousYaml != null) {
+            runCatching { AtomicFileOps.writeTextAtomic(yamlFile, previousYaml) }
+        } else {
+            runCatching { yamlFile.delete() }
         }
-        if (restored != null) {
-            runCatching { AtomicFileOps.writeTextAtomic(yamlFile, restored) }
-        }
+    }
+
+    private fun findLatestQuarantinedCorruptIndexName(): String? {
+        val prefix = "${profilesIndexFile.name}.corrupt."
+        val candidates = baseDir.listFiles { entry ->
+            entry.isFile && entry.name.startsWith(prefix)
+        }.orEmpty()
+        return candidates.maxWithOrNull(
+            compareBy<File> { it.lastModified() }.thenBy { it.name }
+        )?.name
     }
 
     private fun quarantineCorruptIndexFile(file: File): File? {

@@ -47,6 +47,7 @@ object VlessParser {
     }
 
     fun isNodeUri(text: String): Boolean {
+        if (isClashYaml(text)) return false
         return text.lineSequence().any { line -> startsWithNodeScheme(line) }
     }
 

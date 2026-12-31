@@ -10,6 +10,19 @@ import java.util.Locale
  */
 internal object ProviderSecuritySanitizer {
 
+    internal const val DEFAULT_SAFE_PROXY_GROUP_URL = "https://cp.cloudflare.com/generate_204"
+
+    private val healthCheckGroupTypes = setOf(
+        "url-test",
+        "fallback",
+        "load-balance"
+    )
+
+    internal data class ProxyGroupsSanitizeResult(
+        val groups: List<Any>,
+        val modified: Boolean
+    )
+
     private val blockedHostNames = setOf(
         "localhost",
         "ip6-localhost",
@@ -118,6 +131,56 @@ internal object ProviderSecuritySanitizer {
         }
     }
 
+    fun sanitizeProxyGroupsList(raw: Any?): List<Any>? =
+        sanitizeProxyGroupsListWithStatus(raw)?.groups
+
+    internal fun sanitizeProxyGroupsListWithStatus(raw: Any?): ProxyGroupsSanitizeResult? {
+        val list = raw as? List<*> ?: return null
+        val sanitized = mutableListOf<Any>()
+        var modified = false
+
+        for (item in list) {
+            if (item !is Map<*, *>) {
+                YamlDocumentCodec.normalizeYamlValue(item)?.let { sanitized.add(it) }
+                continue
+            }
+            val entryMap = YamlDocumentCodec.normalizeYamlMap(item)?.toMutableMap() ?: continue
+            val urlKeys = entryMap.keys.filter { it.equals("url", ignoreCase = true) }
+            if (urlKeys.isNotEmpty()) {
+                val groupType = entryMap.entries
+                    .lastOrNull { it.key.equals("type", ignoreCase = true) }
+                    ?.value?.toString()?.trim()?.lowercase(Locale.ROOT)
+
+                var allUrlsSafe = true
+                var canonicalUrl: String? = null
+                for (urlKey in urlKeys) {
+                    val rawUrl = entryMap.remove(urlKey)?.toString()?.trim()
+                    if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
+                        allUrlsSafe = false
+                    } else if (canonicalUrl == null) {
+                        canonicalUrl = rawUrl
+                    } else if (canonicalUrl != rawUrl) {
+                        allUrlsSafe = false
+                    }
+                }
+
+                if (allUrlsSafe && canonicalUrl != null) {
+                    entryMap["url"] = canonicalUrl
+                    if (urlKeys.size > 1 || urlKeys.single() != "url") {
+                        modified = true
+                    }
+                } else {
+                    modified = true
+                    if (groupType in healthCheckGroupTypes) {
+                        entryMap["url"] = DEFAULT_SAFE_PROXY_GROUP_URL
+                    }
+                }
+            }
+            sanitized.add(entryMap)
+        }
+        return ProxyGroupsSanitizeResult(groups = sanitized, modified = modified)
+    }
+
     fun buildSafeProviderPath(sectionKey: String, providerName: String): String {
         val safeBase = providerName
             .replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -141,16 +204,21 @@ internal object ProviderSecuritySanitizer {
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         if (uri.userInfo != null) return false
 
-        val rawHost = uri.host?.trim()?.removeSuffix(".")?.lowercase(Locale.ROOT) ?: return false
-        if (rawHost.isEmpty()) return false
-        if (rawHost in blockedHostNames || blockedHostSuffixes.any { rawHost.endsWith(it) }) {
+        val rawHost = uri.host ?: return false
+        return isPublicHost(rawHost)
+    }
+
+    internal fun isPublicHost(rawHost: String): Boolean {
+        val normalized = rawHost.trim().removeSuffix(".").lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return false
+        if (normalized in blockedHostNames || blockedHostSuffixes.any { normalized.endsWith(it) }) {
             return false
         }
 
-        val unbracketed = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
-            rawHost.substring(1, rawHost.length - 1)
+        val unbracketed = if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized.substring(1, normalized.length - 1)
         } else {
-            rawHost
+            normalized
         }
         if (unbracketed.isEmpty()) return false
 
@@ -170,6 +238,7 @@ internal object ProviderSecuritySanitizer {
 
         // 标准域名必须包含至少一个点号且符合 LDH 字符规范
         if (!unbracketed.contains('.')) return false
+        if (unbracketed.contains("..")) return false
         if (!unbracketed.all { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '-' }) return false
         if (unbracketed.startsWith('.') || unbracketed.startsWith('-') || unbracketed.endsWith('-')) return false
         return true

@@ -258,5 +258,21 @@ class VlessParserTest {
             "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#proxies:server:port"
         assertTrue(VlessParser.isNodeUri(misleadingRemarkUri))
         assertFalse(VlessParser.isClashYaml(misleadingRemarkUri))
+
+        val clashYamlWithEmbeddedNodeScheme = """
+            proxies:
+              - name: Node1
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+            # smuggled line below
+            vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#Smuggled
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+        assertTrue(VlessParser.isClashYaml(clashYamlWithEmbeddedNodeScheme))
+        assertFalse(VlessParser.isNodeUri(clashYamlWithEmbeddedNodeScheme))
     }
 }

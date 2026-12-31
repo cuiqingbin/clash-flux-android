@@ -221,4 +221,50 @@ class YamlConfigPerformanceRegressionTest {
         assertTrue(runtimeYaml.contains("192.168.0.0/16"))
         assertTrue(runtimeYaml.contains("DOMAIN-SUFFIX,zero9999.example.com,Proxy"))
     }
+
+    @Test
+    fun singlePassMultiSectionApis_minimizeSanitizeAndTopLevelScanCountsOnTenThousandRules() {
+        val largeYaml = buildLargeYaml(10_000)
+
+        // 1. YamlProxyGroupParser.parse: 1 sanitizeYaml + 1 topLevelScan + 0 full parses
+        ClashConfigEditor.resetParseCountersForTesting()
+        val t0 = System.nanoTime()
+        val parsed = YamlProxyGroupParser.parse(largeYaml)
+        val parseMs = (System.nanoTime() - t0) / 1_000_000L
+        assertEquals(1, parsed.groups.size)
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
+        assertEquals(1, ClashConfigEditor.topLevelScanCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // 2. extractAvailablePolicies: 1 sanitizeYaml + 1 topLevelScan + 0 full parses
+        ClashConfigEditor.resetParseCountersForTesting()
+        val policies = ClashConfigEditor.extractAvailablePolicies(largeYaml)
+        assertTrue(policies.contains("Proxy"))
+        assertTrue(policies.contains("HK-01"))
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
+        assertEquals(1, ClashConfigEditor.topLevelScanCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // 3. extractProxies: 1 sanitizeYaml + 1 topLevelScan + 0 full parses
+        ClashConfigEditor.resetParseCountersForTesting()
+        val proxies = ClashConfigEditor.extractProxies(largeYaml).map { it.toMutableMap() }
+        assertEquals(2, proxies.size)
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
+        assertEquals(1, ClashConfigEditor.topLevelScanCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // 4. saveProxiesWithSections (节点改名并同步更新 proxy-groups): 1 sanitizeYaml + 2 topLevelScan (1 读 1 写) + 0 full parses
+        proxies[0]["name"] = "HK-01-Renamed"
+        ClashConfigEditor.resetParseCountersForTesting()
+        val t1 = System.nanoTime()
+        val (updatedYaml, renderedSections) = ClashConfigEditor.saveProxiesWithSections(largeYaml, proxies)
+        val saveMs = (System.nanoTime() - t1) / 1_000_000L
+        assertEquals(2, renderedSections.size)
+        assertTrue(updatedYaml.contains("HK-01-Renamed"))
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
+        assertEquals(2, ClashConfigEditor.topLevelScanCount.get())
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        println("10k-rule single-pass counters verified: parse=${parseMs}ms, saveProxiesWithSections=${saveMs}ms")
+    }
 }

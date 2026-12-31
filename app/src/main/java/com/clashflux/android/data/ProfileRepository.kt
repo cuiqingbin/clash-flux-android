@@ -325,11 +325,6 @@ class ProfileRepository @JvmOverloads internal constructor(
                 storageMutex.withLock {
                     val current = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
                     val target = current.find { it.id == profileId }
-                    if (target != null) {
-                        val file = File(target.filePath)
-                        runSuspendCatching { file.delete() }
-                        runSuspendCatching { indexStore.backupFileFor(file).delete() }
-                    }
 
                     val remaining = current.filterNot { it.id == profileId }
                     val finalUpdated = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {
@@ -338,6 +333,12 @@ class ProfileRepository @JvmOverloads internal constructor(
                         remaining
                     }
                     indexStore.writeProfilesUnlocked(finalUpdated)
+
+                    if (target != null) {
+                        val file = File(target.filePath)
+                        runSuspendCatching { file.delete() }
+                        runSuspendCatching { indexStore.backupFileFor(file).delete() }
+                    }
                     finalUpdated to finalUpdated.find { it.isSelected }
                 }
             }

@@ -11,8 +11,12 @@ internal object ClashProxyGroupEditor {
         val policies = linkedSetOf("DIRECT", "REJECT")
         val sanitized = YamlDocumentCodec.sanitizeYaml(yamlContent)
 
-        val groupsList = YamlDocumentCodec.parseListSectionWithFallback(sanitized, "proxy-groups")
-        val proxiesList = YamlDocumentCodec.parseListSectionWithFallback(sanitized, "proxies")
+        val sections = YamlDocumentCodec.parseListSectionsWithFallbackSanitized(
+            sanitized,
+            setOf("proxy-groups", "proxies")
+        )
+        val groupsList = sections["proxy-groups"]
+        val proxiesList = sections["proxies"]
         if (groupsList != null || proxiesList != null) {
             groupsList?.forEach { group ->
                 val name = (group as? Map<*, *>)?.get("name")?.toString()?.trim()
@@ -27,7 +31,7 @@ internal object ClashProxyGroupEditor {
 
         // 不完整 YAML 的回退行扫描
         var currentSection = ""
-        for (line in sanitized.lines()) {
+        for (line in sanitized.lineSequence()) {
             val key = YamlDocumentCodec.extractTopLevelKey(line)
             if (key != null) {
                 currentSection = key
@@ -45,10 +49,11 @@ internal object ClashProxyGroupEditor {
     }
 
     fun extractProxies(yamlContent: String): List<Map<String, Any>> {
-        val rawProxies = YamlDocumentCodec.parseListSectionWithFallback(
-            YamlDocumentCodec.sanitizeYaml(yamlContent),
-            "proxies"
-        ) ?: return emptyList()
+        val sanitized = YamlDocumentCodec.sanitizeYaml(yamlContent)
+        val rawProxies = YamlDocumentCodec.parseListSectionsWithFallbackSanitized(
+            sanitized,
+            setOf("proxies")
+        )["proxies"] ?: return emptyList()
         return rawProxies.mapNotNull { entry ->
             YamlDocumentCodec.normalizeYamlMap(entry)
         }
@@ -59,12 +64,27 @@ internal object ClashProxyGroupEditor {
         newProxies: List<Map<String, Any>>
     ): Pair<String, List<String>> {
         val sanitized = YamlDocumentCodec.sanitizeYaml(yamlContent)
-        val oldProxies = extractProxies(sanitized)
+        val existingSections = YamlDocumentCodec.parseListSectionsWithFallbackSanitized(
+            sanitized,
+            setOf("proxies", "proxy-groups")
+        )
+        val oldProxies = existingSections["proxies"]
+            ?.mapNotNull { YamlDocumentCodec.normalizeYamlMap(it) }
+            .orEmpty()
         val cleanedProxies = newProxies.mapNotNull { YamlDocumentCodec.normalizeYamlMap(it) }
 
         val proxiesSection = YamlDocumentCodec.dumpYamlSection("proxies", cleanedProxies)
-        val updatedWithProxies = YamlDocumentCodec.replaceTopLevelSection(sanitized, "proxies", proxiesSection)
-        val (finalYaml, groupsSection) = reconcileProxyGroupsWithSection(updatedWithProxies, oldProxies, cleanedProxies)
+        val groupsSection = reconcileProxyGroupsSection(
+            rawGroups = existingSections["proxy-groups"],
+            oldProxies = oldProxies,
+            newProxies = cleanedProxies
+        )
+
+        val replacements = linkedMapOf("proxies" to proxiesSection)
+        if (groupsSection != null) {
+            replacements["proxy-groups"] = groupsSection
+        }
+        val finalYaml = YamlDocumentCodec.replaceTopLevelSectionsSanitized(sanitized, replacements)
         val renderedSections = if (groupsSection != null) {
             listOf(proxiesSection, groupsSection)
         } else {
@@ -77,14 +97,15 @@ internal object ClashProxyGroupEditor {
         return saveProxiesWithSections(yamlContent, newProxies).first
     }
 
-    private fun reconcileProxyGroupsWithSection(
-        yamlContent: String,
+    private fun reconcileProxyGroupsSection(
+        rawGroups: List<*>?,
         oldProxies: List<Map<String, Any>>,
         newProxies: List<Map<String, Any>>
-    ): Pair<String, String?> {
+    ): String? {
+        if (rawGroups == null) return null
         val oldNames = oldProxies.mapNotNull { it["name"]?.toString()?.takeIf { n -> n.isNotBlank() } }
         val newNames = newProxies.mapNotNull { it["name"]?.toString()?.takeIf { n -> n.isNotBlank() } }
-        if (oldNames == newNames) return yamlContent to null
+        if (oldNames == newNames) return null
 
         val oldSet = oldNames.toSet()
         val newSet = newNames.toSet()
@@ -101,12 +122,10 @@ internal object ClashProxyGroupEditor {
 
         val removedNames = oldSet - newSet - renameMap.keys
         val addedNames = newNames.filter { it !in oldSet && it !in renameMap.values }
-        if (renameMap.isEmpty() && removedNames.isEmpty() && addedNames.isEmpty()) return yamlContent to null
+        if (renameMap.isEmpty() && removedNames.isEmpty() && addedNames.isEmpty()) return null
 
-        val rawGroups = YamlDocumentCodec.parseListSectionWithFallback(yamlContent, "proxy-groups")
-            ?: return yamlContent to null
         val normalizedGroups = rawGroups.mapNotNull { YamlDocumentCodec.normalizeYamlMap(it)?.toMutableMap() }
-        if (normalizedGroups.isEmpty()) return yamlContent to null
+        if (normalizedGroups.isEmpty()) return null
 
         val groupNames = normalizedGroups.mapNotNull { it["name"]?.toString() }.toSet()
         var anyModified = false
@@ -155,8 +174,7 @@ internal object ClashProxyGroupEditor {
             }
         }
 
-        if (!anyModified) return yamlContent to null
-        val groupsSection = YamlDocumentCodec.dumpYamlSection("proxy-groups", normalizedGroups)
-        return YamlDocumentCodec.replaceTopLevelSection(yamlContent, "proxy-groups", groupsSection) to groupsSection
+        if (!anyModified) return null
+        return YamlDocumentCodec.dumpYamlSection("proxy-groups", normalizedGroups)
     }
 }

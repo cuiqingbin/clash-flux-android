@@ -26,9 +26,17 @@ object ClashConfigEditor {
     internal val rulesParseCount: AtomicInteger
         get() = ClashRulesEditor.rulesParseCount
 
+    internal val sanitizeCallCount: AtomicInteger
+        get() = YamlDocumentCodec.sanitizeCallCount
+
+    internal val topLevelScanCount: AtomicInteger
+        get() = YamlDocumentCodec.topLevelScanCount
+
     internal fun resetParseCountersForTesting() {
         YamlDocumentCodec.fullDocumentParseCount.set(0)
         YamlDocumentCodec.sectionParseCount.set(0)
+        YamlDocumentCodec.sanitizeCallCount.set(0)
+        YamlDocumentCodec.topLevelScanCount.set(0)
         ClashRulesEditor.rulesParseCount.set(0)
     }
 
@@ -180,6 +188,12 @@ object ClashConfigEditor {
 
     internal fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? =
         YamlDocumentCodec.parseListSectionWithFallback(sanitizedYaml, sectionKey)
+
+    internal fun parseListSectionsWithFallbackSanitized(
+        sanitizedYaml: String,
+        sectionKeys: Set<String>
+    ): Map<String, List<*>> =
+        YamlDocumentCodec.parseListSectionsWithFallbackSanitized(sanitizedYaml, sectionKeys)
 
     internal fun loadYamlMapFullDocument(yamlContent: String): Map<String, Any>? =
         YamlDocumentCodec.loadYamlMapFullDocument(yamlContent)
