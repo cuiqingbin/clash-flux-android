@@ -528,4 +528,122 @@ class ProfileRepositoryBackupTest {
         assertTrue(mergedYaml.contains("custom2.example.com"))
         assertTrue(mergedYaml.contains("remote.example.com"))
     }
+
+    @Test
+    fun deleteProfile_preservesYamlAndBackupFilesWhenIndexWriteFails() = runBlocking {
+        val dir = tempFolder.newFolder("delete_index_fail")
+        val repo = ProfileRepository(dir)
+        val v1 = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        val v2 = "mixed-port: 7893\nrules:\n  - MATCH,DIRECT\n"
+
+        val (_, created) = repo.importLocalYamlProfile("KeepOnFail", v1).getOrThrow()
+        repo.writeProfileYaml(created.id, v2).getOrThrow()
+        val yamlFile = File(created.filePath)
+        val bakFile = File("${created.filePath}.bak")
+        assertTrue(yamlFile.exists())
+        assertTrue(bakFile.exists())
+
+        // 将 profiles.json.bak 预置为非空目录，使 writeProfilesUnlocked 写备份时稳定失败
+        val indexBakDir = File(dir, "profiles.json.bak")
+        if (indexBakDir.exists()) indexBakDir.deleteRecursively()
+        assertTrue(indexBakDir.mkdirs())
+        File(indexBakDir, "blocker").writeText("block")
+
+        val deleteResult = repo.deleteProfile(created.id)
+        assertTrue("索引写入失败时 deleteProfile 应返回失败", deleteResult.isFailure)
+        assertTrue("索引写入失败不得提前删除 .yaml", yamlFile.exists())
+        assertTrue("索引写入失败不得提前删除 .yaml.bak", bakFile.exists())
+        assertEquals(1, repo.loadProfiles().size)
+    }
+
+    @Test
+    fun updateProfile_sameContentRollbackKeepsV2InsteadOfStaleV1Backup() = runBlocking {
+        val dir = tempFolder.newFolder("update_rollback_same_content")
+        val v1 = "mode: rule\nproxies:\n  - name: NodeV1\n    type: trojan\n    server: n1.example.com\n    port: 443\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
+        val v2 = v1.replace("NodeV1", "NodeV2")
+
+        var remoteResponse = v1
+        var userInfoHeader: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val builder = Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(remoteResponse.toResponseBody("text/yaml".toMediaType()))
+                userInfoHeader?.let { builder.header("Subscription-Userinfo", it) }
+                builder.build()
+            }
+            .build()
+
+        val repo = ProfileRepository(dir, httpClient = client, allowCleartextForTesting = true)
+        val (_, created) = repo.addProfile("SameContentSub", "https://sub.example.com/config.yaml").getOrThrow()
+
+        // 本地编辑为 v2，此时 .bak 保存的是旧版 v1
+        repo.writeProfileYaml(created.id, v2).getOrThrow()
+        val yamlFile = File(created.filePath)
+        val bakFile = File("${created.filePath}.bak")
+        assertTrue(yamlFile.readText().contains("NodeV2"))
+        assertTrue(bakFile.readText().contains("NodeV1"))
+
+        // 远端返回与当前一致的 v2（附带流量头使索引内容变化），同时使写 profiles.json.bak 失败触发回滚
+        remoteResponse = v2
+        userInfoHeader = "upload=100; download=200; total=1000; expire=1893456000"
+        val indexBakDir = File(dir, "profiles.json.bak")
+        if (indexBakDir.exists()) indexBakDir.deleteRecursively()
+        assertTrue(indexBakDir.mkdirs())
+        File(indexBakDir, "blocker").writeText("block")
+
+        val updateResult = repo.updateProfile(created.id)
+        assertTrue("索引写入失败时 updateProfile 应返回失败", updateResult.isFailure)
+        assertTrue("回滚必须恢复更新前的 v2，而不能被陈旧 .bak 中的 v1 覆盖", yamlFile.readText().contains("NodeV2"))
+        assertFalse(yamlFile.readText().contains("NodeV1"))
+    }
+
+    @Test
+    fun loadProfiles_quarantinesZeroByteAndWhitespaceIndexAndRecoversFromBackup() = runBlocking {
+        val dir = tempFolder.newFolder("blank_index_recover")
+        val repo = ProfileRepository(dir)
+        val yaml = "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+
+        val (_, first) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
+        repo.importLocalYamlProfile("Second", yaml).getOrThrow()
+        val indexFile = File(dir, "profiles.json")
+        assertTrue(File(dir, "profiles.json.bak").exists())
+
+        // 1. 0 字节 profiles.json 必须隔离并从 .bak 恢复
+        indexFile.writeText("")
+        val recoveredFromZero = repo.loadProfiles()
+        assertTrue(recoveredFromZero.any { it.id == first.id })
+        assertEquals(1, dir.listFiles()?.count { it.name.startsWith("profiles.json.corrupt.") } ?: 0)
+
+        // 2. 纯空白 profiles.json 同样必须隔离并从 .bak 恢复
+        indexFile.writeText("   \n\t  ")
+        val recoveredFromWhitespace = repo.loadProfiles()
+        assertTrue(recoveredFromWhitespace.any { it.id == first.id })
+        assertEquals(2, dir.listFiles()?.count { it.name.startsWith("profiles.json.corrupt.") } ?: 0)
+    }
+
+    @Test
+    fun unrecoverableCorruptIndex_guardPersistsAcrossProcessRestart() = runBlocking {
+        val dir = tempFolder.newFolder("corrupt_guard_restart")
+        val indexFile = File(dir, "profiles.json")
+        indexFile.writeText("CORRUPT_NO_BACKUP")
+
+        val firstInstance = ProfileRepository(dir)
+        assertTrue(firstInstance.loadProfiles().isEmpty())
+        assertFalse(indexFile.exists())
+        assertEquals(1, dir.listFiles()?.count { it.name.startsWith("profiles.json.corrupt.") } ?: 0)
+
+        // 模拟应用进程重启：使用全新的 ProfileRepository 实例尝试写入，仍必须拒绝静默覆盖
+        val restartedInstance = ProfileRepository(dir)
+        val writeAfterRestart = restartedInstance.importLocalYamlProfile(
+            "AfterRestart",
+            "mixed-port: 7892\nrules:\n  - MATCH,DIRECT\n"
+        )
+        assertTrue("进程重启后写路径仍必须拒绝静默覆盖", writeAfterRestart.isFailure)
+        assertTrue(writeAfterRestart.exceptionOrNull()?.message.orEmpty().contains("损坏"))
+        assertTrue(File(dir, "profiles").listFiles().orEmpty().isEmpty())
+    }
 }

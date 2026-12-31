@@ -28,6 +28,8 @@ internal object YamlDocumentCodec {
 
     val fullDocumentParseCount = AtomicInteger(0)
     val sectionParseCount = AtomicInteger(0)
+    val sanitizeCallCount = AtomicInteger(0)
+    val topLevelScanCount = AtomicInteger(0)
 
     private val safeYamlTags = setOf(
         "!",
@@ -81,6 +83,7 @@ internal object YamlDocumentCodec {
             (ch in '\u0080'..'\u009F' && ch != '\u0085')
 
     fun sanitizeYaml(yamlContent: String): String {
+        sanitizeCallCount.incrementAndGet()
         var needsNormalization = false
         for (i in 0 until yamlContent.length) {
             val ch = yamlContent[i]
@@ -239,8 +242,15 @@ internal object YamlDocumentCodec {
         return trailing.isEmpty() || trailing.startsWith("#")
     }
 
-    fun isFlowStyleRoot(yamlContent: String): Boolean {
-        val sanitized = sanitizeYaml(yamlContent)
+    internal fun isTopLevelDocumentEndMarker(line: String): Boolean {
+        if (line.isEmpty() || line[0] == ' ' || line[0] == '\t') return false
+        return isPlainDocumentMarker(line.trim(), "...")
+    }
+
+    fun isFlowStyleRoot(yamlContent: String): Boolean =
+        isFlowStyleRootSanitized(sanitizeYaml(yamlContent))
+
+    internal fun isFlowStyleRootSanitized(sanitized: String): Boolean {
         for (line in sanitized.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) continue
@@ -253,7 +263,7 @@ internal object YamlDocumentCodec {
 
     fun isBlockStyleTopLevelMapping(sanitizedYaml: String): Boolean {
         val sanitized = sanitizeYaml(sanitizedYaml)
-        if (sanitized.isBlank() || isFlowStyleRoot(sanitized)) return false
+        if (sanitized.isBlank() || isFlowStyleRootSanitized(sanitized)) return false
         return sanitized.lineSequence().any { extractTopLevelKey(it) != null }
     }
 
@@ -350,29 +360,51 @@ internal object YamlDocumentCodec {
 
     fun extractTopLevelSection(yamlContent: String, sectionKey: String): String? {
         val sanitized = sanitizeYaml(yamlContent)
-        if (sanitized.isBlank() || isFlowStyleRoot(sanitized)) return null
+        return extractTopLevelSectionsSanitized(sanitized, setOf(sectionKey))[sectionKey]
+    }
 
-        var inTarget = false
-        var latestSection: MutableList<String>? = null
+    internal fun extractTopLevelSectionsSanitized(
+        sanitized: String,
+        sectionKeys: Set<String>
+    ): Map<String, String> {
+        if (sanitized.isBlank() || sectionKeys.isEmpty() || isFlowStyleRootSanitized(sanitized)) {
+            return emptyMap()
+        }
+
+        topLevelScanCount.incrementAndGet()
+        var currentKey: String? = null
         var currentSection: MutableList<String>? = null
+        val latestSections = linkedMapOf<String, MutableList<String>>()
 
         for (line in sanitized.lineSequence()) {
+            if (isTopLevelDocumentEndMarker(line)) {
+                currentKey = null
+                currentSection = null
+                break
+            }
             val key = extractTopLevelKey(line)
             if (key != null) {
-                if (key == sectionKey) {
-                    inTarget = true
+                if (key in sectionKeys) {
+                    currentKey = key
                     currentSection = mutableListOf(line)
-                    latestSection = currentSection
+                    latestSections[key] = currentSection
                 } else {
-                    inTarget = false
+                    currentKey = null
                     currentSection = null
                 }
-            } else if (inTarget) {
+            } else if (currentKey != null) {
                 currentSection?.add(line)
             }
         }
 
-        return latestSection?.joinToString("\n")?.trimEnd()?.takeIf { it.isNotBlank() }
+        val out = linkedMapOf<String, String>()
+        for ((key, lines) in latestSections) {
+            val text = lines.joinToString("\n").trimEnd()
+            if (text.isNotBlank()) {
+                out[key] = text
+            }
+        }
+        return out
     }
 
     fun parseSingleSectionValue(sectionYaml: String, expectedKey: String): Any? {
@@ -400,38 +432,73 @@ internal object YamlDocumentCodec {
     ): String {
         val sanitized = sanitizeYaml(yamlContent)
         val sanitizedRendered = sanitizeYaml(renderedSection)
-        if (isFlowStyleRoot(sanitized)) {
-            val root = loadYamlMapFullDocument(sanitized)?.toMutableMap() ?: return sanitized
-            if (sanitizedRendered.isBlank()) {
-                root.remove(sectionKey)
-            } else {
-                val parsedSection = runCatching { createSafeYaml().load<Any>(sanitizedRendered) as? Map<*, *> }.getOrNull()
-                val sectionValue = parsedSection?.get(sectionKey)?.let { normalizeYamlValue(it) }
-                if (sectionValue != null) {
-                    root[sectionKey] = sectionValue
+        return replaceTopLevelSectionsSanitized(sanitized, linkedMapOf(sectionKey to sanitizedRendered))
+    }
+
+    internal fun replaceTopLevelSectionsSanitized(
+        sanitized: String,
+        renderedSections: Map<String, String>
+    ): String {
+        if (renderedSections.isEmpty()) return sanitized
+        if (isFlowStyleRootSanitized(sanitized)) {
+            val root = loadYamlMapFullDocumentSanitized(sanitized)?.toMutableMap() ?: return sanitized
+            for ((sectionKey, sanitizedRendered) in renderedSections) {
+                if (sanitizedRendered.isBlank()) {
+                    root.remove(sectionKey)
+                } else {
+                    val parsedSection = runCatching {
+                        createSafeYaml().load<Any>(sanitizedRendered) as? Map<*, *>
+                    }.getOrNull()
+                    val sectionValue = parsedSection?.get(sectionKey)?.let { normalizeYamlValue(it) }
+                    if (sectionValue != null) {
+                        root[sectionKey] = sectionValue
+                    }
                 }
             }
             return dumpYamlMap(root)
         }
 
+        topLevelScanCount.incrementAndGet()
         val result = mutableListOf<String>()
-        var inTargetSection = false
-        var sectionWritten = false
+        val writtenKeys = hashSetOf<String>()
+        var activeTargetKey: String? = null
+
+        fun appendPendingSections() {
+            for ((sectionKey, sanitizedRendered) in renderedSections) {
+                if (sectionKey !in writtenKeys && sanitizedRendered.isNotBlank()) {
+                    if (result.isNotEmpty() && result.last().isNotBlank()) {
+                        result.add("")
+                    }
+                    sanitizedRendered.lineSequence().forEach { result.add(it) }
+                    writtenKeys.add(sectionKey)
+                }
+            }
+        }
 
         for (line in sanitized.lineSequence()) {
+            if (isTopLevelDocumentEndMarker(line)) {
+                activeTargetKey = null
+                appendPendingSections()
+                result.add(line)
+                continue
+            }
+
             val key = extractTopLevelKey(line)
-            if (key != null && key == sectionKey) {
-                inTargetSection = true
-                if (!sectionWritten && sanitizedRendered.isNotBlank()) {
-                    sanitizedRendered.lineSequence().forEach { result.add(it) }
-                    sectionWritten = true
+            if (key != null && key in renderedSections) {
+                activeTargetKey = key
+                if (key !in writtenKeys) {
+                    val sanitizedRendered = renderedSections.getValue(key)
+                    if (sanitizedRendered.isNotBlank()) {
+                        sanitizedRendered.lineSequence().forEach { result.add(it) }
+                    }
+                    writtenKeys.add(key)
                 }
                 continue
             }
 
-            if (inTargetSection) {
+            if (activeTargetKey != null) {
                 if (key != null) {
-                    inTargetSection = false
+                    activeTargetKey = null
                     result.add(line)
                 }
                 continue
@@ -440,39 +507,69 @@ internal object YamlDocumentCodec {
             result.add(line)
         }
 
-        if (!sectionWritten && sanitizedRendered.isNotBlank()) {
-            if (result.isNotEmpty() && result.last().isNotBlank()) {
-                result.add("")
-            }
-            sanitizedRendered.lineSequence().forEach { result.add(it) }
-        }
-
+        appendPendingSections()
         return result.joinToString("\n")
     }
 
     fun parseListSectionWithFallback(sanitizedYaml: String, sectionKey: String): List<*>? {
         val sanitized = sanitizeYaml(sanitizedYaml)
-        if (sanitized.isBlank()) return null
-        if (!isFlowStyleRoot(sanitized)) {
-            val sectionText = extractTopLevelSection(sanitized, sectionKey)
-                ?: return null
+        return parseListSectionsWithFallbackSanitized(sanitized, setOf(sectionKey))[sectionKey]
+    }
+
+    internal fun parseListSectionsWithFallbackSanitized(
+        sanitized: String,
+        sectionKeys: Set<String>
+    ): Map<String, List<*>> {
+        if (sanitized.isBlank() || sectionKeys.isEmpty()) return emptyMap()
+        if (isFlowStyleRootSanitized(sanitized)) {
+            val root = loadYamlMapFullDocumentSanitized(sanitized) ?: return emptyMap()
+            val out = linkedMapOf<String, List<*>>()
+            for (key in sectionKeys) {
+                (root[key] as? List<*>)?.let { out[key] = it }
+            }
+            return out
+        }
+
+        val extracted = extractTopLevelSectionsSanitized(sanitized, sectionKeys)
+        if (extracted.isEmpty()) return emptyMap()
+
+        val result = linkedMapOf<String, List<*>>()
+        var needsFullFallback = false
+        for ((key, sectionText) in extracted) {
             val parsed = try {
                 sectionParseCount.incrementAndGet()
                 val loaded = createSafeYaml().load<Any>(sectionText) as? Map<*, *>
-                loaded?.get(sectionKey) as? List<*>
+                loaded?.get(key) as? List<*>
             } catch (_: Exception) {
                 null
             }
-            if (parsed != null) return parsed
+            if (parsed != null) {
+                result[key] = parsed
+            } else {
+                needsFullFallback = true
+            }
         }
-        val root = loadYamlMapFullDocument(sanitized) ?: return null
-        return root[sectionKey] as? List<*>
+
+        if (needsFullFallback) {
+            val root = loadYamlMapFullDocumentSanitized(sanitized)
+            if (root != null) {
+                for (key in extracted.keys) {
+                    if (key !in result) {
+                        (root[key] as? List<*>)?.let { result[key] = it }
+                    }
+                }
+            }
+        }
+        return result
     }
 
-    fun loadYamlMapFullDocument(yamlContent: String): Map<String, Any>? {
+    fun loadYamlMapFullDocument(yamlContent: String): Map<String, Any>? =
+        loadYamlMapFullDocumentSanitized(sanitizeYaml(yamlContent))
+
+    internal fun loadYamlMapFullDocumentSanitized(sanitized: String): Map<String, Any>? {
         return try {
             fullDocumentParseCount.incrementAndGet()
-            val loaded = createSafeYaml().load<Any>(sanitizeYaml(yamlContent))
+            val loaded = createSafeYaml().load<Any>(sanitized)
             normalizeYamlMap(loaded)
         } catch (_: Exception) {
             null

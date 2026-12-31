@@ -172,8 +172,8 @@ class ClashConfigEditorRuntimeTest {
               nameserver-policy:
                 "geosite:cn,private":
                   - https://dns.alidns.com/dns-query#DIRECT
-                "+.corp.internal":
-                  - 10.0.0.53#DIRECT
+                "+.example.org":
+                  - 9.9.9.9#DIRECT
               nameserver:
                 - https://1.1.1.1/dns-query
                 - https://8.8.8.8/dns-query
@@ -186,7 +186,7 @@ class ClashConfigEditorRuntimeTest {
                 password: secret
         """.trimIndent()
         val preserved = ClashConfigEditor.ensureMobileRuntimeDefaults(customPolicyYaml)
-        assertTrue(preserved.contains("10.0.0.53#DIRECT"))
+        assertTrue(preserved.contains("9.9.9.9#DIRECT"))
         assertFalse(preserved.contains("\"geosite:google\":"))
     }
 
@@ -1045,5 +1045,296 @@ class ClashConfigEditorRuntimeTest {
         // 4. 多文档标记 `---` / `...` 后的零缩进列表继续回退全量 AST
         assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n...\n- item"))
         assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("proxies:\n- name: A\n---\n- name: B"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_singleDocumentWithStartAndEndMarkersStaysFastValidAndIdempotent() {
+        val yaml = """
+            # Subscription header
+            --- # document start
+            mode: rule
+            proxies:
+              - name: HK-01
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: secret
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - HK-01
+                  - DIRECT
+            rules:
+              - DOMAIN-SUFFIX,example.com,Proxy
+              - MATCH,Proxy
+            ... # document end
+            # trailing comment
+        """.trimIndent()
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val prepared = ClashConfigEditor.prepareRuntimeYaml(yaml, bypassLan = true)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(prepared))
+        assertTrue(prepared.contains("allow-lan: false"))
+        assertTrue(prepared.contains("HK-01"))
+        assertTrue(prepared.contains("DOMAIN-SUFFIX,example.com,Proxy"))
+        assertTrue(prepared.contains("... # document end"))
+        assertTrue(prepared.indexOf("--- # document start") < prepared.indexOf("allow-lan: false"))
+        assertTrue(prepared.indexOf("MATCH,Proxy") < prepared.indexOf("... # document end"))
+
+        // 二次调用 ensureMobileRuntimeDefaults 保持快速路径、合法单文档且达到精确幂等不动点
+        ClashConfigEditor.resetParseCountersForTesting()
+        val secondPass = ClashConfigEditor.ensureMobileRuntimeDefaults(prepared)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(secondPass))
+        assertTrue(secondPass.contains("HK-01"))
+        assertTrue(secondPass.contains("DOMAIN-SUFFIX,example.com,Proxy"))
+        assertTrue(secondPass.indexOf("--- # document start") < secondPass.indexOf("allow-lan: false"))
+        assertTrue(secondPass.indexOf("MATCH,Proxy") < secondPass.indexOf("... # document end"))
+        assertEquals(secondPass, ClashConfigEditor.ensureMobileRuntimeDefaults(secondPass))
+
+        // 仅含被剥离高危指令的 `---` 文档仍产出合法单文档 YAML
+        val onlyDisallowed = "---\ntun:\n  enable: true\nallow-lan: true\n..."
+        val cleanedOnlyDisallowed = ClashConfigEditor.ensureMobileRuntimeDefaults(onlyDisallowed)
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(cleanedOnlyDisallowed))
+        assertTrue(cleanedOnlyDisallowed.indexOf("---") < cleanedOnlyDisallowed.indexOf("allow-lan: false"))
+        assertTrue(cleanedOnlyDisallowed.indexOf("allow-lan: false") < cleanedOnlyDisallowed.indexOf("..."))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_sanitizesNonPublicDnsUpstreamsAcrossFastAndFullAstPaths() {
+        val blockYaml = """
+            dns:
+              enable: true
+              nameserver:
+                - https://1.1.1.1/dns-query
+                - https://127.0.0.1:8443/dns-query
+                - https://192.168.1.1/dns-query
+                - http://1.1.1.1/dns-query
+                - dhcp://en0
+                - https://user:pass@1.1.1.1/dns-query
+                - https://2130706433/dns-query
+                - tls://localhost:853
+                - tls://dns.corp.internal:853
+                - https://[::1]/dns-query
+                - https://[::ffff:127.0.0.1]/dns-query
+                - https://[2002:7f00:0001::1]/dns-query
+                - udp://8.8.8.8:53#DIRECT
+                - rcode://success
+                - system
+              default-nameserver:
+                - 10.0.0.53#DIRECT
+                - 223.5.5.5
+              fallback:
+                - 172.16.0.1:53
+                - tls://8.8.4.4:853
+              proxy-server-nameserver:
+                - https://printer.local/dns-query
+                - https://dns.alidns.com/dns-query
+              direct-nameserver:
+                - https://router.home.arpa/dns-query
+                - h3://dns.google/dns-query
+              Nameserver-Policy:
+                "example.com":
+                  - https://169.254.169.254/dns-query
+                "safe.example.org":
+                  - quic://dns.adguard.com:853#DIRECT
+            proxies: []
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val flowYaml =
+            """{dns: {enable: true, Nameserver: ["https://1.1.1.1/dns-query", "https://127.0.0.1:8443/dns-query", "https://192.168.1.1/dns-query"], "nameserver-policy": {"example.com": ["https://169.254.169.254/dns-query"]}}, proxies: [], rules: ["MATCH,DIRECT"]}"""
+
+        for (input in listOf(blockYaml, flowYaml)) {
+            assertEquals(null, ClashConfigEditor.validateYamlSyntax(input))
+            val out = ClashConfigEditor.prepareRuntimeYaml(input, false, 7892, 7890, 7891)
+            assertEquals(null, ClashConfigEditor.validateYamlSyntax(out))
+            assertTrue(out.contains("https://1.1.1.1/dns-query"))
+            assertFalse(out.contains("127.0.0.1:8443"))
+            assertFalse(out.contains("192.168.1.1"))
+            assertFalse(out.contains("169.254.169.254"))
+            assertFalse(out.contains("10.0.0.53"))
+            assertFalse(out.contains("172.16.0.1"))
+            assertFalse(out.contains("2130706433"))
+            assertFalse(out.contains("http://1.1.1.1"))
+            assertFalse(out.contains("dhcp://"))
+            assertFalse(out.contains("user:pass@"))
+            assertFalse(out.contains("localhost:853"))
+            assertFalse(out.contains("corp.internal"))
+            assertFalse(out.contains("printer.local"))
+            assertFalse(out.contains("home.arpa"))
+            assertFalse(out.contains("[::1]"))
+            assertFalse(out.contains("::ffff:127.0.0.1"))
+            assertFalse(out.contains("2002:7f00"))
+        }
+
+        // 净化后主 nameserver 为空（且 enable 不为 false）时回退默认安全 DNS 模板
+        val allUnsafeDns = """
+            dns:
+              enable: true
+              nameserver:
+                - https://127.0.0.1:8443/dns-query
+                - 10.0.0.53#DIRECT
+            proxies: []
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+        val fallbackOut = ClashConfigEditor.prepareRuntimeYaml(allUnsafeDns, false, 7892, 7890, 7891)
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(fallbackOut))
+        assertFalse(fallbackOut.contains("127.0.0.1"))
+        assertFalse(fallbackOut.contains("10.0.0.53"))
+        assertTrue(fallbackOut.contains("https://1.1.1.1/dns-query"))
+        assertTrue(fallbackOut.contains("https://8.8.8.8/dns-query"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_sanitizesProxyGroupsHealthCheckUrlsAcrossFastAndFullAstPaths() {
+        val fastPathYaml = """
+            proxies:
+              - name: HK-01
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: secret
+            proxy-groups:
+              - name: Auto
+                type: url-test
+                url: http://127.0.0.1:8080/internal-probe
+                interval: 300
+                proxies:
+                  - HK-01
+              - name: Fallback
+                type: fallback
+                URL: http://192.168.1.1/lan-probe
+                proxies:
+                  - HK-01
+              - name: Balance
+                type: load-balance
+                url: https://cp.cloudflare.com/generate_204
+                URL: http://169.254.169.254/latest/meta-data/
+                proxies:
+                  - HK-01
+              - name: Manual
+                type: select
+                Url: http://www.gstatic.com/generate_204
+                proxies:
+                  - HK-01
+                  - DIRECT
+              - name: SafeAuto
+                type: url-test
+                url: https://cp.cloudflare.com/generate_204
+                proxies:
+                  - HK-01
+            rules:
+              - MATCH,Manual
+        """.trimIndent()
+
+        val flowAstYaml =
+            """{proxies: [{name: HK-01, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-128-gcm, password: secret}], proxy-groups: [{name: Auto, type: url-test, URL: "http://127.0.0.1:8080/internal-probe", proxies: [HK-01]}, {name: Manual, type: select, url: "http://169.254.169.254/latest/meta-data/", proxies: [HK-01]}], rules: ["MATCH,Manual"]}"""
+
+        val duplicateGroupsYaml = """
+            proxies: []
+            proxy-groups:
+              - name: First
+                type: url-test
+                url: https://cp.cloudflare.com/generate_204
+                proxies: [DIRECT]
+            proxy-groups:
+              - name: Second
+                type: url-test
+                url: http://192.168.1.1/lan-probe
+                proxies: [DIRECT]
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val safeYaml = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        )
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val fastOut = ClashConfigEditor.prepareRuntimeYaml(fastPathYaml, false, 7892, 7890, 7891)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(fastOut))
+        assertFalse(fastOut.contains("127.0.0.1"))
+        assertFalse(fastOut.contains("192.168.1.1"))
+        assertFalse(fastOut.contains("169.254.169.254"))
+        assertFalse(fastOut.contains("http://www.gstatic.com"))
+
+        @Suppress("UNCHECKED_CAST")
+        val fastGroups = (safeYaml.load<Map<String, Any?>>(fastOut)["proxy-groups"] as List<Map<String, Any?>>)
+            .associateBy { it["name"].toString() }
+        assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Auto"]?.get("url"))
+        assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Fallback"]?.get("url"))
+        assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Balance"]?.get("url"))
+        assertFalse(fastGroups["Balance"]!!.containsKey("URL"))
+        assertFalse(fastGroups["Manual"]!!.containsKey("url"))
+        assertFalse(fastGroups["Manual"]!!.containsKey("Url"))
+        assertEquals("https://cp.cloudflare.com/generate_204", fastGroups["SafeAuto"]?.get("url"))
+
+        val astOut = ClashConfigEditor.prepareRuntimeYaml(flowAstYaml, false, 7892, 7890, 7891)
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(astOut))
+        assertFalse(astOut.contains("127.0.0.1"))
+        assertFalse(astOut.contains("169.254.169.254"))
+        @Suppress("UNCHECKED_CAST")
+        val astGroups = (safeYaml.load<Map<String, Any?>>(astOut)["proxy-groups"] as List<Map<String, Any?>>)
+            .associateBy { it["name"].toString() }
+        assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, astGroups["Auto"]?.get("url"))
+        assertFalse(astGroups["Manual"]!!.containsKey("url"))
+
+        // 重复 proxy-groups 段自动回退全量 AST 并完成净化
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(duplicateGroupsYaml))
+        val dupOut = ClashConfigEditor.prepareRuntimeYaml(duplicateGroupsYaml, false, 7892, 7890, 7891)
+        assertFalse(dupOut.contains("192.168.1.1"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_stripsTopLevelTlsDirectiveWhilePreservingNestedProxyTls() {
+        val blockYaml = """
+            port: 7890
+            tls:
+              certificate: /etc/ssl/cert.pem
+              private-key: /etc/ssl/key.pem
+              custom-certifactes:
+                - "TEST_INERT_CUSTOM_CA_PLACEHOLDER"
+              custom-certificates:
+                - "TEST_INERT_CUSTOM_CA_PLACEHOLDER_2"
+            TLS:
+              custom-certifactes:
+                - "UPPERCASE_TLS_PLACEHOLDER"
+            proxies:
+              - name: Vless-TLS
+                type: vless
+                server: 1.2.3.4
+                port: 443
+                uuid: 11111111-1111-1111-1111-111111111111
+                tls: true
+            rules:
+              - MATCH,DIRECT
+        """.trimIndent()
+
+        val flowYaml =
+            """{port: 7890, tls: {custom-certifactes: ["TEST_INERT_CUSTOM_CA_PLACEHOLDER"]}, proxies: [{name: Vless-TLS, type: vless, server: 1.2.3.4, port: 443, uuid: "11111111-1111-1111-1111-111111111111", tls: true}], rules: ["MATCH,DIRECT"]}"""
+
+        val safeYaml = org.yaml.snakeyaml.Yaml(
+            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
+        )
+
+        for (input in listOf(blockYaml, flowYaml)) {
+            val out = ClashConfigEditor.prepareRuntimeYaml(input, false, 7892, 7890, 7891)
+            assertEquals(null, ClashConfigEditor.validateYamlSyntax(out))
+            val root = safeYaml.load<Map<String, Any?>>(out)
+            assertFalse("顶层 tls 键必须被剥离", root.keys.any { it.equals("tls", ignoreCase = true) })
+            assertFalse(out.contains("TEST_INERT_CUSTOM_CA_PLACEHOLDER"))
+            assertFalse(out.contains("UPPERCASE_TLS_PLACEHOLDER"))
+            @Suppress("UNCHECKED_CAST")
+            val proxies = root["proxies"] as List<Map<String, Any?>>
+            assertEquals(true, proxies.single()["tls"])
+        }
     }
 }

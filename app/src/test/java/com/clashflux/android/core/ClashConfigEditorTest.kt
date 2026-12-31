@@ -328,4 +328,109 @@ class ClashConfigEditorTest {
         assertEquals(null, ClashConfigEditor.validateYamlSectionSyntax("rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n  - MATCH,DIRECT\n"))
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
     }
+
+    @Test
+    fun saveRulesAndSaveProxies_insertAndReplaceBeforeDocumentEndMarker() {
+        val yamlWithoutRules = """
+            ---
+            port: 7890
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.2.3.4
+                port: 8388
+                cipher: aes-128-gcm
+                password: pwd
+            ...
+            # trailing note
+        """.trimIndent()
+
+        // 缺失 rules 分段时，saveRules 应插入到 `...` 之前并保持单文档合法
+        val withRules = ClashConfigEditor.saveRules(
+            yamlWithoutRules,
+            listOf(
+                ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"),
+                ClashRule(type = "MATCH", payload = "", policy = "DIRECT")
+            )
+        )
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(withRules))
+        assertTrue(withRules.indexOf("rules:") in 0 until withRules.indexOf("..."))
+        assertTrue(withRules.contains("# trailing note"))
+
+        // 已有 proxies 且以 `...` 结尾时，extractTopLevelSection 不包含 `...`，saveProxies 替换在 `...` 之前
+        val extractedProxies = YamlDocumentCodec.extractTopLevelSection(withRules, "proxies")
+        assertTrue(extractedProxies != null && !extractedProxies.contains("..."))
+
+        val updatedProxies = ClashConfigEditor.saveProxies(
+            withRules,
+            listOf(
+                linkedMapOf(
+                    "name" to "NodeB",
+                    "type" to "ss",
+                    "server" to "1.2.3.4",
+                    "port" to 8388,
+                    "cipher" to "aes-128-gcm",
+                    "password" to "pwd"
+                )
+            )
+        )
+        assertEquals(null, ClashConfigEditor.validateYamlSyntax(updatedProxies))
+        assertTrue(updatedProxies.indexOf("NodeB") in 0 until updatedProxies.indexOf("..."))
+    }
+
+    @Test
+    fun multiSectionCodec_handlesDuplicateKeysFlowRootMissingSectionsAndUnicodeLineBreaks() {
+        // 重复顶层键：提取取最后一次出现，替换保留首次位置并丢弃后续重复块
+        val duplicateKeyYaml = """
+            port: 7890
+            proxies:
+              - name: OldNode
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: old
+            mode: rule
+            proxies:
+              - name: LatestNode
+                type: ss
+                server: 2.2.2.2
+                port: 443
+                cipher: aes-128-gcm
+                password: new
+        """.trimIndent()
+
+        val extracted = ClashConfigEditor.extractProxies(duplicateKeyYaml)
+        assertEquals(listOf("LatestNode"), extracted.map { it["name"] })
+
+        val replaced = ClashConfigEditor.saveProxies(
+            duplicateKeyYaml,
+            listOf(
+                linkedMapOf(
+                    "name" to "ReplacedNode",
+                    "type" to "ss",
+                    "server" to "3.3.3.3",
+                    "port" to 443,
+                    "cipher" to "aes-128-gcm",
+                    "password" to "pwd"
+                )
+            )
+        )
+        assertEquals(1, Regex("(?m)^proxies:").findAll(replaced).count())
+        assertEquals(listOf("ReplacedNode"), ClashConfigEditor.extractProxies(replaced).map { it["name"] })
+
+        // 缺失 proxies / proxy-groups 不触发全量解析
+        ClashConfigEditor.resetParseCountersForTesting()
+        val policies = ClashConfigEditor.extractAvailablePolicies("port: 7890\nmode: rule\n")
+        assertEquals(listOf("DIRECT", "REJECT"), policies)
+        assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+        // 流式根节点与 Unicode 换行/控制字符兼容
+        val flowWithUnicode =
+            "{\u0007proxies: [{name: FlowNode, type: ss, server: 1.1.1.1, port: 443, cipher: aes-128-gcm, password: pwd}],\u2028proxy-groups: [{name: G1, type: select, proxies: [FlowNode, DIRECT]}]}"
+        val parsed = YamlProxyGroupParser.parse(flowWithUnicode)
+        assertEquals(1, parsed.groups.size)
+        assertEquals("G1", parsed.groups.first().name)
+        assertTrue(parsed.hostPortMap.containsKey("FlowNode"))
+    }
 }

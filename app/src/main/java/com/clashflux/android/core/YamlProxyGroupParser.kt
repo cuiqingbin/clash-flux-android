@@ -149,16 +149,12 @@ object YamlProxyGroupParser {
         val text = ClashConfigEditor.sanitizeYaml(rawYaml)
         if (text.isBlank()) return ParsedProxyConfig(emptyList(), emptyMap())
 
-        val rawProxies: List<*>?
-        val rawGroups: List<*>?
-        if (ClashConfigEditor.isFlowStyleRoot(text)) {
-            val data = ClashConfigEditor.loadYamlMapFullDocument(text)
-            rawProxies = data?.get("proxies") as? List<*>
-            rawGroups = data?.get("proxy-groups") as? List<*>
-        } else {
-            rawProxies = ClashConfigEditor.parseListSectionWithFallback(text, "proxies")
-            rawGroups = ClashConfigEditor.parseListSectionWithFallback(text, "proxy-groups")
-        }
+        val sections = ClashConfigEditor.parseListSectionsWithFallbackSanitized(
+            text,
+            setOf("proxies", "proxy-groups")
+        )
+        val rawProxies = sections["proxies"]
+        val rawGroups = sections["proxy-groups"]
 
         val nodeTypeMap = mutableMapOf<String, String>()
         val hostPortMap = mutableMapOf<String, Pair<String, Int>>()

@@ -530,4 +530,81 @@ class ProfileRepositoryTest {
         // 确认没有任何非法配置落盘
         assertTrue(repo.loadProfiles().isEmpty())
     }
+
+    @Test
+    fun `addProfile rejects malicious Clash YAML smuggled with node URI lines and accepts valid node URIs`() = runBlocking {
+        val dir = tempFolder.newFolder("repo_smuggled_node_uri")
+        val repo = ProfileRepository(dir)
+        val smuggledLine = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#Smuggled"
+
+        val aliases = List(51) { "*m" }.joinToString(", ")
+        val smuggledAliasBomb = """
+            proxies:
+              - name: test
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: p
+            x-anchor: &m { k: v }
+            x-pad: [$aliases]
+            # $smuggledLine
+            $smuggledLine
+        """.trimIndent()
+
+        val smuggledDeepNested = """
+            proxies:
+              - name: test
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: p
+            x-deep: ${"[".repeat(55)}1${"]".repeat(55)}
+            $smuggledLine
+        """.trimIndent()
+
+        val smuggledJavaTag = """
+            proxies:
+              - name: test
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: p
+            exploit: !!javax.script.ScriptEngineManager []
+            $smuggledLine
+        """.trimIndent()
+
+        val smuggledMultiDoc = """
+            proxies:
+              - name: test
+                type: ss
+                server: 1.1.1.1
+                port: 443
+                cipher: aes-128-gcm
+                password: p
+            ---
+            port: 9999
+            $smuggledLine
+        """.trimIndent()
+
+        assertTrue(repo.addProfile("smuggled-alias", smuggledAliasBomb).isFailure)
+        assertTrue(repo.addProfile("smuggled-deep", smuggledDeepNested).isFailure)
+        assertTrue(repo.addProfile("smuggled-tag", smuggledJavaTag).isFailure)
+        assertTrue(repo.addProfile("smuggled-multidoc", smuggledMultiDoc).isFailure)
+        assertTrue("恶意配置不得落盘", repo.loadProfiles().isEmpty())
+
+        // 正常单条与多行节点链接仍可成功导入
+        val singleNode = repo.addProfile("SingleNode", smuggledLine)
+        assertTrue("正常单条节点链接应导入成功", singleNode.isSuccess)
+
+        val multiLineNodes = """
+            $smuggledLine
+            trojan://secret@example.org:443#TrojanNode
+        """.trimIndent()
+        val multiNode = repo.addProfile("MultiNodes", multiLineNodes)
+        assertTrue("正常多行节点链接应导入成功", multiNode.isSuccess)
+        assertEquals(2, repo.loadProfiles().size)
+    }
 }

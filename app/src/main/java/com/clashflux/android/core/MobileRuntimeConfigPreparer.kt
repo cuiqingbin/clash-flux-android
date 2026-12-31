@@ -33,14 +33,16 @@ internal object MobileRuntimeConfigPreparer {
         "hosts",
         "authentication",
         "interface-name",
-        "routing-mark"
+        "routing-mark",
+        "tls"
     )
 
     private val specialRuntimeSections = setOf(
         "dns",
         "sniffer",
         "proxy-providers",
-        "rule-providers"
+        "rule-providers",
+        "proxy-groups"
     )
 
     fun ensureMobileRuntimeDefaults(
@@ -98,12 +100,28 @@ internal object MobileRuntimeConfigPreparer {
         }
 
         val leadingLines = mutableListOf<String>()
+        val trailingLines = mutableListOf<String>()
         val sections = mutableListOf<YamlDocumentCodec.TopLevelSection>()
         var currentKey: String? = null
         var currentLines = mutableListOf<String>()
+        var inTrailing = false
         var rulesSectionCount = 0
 
         for (line in sanitized.lineSequence()) {
+            if (inTrailing) {
+                trailingLines.add(line)
+                continue
+            }
+            if (YamlDocumentCodec.isTopLevelDocumentEndMarker(line)) {
+                if (currentKey != null) {
+                    sections.add(YamlDocumentCodec.TopLevelSection(currentKey, currentLines))
+                    currentKey = null
+                    currentLines = mutableListOf()
+                }
+                inTrailing = true
+                trailingLines.add(line)
+                continue
+            }
             val key = YamlDocumentCodec.extractTopLevelKey(line)
             if (key != null) {
                 if (currentKey != null) {
@@ -125,9 +143,7 @@ internal object MobileRuntimeConfigPreparer {
         val inlineRulesRewrite = applyRuntimeRules && rulesSectionCount == 1
         val outputChunks = mutableListOf<String>()
         val leadingText = leadingLines.joinToString("\n").trimEnd()
-        if (leadingText.isNotBlank()) {
-            outputChunks.add(leadingText)
-        }
+        val trailingText = trailingLines.joinToString("\n").trimEnd()
 
         val presentKeys = hashSetOf<String>()
         for (section in sections) {
@@ -160,9 +176,17 @@ internal object MobileRuntimeConfigPreparer {
                         MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(dnsMap) -> {
                             outputChunks.add(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
                         }
-                        dnsMap != null && dnsMap.keys.any { it?.toString()?.equals("listen", ignoreCase = true) == true } -> {
-                            val cleanedDns = MobileDnsSnifferMigrator.stripDnsListen(dnsMap)
-                            outputChunks.add(YamlDocumentCodec.dumpYamlSection("dns", cleanedDns))
+                        dnsMap != null -> {
+                            val sanitizedDns = DnsSecuritySanitizer.sanitizeDnsMap(dnsMap)
+                            when {
+                                sanitizedDns.requiresDefaultFallback -> {
+                                    outputChunks.add(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
+                                }
+                                sanitizedDns.modified -> {
+                                    outputChunks.add(YamlDocumentCodec.dumpYamlSection("dns", sanitizedDns.sanitizedMap))
+                                }
+                                else -> outputChunks.add(rawSection)
+                            }
                         }
                         else -> outputChunks.add(rawSection)
                     }
@@ -195,6 +219,20 @@ internal object MobileRuntimeConfigPreparer {
                     }
                 }
 
+                "proxy-groups" -> {
+                    val parsedGroups = YamlDocumentCodec.parseSingleSectionValue(rawSection, "proxy-groups")
+                        ?: return fallbackFullAstAndOptionalRules(
+                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
+                        )
+                    val sanitizedGroups = ProviderSecuritySanitizer.sanitizeProxyGroupsListWithStatus(parsedGroups)
+                    if (sanitizedGroups != null && sanitizedGroups.modified) {
+                        outputChunks.add(YamlDocumentCodec.dumpYamlSection("proxy-groups", sanitizedGroups.groups))
+                    } else {
+                        outputChunks.add(rawSection)
+                    }
+                    presentKeys.add("proxy-groups")
+                }
+
                 else -> {
                     outputChunks.add(rawSection)
                     presentKeys.add(lowerKey)
@@ -202,7 +240,7 @@ internal object MobileRuntimeConfigPreparer {
             }
         }
 
-        val working = outputChunks.joinToString("\n").trim()
+        val sectionBody = outputChunks.joinToString("\n").trim()
         val missingHeader = buildString {
             if ("port" !in presentKeys) appendLine("port: $httpPort")
             if ("socks-port" !in presentKeys) appendLine("socks-port: $socksPort")
@@ -212,11 +250,9 @@ internal object MobileRuntimeConfigPreparer {
             if ("sniffer" !in presentKeys) appendLine(MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection())
         }.trimEnd()
 
-        val assembled = when {
-            missingHeader.isEmpty() -> working
-            working.isEmpty() -> missingHeader
-            else -> "$missingHeader\n$working"
-        }
+        val assembled = listOf(leadingText, missingHeader, sectionBody, trailingText)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
 
         return if (applyRuntimeRules && rulesSectionCount > 1) {
             ClashRulesEditor.prepareRuntimeRulesSanitized(assembled, bypassLan)
@@ -266,7 +302,17 @@ internal object MobileRuntimeConfigPreparer {
                                 MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
                                 "dns"
                             )
-                        dnsMap != null -> MobileDnsSnifferMigrator.stripDnsListen(dnsMap)
+                        dnsMap != null -> {
+                            val sanitizedDns = DnsSecuritySanitizer.sanitizeDnsMap(dnsMap)
+                            if (sanitizedDns.requiresDefaultFallback) {
+                                YamlDocumentCodec.parseDefaultSectionMap(
+                                    MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
+                                    "dns"
+                                )
+                            } else {
+                                sanitizedDns.sanitizedMap
+                            }
+                        }
                         else -> value
                     }
                     if (nextDns != null) cleaned["dns"] = nextDns
@@ -290,6 +336,11 @@ internal object MobileRuntimeConfigPreparer {
                     if (!sanitizedProviders.isNullOrEmpty()) {
                         cleaned[lowerKey] = sanitizedProviders
                     }
+                }
+
+                "proxy-groups" -> {
+                    val sanitizedGroups = ProviderSecuritySanitizer.sanitizeProxyGroupsList(value)
+                    cleaned["proxy-groups"] = sanitizedGroups ?: value
                 }
 
                 else -> cleaned[rawKey] = value

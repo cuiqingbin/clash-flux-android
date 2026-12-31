@@ -27,13 +27,6 @@ internal class RemoteSubscriptionFetcher(
      * Resolves an input URL / node URI / YAML text into validated Clash YAML + optional metadata.
      */
     internal suspend fun fetchAndResolveConfig(input: String, defaultName: String): ResolvedConfigPayload {
-        if (VlessParser.isNodeUri(input)) {
-            return ResolvedConfigPayload(
-                yamlContent = VlessParser.parseToClashYaml(input, defaultName),
-                inferredName = null
-            )
-        }
-
         if (input.startsWith("http://", ignoreCase = true) || input.startsWith("https://", ignoreCase = true)) {
             if (!allowCleartextForTesting && input.startsWith("http://", ignoreCase = true)) {
                 return ResolvedConfigPayload(
@@ -50,12 +43,26 @@ internal class RemoteSubscriptionFetcher(
             return fetchRemoteSubscription(initialUrl, defaultName)
         }
 
-        val resolvedYaml = VlessParser.parseToClashYaml(input, defaultName)
+        return resolveAndValidateYaml(
+            rawContent = input,
+            defaultName = defaultName,
+            emptyErrorMessage = "未能解析出有效代理节点，请检查链接或 YAML 格式"
+        )
+    }
+
+    private fun resolveAndValidateYaml(
+        rawContent: String,
+        defaultName: String,
+        emptyErrorMessage: String,
+        inferredName: String? = null,
+        userInfo: SubscriptionUserInfo = SubscriptionUserInfo()
+    ): ResolvedConfigPayload {
+        val resolvedYaml = VlessParser.parseToClashYaml(rawContent, defaultName)
         if (resolvedYaml.isBlank()) {
             return ResolvedConfigPayload(
                 yamlContent = "",
                 inferredName = null,
-                errorMessage = "未能解析出有效代理节点，请检查链接或 YAML 格式"
+                errorMessage = emptyErrorMessage
             )
         }
         val syntaxError = ClashConfigEditor.validateYamlSyntax(resolvedYaml)
@@ -68,7 +75,9 @@ internal class RemoteSubscriptionFetcher(
         }
         return ResolvedConfigPayload(
             yamlContent = resolvedYaml,
-            inferredName = null
+            inferredName = inferredName,
+            userInfo = userInfo,
+            errorMessage = null
         )
     }
 
@@ -147,34 +156,18 @@ internal class RemoteSubscriptionFetcher(
                             errorMessage = err.message ?: "读取订阅响应失败"
                         )
                     }
-                    val yaml = VlessParser.parseToClashYaml(body, defaultName)
-                    if (yaml.isBlank()) {
-                        return@use ResolvedConfigPayload(
-                            yamlContent = "",
-                            inferredName = null,
-                            errorMessage = "订阅内容不包含有效的节点或 Clash 配置"
-                        )
-                    }
-                    val syntaxError = ClashConfigEditor.validateYamlSyntax(yaml)
-                    if (syntaxError != null) {
-                        return@use ResolvedConfigPayload(
-                            yamlContent = "",
-                            inferredName = null,
-                            errorMessage = syntaxError
-                        )
-                    }
-
                     val userInfo = SubscriptionHeaderParser.parseSubscriptionUserInfo(
                         response.header("Subscription-Userinfo")
                     )
                     val headerName = SubscriptionHeaderParser.parseContentDispositionName(
                         response.header("Content-Disposition")
                     )
-                    ResolvedConfigPayload(
-                        yamlContent = yaml,
+                    resolveAndValidateYaml(
+                        rawContent = body,
+                        defaultName = defaultName,
+                        emptyErrorMessage = "订阅内容不包含有效的节点或 Clash 配置",
                         inferredName = headerName,
-                        userInfo = userInfo,
-                        errorMessage = null
+                        userInfo = userInfo
                     )
                 }
 
