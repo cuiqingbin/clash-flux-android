@@ -9,10 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YamlProxyGroupParserTest {
-
     @Test
     fun `parse reads groups saved selectors and hostPortMap accurately`() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: HK-01
                 type: vless
@@ -32,15 +32,16 @@ class YamlProxyGroupParserTest {
               - name: FallbackSelect
                 type: select
                 proxies: [DIRECT, JP-01]
-        """.trimIndent()
+            """.trimIndent()
 
-        val parsed = YamlProxyGroupParser.parse(yaml) { groupName ->
-            when (groupName) {
-                "Proxy" -> "JP-01"
-                "FallbackSelect" -> "DeletedNode"
-                else -> null
+        val parsed =
+            YamlProxyGroupParser.parse(yaml) { groupName ->
+                when (groupName) {
+                    "Proxy" -> "JP-01"
+                    "FallbackSelect" -> "DeletedNode"
+                    else -> null
+                }
             }
-        }
 
         assertEquals(3, parsed.groups.size)
         assertEquals("hk.example.com" to 443, parsed.hostPortMap["HK-01"])
@@ -58,13 +59,14 @@ class YamlProxyGroupParserTest {
 
     @Test
     fun `parse synthesizes default selector group when YAML lacks proxy-groups`() {
-        val text = """
+        val text =
+            """
             proxies:
               - name: "Node One"
                 type: ss
                 server: 1.2.3.4
                 port: 8388
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = YamlProxyGroupParser.parse(text)
         assertEquals(1, parsed.groups.size)
@@ -77,29 +79,39 @@ class YamlProxyGroupParserTest {
 
     @Test
     fun `mergeLiveProxies updates delays and discovers groups ignoring GLOBAL`() {
-        val current = listOf(
-            ProxyGroup(
-                name = "Proxy",
-                type = "select",
-                now = "HK-01",
-                all = listOf(
-                    ProxyNode(name = "HK-01", type = "vless", delay = null, isTesting = false),
-                    ProxyNode(name = "JP-01", type = "trojan", delay = 120, isTesting = true)
-                )
+        val current =
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all =
+                        listOf(
+                            ProxyNode(name = "HK-01", type = "vless", delay = null, isTesting = false),
+                            ProxyNode(name = "JP-01", type = "trojan", delay = 120, isTesting = true),
+                        ),
+                ),
             )
-        )
-        val live = mapOf(
-            "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "select", "Proxy", listOf("Proxy", "DIRECT"), 0),
-            "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "select", "JP-01", listOf("HK-01", "JP-01", "DIRECT"), 0),
-            "HK-01" to MihomoControllerClient.LiveProxyInfo("HK-01", "vless", "", emptyList(), 48),
-            "JP-01" to MihomoControllerClient.LiveProxyInfo("JP-01", "trojan", "", emptyList(), 0),
-            "DIRECT" to MihomoControllerClient.LiveProxyInfo("DIRECT", "direct", "", emptyList(), 0)
-        )
+        val live =
+            mapOf(
+                "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "select", "Proxy", listOf("Proxy", "DIRECT"), 0),
+                "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "select", "JP-01", listOf("HK-01", "JP-01", "DIRECT"), 0),
+                "HK-01" to MihomoControllerClient.LiveProxyInfo("HK-01", "vless", "", emptyList(), 48),
+                "JP-01" to MihomoControllerClient.LiveProxyInfo("JP-01", "trojan", "", emptyList(), 0),
+                "DIRECT" to MihomoControllerClient.LiveProxyInfo("DIRECT", "direct", "", emptyList(), 0),
+            )
 
         val merged = YamlProxyGroupParser.mergeLiveProxies(current, live)
         assertEquals(1, merged.size)
         assertEquals("JP-01", merged.first().now)
-        assertEquals(48, merged.first().all.first { it.name == "HK-01" }.delay)
+        assertEquals(
+            48,
+            merged
+                .first()
+                .all
+                .first { it.name == "HK-01" }
+                .delay,
+        )
         // Retains prior delay & isTesting when live response has delay == 0
         val jp = merged.first().all.first { it.name == "JP-01" }
         assertEquals(120, jp.delay)
@@ -112,7 +124,8 @@ class YamlProxyGroupParserTest {
 
     @Test
     fun `parseBridgeGroupSnapshot and mergeBridgeSnapshots extract delays and current node`() {
-        val groupJson = """
+        val groupJson =
+            """
             {
               "type": "select",
               "now": "SG-01",
@@ -124,7 +137,7 @@ class YamlProxyGroupParserTest {
                 "DIRECT"
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val snapshot = YamlProxyGroupParser.parseBridgeGroupSnapshot(groupJson)
         assertNotNull(snapshot)
@@ -132,11 +145,12 @@ class YamlProxyGroupParserTest {
         assertEquals(65, snapshot.delays["SG-01"])
         assertEquals(180, snapshot.delays["US-01"])
 
-        val merged = YamlProxyGroupParser.mergeBridgeSnapshots(
-            currentGroups = emptyList(),
-            groupNames = YamlProxyGroupParser.parseGroupNamesJson("""["Proxy"]"""),
-            snapshots = mapOf("Proxy" to snapshot)
-        )
+        val merged =
+            YamlProxyGroupParser.mergeBridgeSnapshots(
+                currentGroups = emptyList(),
+                groupNames = YamlProxyGroupParser.parseGroupNamesJson("""["Proxy"]"""),
+                snapshots = mapOf("Proxy" to snapshot),
+            )
         assertEquals(1, merged.size)
         assertEquals("SG-01", merged.first().now)
         assertEquals(3, merged.first().all.size)
@@ -156,26 +170,29 @@ class YamlProxyGroupParserTest {
 
     @Test
     fun `resolveGlobalTarget picks active proxy avoids DIRECT fallback and scopes keys by profile`() {
-        val primaryWithProxy = ProxyGroup(
-            name = "🚀 节点选择",
-            type = "select",
-            now = "TW-Taiwan-GCP",
-            all = listOf(
-                ProxyNode("TW-Taiwan-GCP", "vless"),
-                ProxyNode("DIRECT", "DIRECT")
+        val primaryWithProxy =
+            ProxyGroup(
+                name = "🚀 节点选择",
+                type = "select",
+                now = "TW-Taiwan-GCP",
+                all =
+                    listOf(
+                        ProxyNode("TW-Taiwan-GCP", "vless"),
+                        ProxyNode("DIRECT", "DIRECT"),
+                    ),
             )
-        )
         assertEquals("TW-Taiwan-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryWithProxy)))
 
         val primaryOnDirect = primaryWithProxy.copy(now = "DIRECT")
         assertEquals("TW-Taiwan-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryOnDirect)))
 
-        val explicitGlobal = ProxyGroup(
-            name = "GLOBAL",
-            type = "select",
-            now = "US-West-Oregon-GCP",
-            all = listOf(ProxyNode("US-West-Oregon-GCP", "vless"))
-        )
+        val explicitGlobal =
+            ProxyGroup(
+                name = "GLOBAL",
+                type = "select",
+                now = "US-West-Oregon-GCP",
+                all = listOf(ProxyNode("US-West-Oregon-GCP", "vless")),
+            )
         assertEquals("US-West-Oregon-GCP", YamlProxyGroupParser.resolveGlobalTarget(listOf(primaryWithProxy, explicitGlobal)))
 
         assertEquals("profile:p1:Proxy", YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy"))
@@ -201,50 +218,51 @@ class YamlProxyGroupParserTest {
 
     @Test
     fun `resolveSavedSelectorChoice prefers scoped key falls back safely and filters DIRECT or REJECT`() {
-        val prefs = mapOf(
-            "profile:p1:Proxy" to "HK-01",
-            "profile:p1:DirectGroup" to "DIRECT",
-            "Proxy" to "JP-01",
-            "LegacyProxy" to "SG-01",
-            "LegacyDirect" to "direct",
-            "LegacyReject" to "REJECT"
-        )
+        val prefs =
+            mapOf(
+                "profile:p1:Proxy" to "HK-01",
+                "profile:p1:DirectGroup" to "DIRECT",
+                "Proxy" to "JP-01",
+                "LegacyProxy" to "SG-01",
+                "LegacyDirect" to "direct",
+                "LegacyReject" to "REJECT",
+            )
 
         // Hits scoped key directly (including explicit scoped DIRECT)
         assertEquals(
             "HK-01",
-            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "Proxy") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "Proxy") { prefs[it] },
         )
         assertEquals(
             "DIRECT",
-            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "DirectGroup") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "DirectGroup") { prefs[it] },
         )
 
         // Falls back to unscoped key when scoped key is absent
         assertEquals(
             "SG-01",
-            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyProxy") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyProxy") { prefs[it] },
         )
 
         // Filters DIRECT / REJECT on unscoped fallback to prevent cross-profile leaks
         assertNull(
-            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyDirect") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyDirect") { prefs[it] },
         )
         assertNull(
-            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyReject") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("p1", "LegacyReject") { prefs[it] },
         )
 
         // Without profileId (null or blank), reads unscoped key directly
         assertEquals(
             "JP-01",
-            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "Proxy") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "Proxy") { prefs[it] },
         )
         assertEquals(
             "direct",
-            YamlProxyGroupParser.resolveSavedSelectorChoice("   ", "LegacyDirect") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice("   ", "LegacyDirect") { prefs[it] },
         )
         assertNull(
-            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "MissingGroup") { prefs[it] }
+            YamlProxyGroupParser.resolveSavedSelectorChoice(null, "MissingGroup") { prefs[it] },
         )
     }
 }

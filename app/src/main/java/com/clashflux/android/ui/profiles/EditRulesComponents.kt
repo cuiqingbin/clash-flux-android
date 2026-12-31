@@ -54,18 +54,19 @@ import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.ValidatedTextField
 
-private val RULE_TYPES = listOf(
-    "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
-    "DOMAIN" to "匹配完整域名 (DOMAIN)",
-    "DOMAIN-KEYWORD" to "匹配关键字 (DOMAIN-KEYWORD)",
-    "IP-CIDR" to "匹配 IP 网段 (IP-CIDR)",
-    "IP-CIDR6" to "匹配 IPv6 网段 (IP-CIDR6)",
-    "GEOIP" to "国家代码 (GEOIP)",
-    "GEOSITE" to "地理位置集合 (GEOSITE)",
-    "RULE-SET" to "外部规则集 (RULE-SET)",
-    "PROCESS-NAME" to "进程名称 (PROCESS-NAME)",
-    "MATCH" to "匹配所有 (MATCH)"
-)
+private val RULE_TYPES =
+    listOf(
+        "DOMAIN-SUFFIX" to "匹配域名后缀 (DOMAIN-SUFFIX)",
+        "DOMAIN" to "匹配完整域名 (DOMAIN)",
+        "DOMAIN-KEYWORD" to "匹配关键字 (DOMAIN-KEYWORD)",
+        "IP-CIDR" to "匹配 IP 网段 (IP-CIDR)",
+        "IP-CIDR6" to "匹配 IPv6 网段 (IP-CIDR6)",
+        "GEOIP" to "国家代码 (GEOIP)",
+        "GEOSITE" to "地理位置集合 (GEOSITE)",
+        "RULE-SET" to "外部规则集 (RULE-SET)",
+        "PROCESS-NAME" to "进程名称 (PROCESS-NAME)",
+        "MATCH" to "匹配所有 (MATCH)",
+    )
 
 @Composable
 internal fun VisualRulesResponsiveLayout(
@@ -75,26 +76,27 @@ internal fun VisualRulesResponsiveLayout(
     onFilterChanged: (String) -> Unit,
     filteredRules: List<ClashRule>,
     onDeleteRule: (ClashRule) -> Unit,
-    formSection: @Composable () -> Unit
+    formSection: @Composable () -> Unit,
 ) {
     val listSection: @Composable () -> Unit = {
         RuleListSection(
             filterText = filterText,
             onFilterChanged = onFilterChanged,
             filteredRules = filteredRules,
-            onDeleteRule = onDeleteRule
+            onDeleteRule = onDeleteRule,
         )
     }
 
     if (isWideScreen) {
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .weight(0.42f)
-                    .verticalScroll(rememberScrollState())
+                modifier =
+                    Modifier
+                        .weight(0.42f)
+                        .verticalScroll(rememberScrollState()),
             ) {
                 formSection()
             }
@@ -103,7 +105,7 @@ internal fun VisualRulesResponsiveLayout(
     } else if (isCompactHeightOrLargeFont) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "rule-form") {
                 formSection()
@@ -111,13 +113,13 @@ internal fun VisualRulesResponsiveLayout(
             item(key = "rule-divider") {
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
+                    color = MaterialTheme.colorScheme.outlineVariant,
                 )
             }
             item(key = "rule-search") {
                 RuleFilterSearchField(
                     filterText = filterText,
-                    onFilterChanged = onFilterChanged
+                    onFilterChanged = onFilterChanged,
                 )
             }
             ruleListItems(
@@ -128,18 +130,19 @@ internal fun VisualRulesResponsiveLayout(
                     Modifier
                         .fillMaxWidth()
                         .padding(32.dp)
-                }
+                },
             )
         }
     } else {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .weight(0.45f)
-                    .verticalScroll(rememberScrollState())
+                modifier =
+                    Modifier
+                        .weight(0.45f)
+                        .verticalScroll(rememberScrollState()),
             ) {
                 formSection()
             }
@@ -163,11 +166,11 @@ internal fun RuleFormSection(
     noResolve: Boolean,
     onNoResolveChanged: (Boolean) -> Unit,
     onPrependRule: () -> Unit,
-    onAppendRule: () -> Unit
+    onAppendRule: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (selectedType != "MATCH") {
             RequiredFieldLegend()
@@ -183,18 +186,19 @@ internal fun RuleFormSection(
             onOptionSelected = { onTypeSelected(it.first) },
             shape = RoundedCornerShape(8.dp),
             textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-            itemFontSize = 13.sp
+            itemFontSize = 13.sp,
         )
 
         // 规则内容
         if (selectedType != "MATCH") {
-            val hint = when (selectedType) {
-                "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
-                "GEOIP" -> "CN"
-                "GEOSITE" -> "geolocation-cn"
-                "PROCESS-NAME" -> "chrome.exe"
-                else -> "example.com"
-            }
+            val hint =
+                when (selectedType) {
+                    "IP-CIDR", "IP-CIDR6" -> "192.168.0.0/16"
+                    "GEOIP" -> "CN"
+                    "GEOSITE" -> "geolocation-cn"
+                    "PROCESS-NAME" -> "chrome.exe"
+                    else -> "example.com"
+                }
             ValidatedTextField(
                 value = rulePayload,
                 onValueChange = onPayloadChanged,
@@ -205,7 +209,7 @@ internal fun RuleFormSection(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
                 textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-                singleLine = true
+                singleLine = true,
             )
         }
 
@@ -219,14 +223,14 @@ internal fun RuleFormSection(
             onOptionSelected = onPolicySelected,
             shape = RoundedCornerShape(8.dp),
             textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-            itemFontSize = 13.sp
+            itemFontSize = 13.sp,
         )
 
         if (selectedType.startsWith("IP-CIDR") || selectedType == "GEOIP") {
             AccessibleCheckboxRow(
                 checked = noResolve,
                 onCheckedChange = onNoResolveChanged,
-                checkboxLeading = true
+                checkboxLeading = true,
             ) {
                 Text("no-resolve（不触发 DNS 解析）", fontSize = 12.sp)
             }
@@ -237,17 +241,18 @@ internal fun RuleFormSection(
         // Buttons: 添加前置规则 / 添加后置规则
         Button(
             onClick = onPrependRule,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_arrow_upward),
                 contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text("添加前置规则", fontSize = 13.sp)
@@ -255,17 +260,18 @@ internal fun RuleFormSection(
 
         Button(
             onClick = onAppendRule,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_arrow_downward),
                 contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text("添加后置规则", fontSize = 13.sp)
@@ -277,7 +283,7 @@ internal fun RuleFormSection(
 internal fun RuleFilterSearchField(
     filterText: String,
     onFilterChanged: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     SearchField(
         value = filterText,
@@ -285,7 +291,7 @@ internal fun RuleFilterSearchField(
         label = "过滤规则",
         placeholder = "过滤条件",
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(8.dp),
     )
 }
 
@@ -293,19 +299,19 @@ internal fun LazyListScope.ruleListItems(
     filterText: String,
     filteredRules: List<ClashRule>,
     onDeleteRule: (ClashRule) -> Unit,
-    emptyModifier: LazyItemScope.() -> Modifier
+    emptyModifier: LazyItemScope.() -> Modifier,
 ) {
     if (filteredRules.isEmpty()) {
         item(key = "rule-empty") {
             Box(
                 modifier = emptyModifier(),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 LiveStatusText(
                     text = if (filterText.isEmpty()) "暂无规则" else "无匹配规则",
                     mode = LiveRegionMode.Polite,
                     fontSize = 13.sp,
-                    color = ClashFluxTheme.colors.mutedText
+                    color = ClashFluxTheme.colors.mutedText,
                 )
             }
         }
@@ -321,18 +327,18 @@ internal fun RuleListSection(
     filterText: String,
     onFilterChanged: (String) -> Unit,
     filteredRules: List<ClashRule>,
-    onDeleteRule: (ClashRule) -> Unit
+    onDeleteRule: (ClashRule) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         RuleFilterSearchField(
             filterText = filterText,
             onFilterChanged = onFilterChanged,
-            modifier = Modifier.padding(bottom = 10.dp)
+            modifier = Modifier.padding(bottom = 10.dp),
         )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ruleListItems(
                 filterText = filterText,
@@ -342,7 +348,7 @@ internal fun RuleListSection(
                     Modifier
                         .fillParentMaxSize()
                         .padding(32.dp)
-                }
+                },
             )
         }
     }
@@ -351,7 +357,7 @@ internal fun RuleListSection(
 @Composable
 internal fun RuleItemCard(
     rule: ClashRule,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
 ) {
     // Custom/added rules use the distinct pleasant green background
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -365,67 +371,71 @@ internal fun RuleItemCard(
     val cardBorder = if (rule.isCustom) customBorder else defaultBorder
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, cardBorder, RoundedCornerShape(8.dp)),
-        color = cardBg
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, cardBorder, RoundedCornerShape(8.dp)),
+        color = cardBg,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics(mergeDescendants = true) {}
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {},
             ) {
                 // Rule Payload (e.g. challenges.cloudflare.com)
                 Text(
                     text = if (rule.type == "MATCH") "所有未匹配流量 (MATCH)" else rule.payload,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
                 ResponsiveChipGroup(
                     horizontalSpacing = 8.dp,
-                    verticalSpacing = 4.dp
+                    verticalSpacing = 4.dp,
                 ) {
                     // Type Badge
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                        )
+                        border =
+                            BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                            ),
                     ) {
                         Text(
                             text = rule.type,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
 
                     if (rule.isCustom) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = customBorder.copy(alpha = 0.35f)
+                            color = customBorder.copy(alpha = 0.35f),
                         ) {
                             Text(
                                 text = stringResource(R.string.label_custom_rule),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -435,14 +445,14 @@ internal fun RuleItemCard(
                         text = rule.policy,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     )
 
                     if (rule.noResolve) {
                         Text(
                             text = "[no-resolve]",
                             fontSize = 10.sp,
-                            color = ClashFluxTheme.colors.mutedText
+                            color = ClashFluxTheme.colors.mutedText,
                         )
                     }
                 }
@@ -455,7 +465,7 @@ internal fun RuleItemCard(
                     painter = painterResource(R.drawable.ic_delete_outline),
                     contentDescription = stringResource(R.string.cd_rule_delete, ruleTarget),
                     tint = ClashFluxTheme.colors.mutedIcon,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

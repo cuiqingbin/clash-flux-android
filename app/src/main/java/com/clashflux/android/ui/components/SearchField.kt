@@ -11,10 +11,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
-import androidx.compose.ui.res.painterResource
 
 /**
  * Accessible shared search input with a persistent floating [label], decorative leading search
@@ -27,7 +27,7 @@ fun SearchField(
     label: String,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
-    shape: Shape = RoundedCornerShape(12.dp)
+    shape: Shape = RoundedCornerShape(12.dp),
 ) {
     require(label.isNotBlank()) { "SearchField requires a non-empty persistent label" }
 
@@ -35,14 +35,15 @@ fun SearchField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(text = label, style = MaterialTheme.typography.bodySmall) },
-        placeholder = placeholder?.let { hint ->
-            { Text(text = hint, style = MaterialTheme.typography.bodySmall) }
-        },
+        placeholder =
+            placeholder?.let { hint ->
+                { Text(text = hint, style = MaterialTheme.typography.bodySmall) }
+            },
         leadingIcon = {
             Icon(
                 painter = painterResource(R.drawable.ic_search),
                 contentDescription = null,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(18.dp),
             )
         },
         trailingIcon = {
@@ -51,7 +52,7 @@ fun SearchField(
                     Icon(
                         painter = painterResource(R.drawable.ic_close),
                         contentDescription = stringResource(R.string.cd_clear_search),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -59,6 +60,6 @@ fun SearchField(
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyMedium,
         modifier = modifier.fillMaxWidth(),
-        shape = shape
+        shape = shape,
     )
 }

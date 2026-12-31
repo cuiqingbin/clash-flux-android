@@ -45,7 +45,7 @@ internal data class ProxyListDisplayState(
     val displayGroups: List<ProxyGroup>,
     val flatRows: List<ProxyListRow>,
     val appliedQuery: String,
-    val bulkTestingGroups: Set<String> = emptySet()
+    val bulkTestingGroups: Set<String> = emptySet(),
 )
 
 internal sealed interface ProxyListRow {
@@ -57,7 +57,7 @@ internal sealed interface ProxyListRow {
         val group: ProxyGroup,
         val isExpanded: Boolean,
         val hasVisibleNodes: Boolean,
-        val isTesting: Boolean = false
+        val isTesting: Boolean = false,
     ) : ProxyListRow {
         override val contentType: String = "proxy_group_header"
     }
@@ -68,7 +68,7 @@ internal sealed interface ProxyListRow {
         val node: ProxyNode,
         val isSelected: Boolean,
         val isFirstInGroup: Boolean,
-        val isLastInGroup: Boolean
+        val isLastInGroup: Boolean,
     ) : ProxyListRow {
         override val contentType: String = "proxy_node_row"
     }
@@ -77,31 +77,33 @@ internal sealed interface ProxyListRow {
 internal fun filterAndSortProxyGroups(
     groups: List<ProxyGroup>,
     searchQuery: String,
-    sortByDelay: Boolean
+    sortByDelay: Boolean,
 ): List<ProxyGroup> {
     val query = searchQuery.trim()
     return groups.mapNotNull { group ->
-        val matchingNodes = if (query.isEmpty() || group.name.contains(query, ignoreCase = true)) {
-            group.all
-        } else {
-            group.all.filter { node ->
-                node.name.contains(query, ignoreCase = true) ||
-                    node.type.contains(query, ignoreCase = true)
+        val matchingNodes =
+            if (query.isEmpty() || group.name.contains(query, ignoreCase = true)) {
+                group.all
+            } else {
+                group.all.filter { node ->
+                    node.name.contains(query, ignoreCase = true) ||
+                        node.type.contains(query, ignoreCase = true)
+                }
             }
-        }
         if (query.isNotEmpty() && !group.name.contains(query, ignoreCase = true) && matchingNodes.isEmpty()) {
             null
         } else {
-            val sortedNodes = if (sortByDelay) {
-                matchingNodes.sortedWith(
-                    compareBy<ProxyNode> { node ->
-                        val d = node.delay
-                        if (d != null && d > 0) d else Int.MAX_VALUE
-                    }.thenBy { it.name }
-                )
-            } else {
-                matchingNodes
-            }
+            val sortedNodes =
+                if (sortByDelay) {
+                    matchingNodes.sortedWith(
+                        compareBy<ProxyNode> { node ->
+                            val d = node.delay
+                            if (d != null && d > 0) d else Int.MAX_VALUE
+                        }.thenBy { it.name },
+                    )
+                } else {
+                    matchingNodes
+                }
             group.copy(all = sortedNodes)
         }
     }
@@ -110,7 +112,7 @@ internal fun filterAndSortProxyGroups(
 internal fun buildProxyListRows(
     displayGroups: List<ProxyGroup>,
     expandedMap: Map<String, Boolean>,
-    searchQuery: String
+    searchQuery: String,
 ): List<ProxyListRow> {
     val forceExpand = searchQuery.isNotBlank()
     val rows = ArrayList<ProxyListRow>()
@@ -130,8 +132,8 @@ internal fun buildProxyListRows(
                 group = group,
                 isExpanded = isExpanded,
                 hasVisibleNodes = hasVisibleNodes,
-                isTesting = isTesting
-            )
+                isTesting = isTesting,
+            ),
         )
 
         if (hasVisibleNodes) {
@@ -148,8 +150,8 @@ internal fun buildProxyListRows(
                         node = node,
                         isSelected = node.name == group.now,
                         isFirstInGroup = nodeIndex == 0,
-                        isLastInGroup = nodeIndex == lastIdx
-                    )
+                        isLastInGroup = nodeIndex == lastIdx,
+                    ),
                 )
             }
         }
@@ -161,32 +163,33 @@ internal fun computeProxyListDisplayState(
     groups: List<ProxyGroup>,
     expandedSnapshot: Map<String, Boolean>,
     searchQuery: String,
-    sortByDelay: Boolean
+    sortByDelay: Boolean,
 ): ProxyListDisplayState {
     val displayGroups = filterAndSortProxyGroups(groups, searchQuery, sortByDelay)
     val flatRows = buildProxyListRows(displayGroups, expandedSnapshot, searchQuery)
-    val bulkTestingGroups = buildSet {
-        displayGroups.forEach { group ->
-            var testingCount = 0
-            for (node in group.all) {
-                if (node.isTesting && ++testingCount > 1) {
-                    add(group.name)
-                    break
+    val bulkTestingGroups =
+        buildSet {
+            displayGroups.forEach { group ->
+                var testingCount = 0
+                for (node in group.all) {
+                    if (node.isTesting && ++testingCount > 1) {
+                        add(group.name)
+                        break
+                    }
                 }
             }
         }
-    }
     return ProxyListDisplayState(
         displayGroups = displayGroups,
         flatRows = flatRows,
         appliedQuery = searchQuery,
-        bulkTestingGroups = bulkTestingGroups
+        bulkTestingGroups = bulkTestingGroups,
     )
 }
 
 internal fun pruneExpandedOverrides(
     overrides: Map<String, Boolean>,
-    groups: List<ProxyGroup>
+    groups: List<ProxyGroup>,
 ): Map<String, Boolean> {
     if (overrides.isEmpty()) return overrides
     val validNames = HashSet<String>(groups.size)
@@ -198,36 +201,39 @@ internal fun pruneExpandedOverrides(
 internal fun toggleGroupExpandedOverride(
     overrides: Map<String, Boolean>,
     groupName: String,
-    currentlyExpanded: Boolean
-): Map<String, Boolean> = if (currentlyExpanded) {
-    overrides + (groupName to false)
-} else {
-    overrides - groupName
-}
+    currentlyExpanded: Boolean,
+): Map<String, Boolean> =
+    if (currentlyExpanded) {
+        overrides + (groupName to false)
+    } else {
+        overrides - groupName
+    }
 
 internal fun setAllGroupsExpandedOverrides(
     groups: List<ProxyGroup>,
-    expandAll: Boolean
-): Map<String, Boolean> = if (expandAll) {
-    emptyMap()
-} else {
-    groups.associate { it.name to false }
-}
+    expandAll: Boolean,
+): Map<String, Boolean> =
+    if (expandAll) {
+        emptyMap()
+    } else {
+        groups.associate { it.name to false }
+    }
 
 internal fun areAllGroupsExpanded(
     groups: List<ProxyGroup>,
-    overrides: Map<String, Boolean>
+    overrides: Map<String, Boolean>,
 ): Boolean = groups.isNotEmpty() && groups.all { overrides[it.name] ?: true }
 
 internal fun shouldStackProxyGroupHeader(
     containerWidth: Dp,
-    fontScale: Float
-): Boolean = shouldStackResponsiveHeader(
-    availableWidth = (containerWidth - PROXY_GROUP_HEADER_HORIZONTAL_CHROME).coerceAtLeast(0.dp),
-    stackThreshold = PROXY_GROUP_HEADER_STACK_THRESHOLD,
-    fontScale = fontScale,
-    fontScaleStackThreshold = PROXY_GROUP_HEADER_FONT_SCALE_THRESHOLD
-)
+    fontScale: Float,
+): Boolean =
+    shouldStackResponsiveHeader(
+        availableWidth = (containerWidth - PROXY_GROUP_HEADER_HORIZONTAL_CHROME).coerceAtLeast(0.dp),
+        stackThreshold = PROXY_GROUP_HEADER_STACK_THRESHOLD,
+        fontScale = fontScale,
+        fontScaleStackThreshold = PROXY_GROUP_HEADER_FONT_SCALE_THRESHOLD,
+    )
 
 @Composable
 fun ProxiesScreen(
@@ -241,7 +247,7 @@ fun ProxiesScreen(
     loadProfileRulesData: suspend (profileId: String) -> Pair<List<ClashRule>, List<String>> = {
         emptyList<ClashRule>() to emptyList()
     },
-    onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean = { _, _ -> false }
+    onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean = { _, _ -> false },
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortByDelay by rememberSaveable { mutableStateOf(false) }
@@ -263,51 +269,55 @@ fun ProxiesScreen(
 
     var lastQuery by remember { mutableStateOf(searchQuery) }
     val listDisplayState by produceState(
-        initialValue = ProxyListDisplayState(
-            displayGroups = emptyList(),
-            flatRows = emptyList(),
-            appliedQuery = "",
-            bulkTestingGroups = emptySet()
-        ),
+        initialValue =
+            ProxyListDisplayState(
+                displayGroups = emptyList(),
+                flatRows = emptyList(),
+                appliedQuery = "",
+                bulkTestingGroups = emptySet(),
+            ),
         groups,
         searchQuery,
         sortByDelay,
-        expandedOverrides
+        expandedOverrides,
     ) {
         val queryChanged = lastQuery != searchQuery
         lastQuery = searchQuery
         if (queryChanged && searchQuery.isNotBlank()) {
             delay(PROXY_FILTER_DEBOUNCE_MS)
         }
-        value = withContext(Dispatchers.Default) {
-            computeProxyListDisplayState(
-                groups = groups,
-                expandedSnapshot = expandedOverrides,
-                searchQuery = searchQuery,
-                sortByDelay = sortByDelay
-            )
-        }
+        value =
+            withContext(Dispatchers.Default) {
+                computeProxyListDisplayState(
+                    groups = groups,
+                    expandedSnapshot = expandedOverrides,
+                    searchQuery = searchQuery,
+                    sortByDelay = sortByDelay,
+                )
+            }
     }
     val displayGroups = listDisplayState.displayGroups
     val flatRows = listDisplayState.flatRows
     val appliedQuery = listDisplayState.appliedQuery
     val bulkTestingGroups = listDisplayState.bulkTestingGroups
-    val allExpanded = remember(groups, expandedOverrides) {
-        areAllGroupsExpanded(groups, expandedOverrides)
-    }
+    val allExpanded =
+        remember(groups, expandedOverrides) {
+            areAllGroupsExpanded(groups, expandedOverrides)
+        }
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
-    val shouldStackHeader = remember(containerWidthPx, density.density, density.fontScale) {
-        val containerWidthDp = with(density) { containerWidthPx.toDp() }
-        shouldStackProxyGroupHeader(containerWidthDp, density.fontScale)
-    }
+    val shouldStackHeader =
+        remember(containerWidthPx, density.density, density.fontScale) {
+            val containerWidthDp = with(density) { containerWidthPx.toDp() }
+            shouldStackProxyGroupHeader(containerWidthDp, density.fontScale)
+        }
     val cardContainerColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp)
+            contentPadding = PaddingValues(16.dp),
         ) {
             item(key = "proxies_header", contentType = "proxies_header") {
                 ProxiesScreenHeader(
@@ -316,46 +326,49 @@ fun ProxiesScreen(
                     onToggleSortByDelay = { sortByDelay = !sortByDelay },
                     allExpanded = allExpanded,
                     onToggleExpandAll = {
-                        expandedOverrides = setAllGroupsExpandedOverrides(
-                            groups = groups,
-                            expandAll = !allExpanded
-                        )
+                        expandedOverrides =
+                            setAllGroupsExpandedOverrides(
+                                groups = groups,
+                                expandAll = !allExpanded,
+                            )
                     },
                     searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it }
+                    onSearchQueryChange = { searchQuery = it },
                 )
             }
 
             if (groups.isEmpty()) {
                 item(key = "proxies_empty", contentType = "proxies_empty") {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp, bottom = 48.dp)
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp, bottom = 48.dp)
+                                .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "暂无节点，请在「订阅」页面添加并选中配置",
                             color = ClashFluxTheme.colors.mutedText,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
             } else if (displayGroups.isEmpty() && appliedQuery.isNotBlank()) {
                 item(key = "proxies_search_empty", contentType = "proxies_empty") {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp, bottom = 48.dp)
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp, bottom = 48.dp)
+                                .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         LiveStatusText(
                             text = "未匹配到符合「$appliedQuery」的策略组或节点",
                             mode = LiveRegionMode.Polite,
                             color = ClashFluxTheme.colors.mutedText,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
@@ -364,7 +377,7 @@ fun ProxiesScreen(
             items(
                 items = flatRows,
                 key = { it.key },
-                contentType = { it.contentType }
+                contentType = { it.contentType },
             ) { row ->
                 when (row) {
                     is ProxyListRow.GroupHeader -> {
@@ -374,13 +387,14 @@ fun ProxiesScreen(
                             borderColor = cardBorderColor,
                             shouldStackHeader = shouldStackHeader,
                             onToggleExpand = {
-                                expandedOverrides = toggleGroupExpandedOverride(
-                                    overrides = expandedOverrides,
-                                    groupName = row.group.name,
-                                    currentlyExpanded = row.isExpanded
-                                )
+                                expandedOverrides =
+                                    toggleGroupExpandedOverride(
+                                        overrides = expandedOverrides,
+                                        groupName = row.group.name,
+                                        currentlyExpanded = row.isExpanded,
+                                    )
                             },
-                            onTestGroupDelay = { onTestGroupDelay(row.group.name) }
+                            onTestGroupDelay = { onTestGroupDelay(row.group.name) },
                         )
                     }
 
@@ -392,7 +406,7 @@ fun ProxiesScreen(
                             announceLatencyChanges = row.groupName !in bulkTestingGroups,
                             onSelectNode = { onSelectNode(row.groupName, row.node.name) },
                             onOpenMenu = { selectedNodeMenu = Pair(row.groupName, row.node) },
-                            onTestDelay = { onTestNodeDelay(row.groupName, row.node.name) }
+                            onTestDelay = { onTestNodeDelay(row.groupName, row.node.name) },
                         )
                     }
                 }
@@ -407,7 +421,7 @@ fun ProxiesScreen(
                 onDismiss = { selectedNodeMenu = null },
                 onCreateRuleForNode = { ruleCreationTargetNode = node.name },
                 onSelectNode = { onSelectNode(groupName, node.name) },
-                onTestNodeDelay = { onTestNodeDelay(groupName, node.name) }
+                onTestNodeDelay = { onTestNodeDelay(groupName, node.name) },
             )
         }
 
@@ -421,7 +435,7 @@ fun ProxiesScreen(
                 targetNode = targetNode,
                 loadProfileRulesData = loadProfileRulesData,
                 onSaveProfileRules = onSaveProfileRules,
-                onDismiss = { ruleCreationTargetNode = null }
+                onDismiss = { ruleCreationTargetNode = null },
             )
         }
     }

@@ -1,17 +1,19 @@
 package com.clashflux.android.model
 
+import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
-import kotlinx.serialization.Serializable
 
 @Serializable
 data class TrafficStats(
     val up: Long = 0,
-    val down: Long = 0
+    val down: Long = 0,
 ) {
     fun totalBytes(): Long = (up.coerceAtLeast(0L) + down.coerceAtLeast(0L))
+
     fun formatUpSpeed(): String = formatBytes(up) + "/s"
+
     fun formatDownSpeed(): String = formatBytes(down) + "/s"
 
     companion object {
@@ -24,10 +26,13 @@ data class TrafficStats(
     }
 }
 
-enum class ProxyMode(val label: String) {
+enum class ProxyMode(
+    val label: String,
+) {
     Rule("Rule"),
     Global("Global"),
-    Direct("Direct");
+    Direct("Direct"),
+    ;
 
     val coreValue: String get() = name.lowercase()
 }
@@ -36,5 +41,5 @@ enum class ConnectionStatus {
     Disconnected,
     Connecting,
     Connected,
-    Disconnecting
+    Disconnecting,
 }

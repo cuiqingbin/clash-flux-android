@@ -7,19 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditRulesHelperTest {
-
     @Test
     fun formatAndParseAdvancedEditorRules_roundTripsStandardAndSpecialRules() {
-        val initialRules = listOf(
-            ClashRule(type = "DOMAIN-SUFFIX", payload = "google.com", policy = "Proxy"),
-            ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-            ClashRule(type = "MATCH", payload = "", policy = "Proxy")
-        )
+        val initialRules =
+            listOf(
+                ClashRule(type = "DOMAIN-SUFFIX", payload = "google.com", policy = "Proxy"),
+                ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(type = "MATCH", payload = "", policy = "Proxy"),
+            )
 
         val formatted = formatRulesForAdvancedEditor(initialRules)
         assertEquals(
             "'DOMAIN-SUFFIX,google.com,Proxy'\n'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve'\n'MATCH,Proxy'",
-            formatted
+            formatted,
         )
 
         val parsed = parseAdvancedEditorRules(formatted)
@@ -41,15 +41,16 @@ class EditRulesHelperTest {
 
     @Test
     fun parseAdvancedEditorRules_stripsCommentsBlankLinesAndLeadingDash() {
-        val rawText = """
+        val rawText =
+            """
             # comment line
-            
+
             - DOMAIN,example.com,DIRECT
               DOMAIN-KEYWORD,openai,Proxy
             # another comment
             invalid-line-without-comma
             MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = parseAdvancedEditorRules(rawText)
         assertEquals(3, parsed.size)
@@ -70,11 +71,12 @@ class EditRulesHelperTest {
 
     @Test
     fun filterRules_matchesCaseInsensitively() {
-        val rules = listOf(
-            ClashRule(type = "DOMAIN-SUFFIX", payload = "Google.com", policy = "Proxy"),
-            ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT"),
-            ClashRule(type = "MATCH", payload = "", policy = "Fallback")
-        )
+        val rules =
+            listOf(
+                ClashRule(type = "DOMAIN-SUFFIX", payload = "Google.com", policy = "Proxy"),
+                ClashRule(type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT"),
+                ClashRule(type = "MATCH", payload = "", policy = "Fallback"),
+            )
         assertEquals(rules, filterRules(rules, "   "))
         assertEquals(listOf("Google.com"), filterRules(rules, "google").map { it.payload })
         assertEquals(listOf("IP-CIDR"), filterRules(rules, "direct").map { it.type })
@@ -97,18 +99,20 @@ class EditRulesHelperTest {
         assertEquals(3, countLines("a\nb\nc"))
         assertEquals(4, countLines("a\nb\nc\n"))
 
-        val fiftyThousandRules = List(50_000) { idx ->
-            ClashRule(type = "DOMAIN-SUFFIX", payload = "site$idx.example.com", policy = "Proxy")
-        }
+        val fiftyThousandRules =
+            List(50_000) { idx ->
+                ClashRule(type = "DOMAIN-SUFFIX", payload = "site$idx.example.com", policy = "Proxy")
+            }
         val filtered = filterRules(fiftyThousandRules, "site49999")
         assertEquals(1, filtered.size)
         assertEquals("site49999.example.com", filtered.single().payload)
 
-        val largeText = buildString(300_000) {
-            repeat(10_000) { idx ->
-                append("  - DOMAIN-SUFFIX,site").append(idx).append(".example.com,Proxy\n")
+        val largeText =
+            buildString(300_000) {
+                repeat(10_000) { idx ->
+                    append("  - DOMAIN-SUFFIX,site").append(idx).append(".example.com,Proxy\n")
+                }
             }
-        }
         assertEquals(10_001, countLines(largeText))
         assertSame(largeText, sanitizeAdvancedEditorText(largeText))
     }

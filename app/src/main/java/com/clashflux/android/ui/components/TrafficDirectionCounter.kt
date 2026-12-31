@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,11 +23,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clashflux.android.R
 import com.clashflux.android.theme.ClashFluxTheme
-import androidx.compose.ui.res.painterResource
 
 enum class TrafficDirection {
     DOWNLOAD,
-    UPLOAD
+    UPLOAD,
 }
 
 /**
@@ -39,50 +39,55 @@ fun TrafficDirectionCounter(
     valueText: String,
     modifier: Modifier = Modifier,
     labelPrefix: String? = null,
-    color: Color = when (direction) {
-        TrafficDirection.DOWNLOAD -> ClashFluxTheme.colors.trafficDownload
-        TrafficDirection.UPLOAD -> ClashFluxTheme.colors.trafficUpload
-    },
-    textStyle: TextStyle = MaterialTheme.typography.labelSmall.copy(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold
-    ),
+    color: Color =
+        when (direction) {
+            TrafficDirection.DOWNLOAD -> ClashFluxTheme.colors.trafficDownload
+            TrafficDirection.UPLOAD -> ClashFluxTheme.colors.trafficUpload
+        },
+    textStyle: TextStyle =
+        MaterialTheme.typography.labelSmall.copy(
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+        ),
     iconSize: Dp = 13.dp,
     maxLines: Int = 1,
     spokenDescription: String? = null,
-    mergeSemantics: Boolean = true
+    mergeSemantics: Boolean = true,
 ) {
-    val resolvedSpokenDescription = if (mergeSemantics) {
-        spokenDescription ?: when (direction) {
-            TrafficDirection.DOWNLOAD -> stringResource(R.string.cd_traffic_download, valueText)
-            TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
+    val resolvedSpokenDescription =
+        if (mergeSemantics) {
+            spokenDescription ?: when (direction) {
+                TrafficDirection.DOWNLOAD -> stringResource(R.string.cd_traffic_download, valueText)
+                TrafficDirection.UPLOAD -> stringResource(R.string.cd_traffic_upload, valueText)
+            }
+        } else {
+            null
         }
-    } else {
-        null
-    }
-    val icon = when (direction) {
-        TrafficDirection.DOWNLOAD -> R.drawable.ic_arrow_downward
-        TrafficDirection.UPLOAD -> R.drawable.ic_arrow_upward
-    }
+    val icon =
+        when (direction) {
+            TrafficDirection.DOWNLOAD -> R.drawable.ic_arrow_downward
+            TrafficDirection.UPLOAD -> R.drawable.ic_arrow_upward
+        }
     val visibleText = if (labelPrefix.isNullOrBlank()) valueText else "$labelPrefix $valueText"
 
     Row(
-        modifier = modifier.then(
-            if (resolvedSpokenDescription != null) {
-                Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = resolvedSpokenDescription
-                }
-            } else {
-                Modifier
-            }
-        ),
-        verticalAlignment = Alignment.CenterVertically
+        modifier =
+            modifier.then(
+                if (resolvedSpokenDescription != null) {
+                    Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = resolvedSpokenDescription
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
             tint = color,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier.size(iconSize),
         )
         Spacer(modifier = Modifier.width(3.dp))
         Text(
@@ -90,7 +95,7 @@ fun TrafficDirectionCounter(
             style = textStyle,
             color = color,
             maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

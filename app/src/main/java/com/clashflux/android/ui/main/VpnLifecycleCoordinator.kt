@@ -24,19 +24,20 @@ internal class VpnLifecycleCoordinator(
     settingsState: StateFlow<AppSettings>,
     private val connectTimeoutMs: Long = MainCoordinator.DEFAULT_CONNECT_TIMEOUT_MS,
     private val onConnected: suspend () -> Unit,
-    private val onDisconnected: () -> Unit
+    private val onDisconnected: () -> Unit,
 ) {
     val status: StateFlow<ConnectionStatus> = vpnEnv.serviceState
 
-    val hasPendingVpnRestart: StateFlow<Boolean> = combine(
-        vpnEnv.serviceState,
-        vpnEnv.appliedRouteSnapshot,
-        settingsState
-    ) { state, appliedSnapshot, currentSettings ->
-        state == ConnectionStatus.Connected &&
-            appliedSnapshot != null &&
-            appliedSnapshot.differsFrom(currentSettings)
-    }.stateIn(scope, SharingStarted.Eagerly, false)
+    val hasPendingVpnRestart: StateFlow<Boolean> =
+        combine(
+            vpnEnv.serviceState,
+            vpnEnv.appliedRouteSnapshot,
+            settingsState,
+        ) { state, appliedSnapshot, currentSettings ->
+            state == ConnectionStatus.Connected &&
+                appliedSnapshot != null &&
+                appliedSnapshot.differsFrom(currentSettings)
+        }.stateIn(scope, SharingStarted.Eagerly, false)
 
     private var connectWatchdogJob: Job? = null
     private var onConnectedJob: Job? = null
@@ -57,9 +58,10 @@ internal class VpnLifecycleCoordinator(
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
                         onConnectedJob?.cancel()
-                        val nextJob = launch(ioDispatcher) {
-                            onConnected()
-                        }
+                        val nextJob =
+                            launch(ioDispatcher) {
+                                onConnected()
+                            }
                         onConnectedJob = nextJob
                         nextJob.invokeOnCompletion {
                             if (onConnectedJob === nextJob) {
@@ -67,6 +69,7 @@ internal class VpnLifecycleCoordinator(
                             }
                         }
                     }
+
                     ConnectionStatus.Disconnected -> {
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
@@ -74,18 +77,21 @@ internal class VpnLifecycleCoordinator(
                         onConnectedJob = null
                         onDisconnected()
                     }
+
                     ConnectionStatus.Connecting -> {
                         onConnectedJob?.cancel()
                         onConnectedJob = null
                         connectWatchdogJob?.cancel()
-                        connectWatchdogJob = launch {
-                            delay(connectTimeoutMs)
-                            if (vpnEnv.serviceState.value == ConnectionStatus.Connecting) {
-                                vpnEnv.stopVpn()
-                                feedbackEnv.showToast("连接超时，请检查配置或重试")
+                        connectWatchdogJob =
+                            launch {
+                                delay(connectTimeoutMs)
+                                if (vpnEnv.serviceState.value == ConnectionStatus.Connecting) {
+                                    vpnEnv.stopVpn()
+                                    feedbackEnv.showToast("连接超时，请检查配置或重试")
+                                }
                             }
-                        }
                     }
+
                     ConnectionStatus.Disconnecting -> {
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null

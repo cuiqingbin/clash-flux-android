@@ -14,10 +14,6 @@ import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ConnectionStatus
 import com.github.kr328.clash.core.bridge.Bridge
-import java.net.InetAddress
-import java.net.Socket
-import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +23,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.InetAddress
+import java.net.Socket
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 
 internal class ProbeClientCache<K : Any>(
     private val baseClient: OkHttpClient,
-    private val bindClient: (OkHttpClient, K) -> OkHttpClient
+    private val bindClient: (OkHttpClient, K) -> OkHttpClient,
 ) {
     @Volatile
     private var cached: Pair<K, OkHttpClient>? = null
@@ -50,14 +50,16 @@ internal class ProbeClientCache<K : Any>(
 internal suspend fun executeDirectHttpDelayProbe(
     client: OkHttpClient,
     url: String = MihomoControllerClient.DEFAULT_TEST_URL,
-    nowMs: () -> Long = { System.currentTimeMillis() }
-): Int {
-    return try {
+    nowMs: () -> Long = { System.currentTimeMillis() },
+): Int =
+    try {
         val start = nowMs()
-        val req = Request.Builder()
-            .url(url)
-            .head()
-            .build()
+        val req =
+            Request
+                .Builder()
+                .url(url)
+                .head()
+                .build()
         client.newCall(req).awaitResponse().use { resp ->
             if (resp.isSuccessful || resp.code == 204) {
                 (nowMs() - start).toInt().coerceAtLeast(1)
@@ -70,21 +72,19 @@ internal suspend fun executeDirectHttpDelayProbe(
     } catch (_: Exception) {
         -1
     }
-}
 
 internal fun resolveTcpProbeAddress(
     target: String,
     hasUnderlyingNetwork: Boolean,
     underlyingLookup: (String) -> Array<InetAddress>?,
-    fallbackLookup: (String) -> InetAddress = { InetAddress.getByName(it) }
-): InetAddress {
-    return if (hasUnderlyingNetwork) {
+    fallbackLookup: (String) -> InetAddress = { InetAddress.getByName(it) },
+): InetAddress =
+    if (hasUnderlyingNetwork) {
         underlyingLookup(target)?.firstOrNull()
             ?: throw UnknownHostException("Unable to resolve $target on underlying network")
     } else {
         fallbackLookup(target)
     }
-}
 
 internal suspend fun executeTcpConnectDelayProbe(
     host: String,
@@ -94,9 +94,9 @@ internal suspend fun executeTcpConnectDelayProbe(
     fallbackLookup: (String) -> InetAddress = { InetAddress.getByName(it) },
     socketFactory: () -> Socket = { Socket() },
     timeoutMs: Int = 3000,
-    nowMs: () -> Long = { System.currentTimeMillis() }
-): Int {
-    return NetworkClients.measureTcpConnect(
+    nowMs: () -> Long = { System.currentTimeMillis() },
+): Int =
+    NetworkClients.measureTcpConnect(
         host = host,
         port = port,
         timeoutMs = timeoutMs,
@@ -106,18 +106,17 @@ internal suspend fun executeTcpConnectDelayProbe(
                 target = target,
                 hasUnderlyingNetwork = hasUnderlyingNetwork,
                 underlyingLookup = underlyingLookup,
-                fallbackLookup = fallbackLookup
+                fallbackLookup = fallbackLookup,
             )
         },
-        socketFactory = socketFactory
+        socketFactory = socketFactory,
     )
-}
 
 internal suspend fun executeNativeHealthCheck(
     groupName: String,
     triggerHealthCheck: (CompletableDeferred<Unit>, String) -> Unit,
     queryGroupJson: (String) -> String,
-    timeoutMs: Long = 4500L
+    timeoutMs: Long = 4500L,
 ): Map<String, Int> {
     val result = mutableMapOf<String, Int>()
     try {
@@ -130,7 +129,8 @@ internal suspend fun executeNativeHealthCheck(
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Throwable) {}
+    } catch (_: Throwable) {
+    }
     return result
 }
 
@@ -139,26 +139,26 @@ internal suspend fun executeNativeHealthCheck(
  * REST Controller、底层网络探针与 Toast 反馈从 [MainViewModel] 中剥离。
  */
 internal class AndroidMainRuntimeEnvironment(
-    private val appContext: Context
+    private val appContext: Context,
 ) : MainRuntimeEnvironment {
-
-    private val baseProbeHttpClient = NetworkClients.baseClient.newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-
-    private val probeClientCache = ProbeClientCache<Network>(baseProbeHttpClient) { base, underlying ->
-        base.newBuilder()
-            .socketFactory(underlying.socketFactory)
-            .dns(
-                object : Dns {
-                    override fun lookup(hostname: String): List<InetAddress> {
-                        return underlying.getAllByName(hostname).toList()
-                    }
-                }
-            )
+    private val baseProbeHttpClient =
+        NetworkClients.baseClient
+            .newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
             .build()
-    }
+
+    private val probeClientCache =
+        ProbeClientCache<Network>(baseProbeHttpClient) { base, underlying ->
+            base
+                .newBuilder()
+                .socketFactory(underlying.socketFactory)
+                .dns(
+                    object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> = underlying.getAllByName(hostname).toList()
+                    },
+                ).build()
+        }
 
     private val selectorPrefs by lazy {
         appContext.getSharedPreferences(ClashVpnService.PREFS_SELECTORS, Context.MODE_PRIVATE)
@@ -171,9 +171,13 @@ internal class AndroidMainRuntimeEnvironment(
     override val isVpnRunning: Boolean get() = ClashVpnService.isRunning.value
 
     override fun clearServiceError() = ClashVpnService.clearLastError()
+
     override fun ensureTotalTrafficLoaded() = ClashVpnService.ensureTotalTrafficLoaded(appContext)
+
     override fun startVpn() = ClashVpnService.start(appContext)
+
     override fun stopVpn() = ClashVpnService.stop(appContext)
+
     override fun restartVpn() = ClashVpnService.restart(appContext)
 
     override suspend fun initCore() {
@@ -181,76 +185,90 @@ internal class AndroidMainRuntimeEnvironment(
     }
 
     override suspend fun loadCoreConfig(path: String) = MihomoCoreManager.loadConfig(appContext, path)
+
     override fun lastCoreLoadError(): String? = MihomoCoreManager.lastLoadError
-    override suspend fun applySettingsUpdate(settings: AppSettings): Boolean =
-        MihomoCoreManager.applySettingsUpdate(appContext, settings)
+
+    override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = MihomoCoreManager.applySettingsUpdate(appContext, settings)
 
     override suspend fun updateGeoDatabase() = MihomoCoreManager.updateGeoDatabase()
 
     override fun getSelectorChoice(groupName: String): String? = selectorPrefs.getString(groupName, null)
-    override fun putSelectorChoice(groupName: String, nodeName: String) {
+
+    override fun putSelectorChoice(
+        groupName: String,
+        nodeName: String,
+    ) {
         selectorPrefs.edit { putString(groupName, nodeName) }
     }
 
-    override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
-        return MihomoCoreManager.patchSelector(groupName, nodeName)
-    }
+    override fun patchNativeSelector(
+        groupName: String,
+        nodeName: String,
+    ): Boolean = MihomoCoreManager.patchSelector(groupName, nodeName)
 
     override suspend fun queryLiveProxies() = MihomoControllerClient.getProxies()
 
     override suspend fun queryNativeGroupNames(): List<String> =
         YamlProxyGroupParser.parseGroupNamesJson(
-            runSuspendCatching { Bridge.nativeQueryGroupNames(false) }.getOrDefault("")
+            runSuspendCatching { Bridge.nativeQueryGroupNames(false) }.getOrDefault(""),
         )
 
-    override suspend fun queryNativeGroupSnapshot(groupName: String) =
-        YamlProxyGroupParser.parseBridgeGroupSnapshot(Bridge.nativeQueryGroup(groupName, "default"))
+    override suspend fun queryNativeGroupSnapshot(groupName: String) = YamlProxyGroupParser.parseBridgeGroupSnapshot(Bridge.nativeQueryGroup(groupName, "default"))
 
-    override suspend fun selectControllerProxy(groupName: String, nodeName: String) =
-        MihomoControllerClient.selectProxy(groupName, nodeName)
+    override suspend fun selectControllerProxy(
+        groupName: String,
+        nodeName: String,
+    ) = MihomoControllerClient.selectProxy(groupName, nodeName)
 
     override suspend fun isControllerReachable() = MihomoControllerClient.isControllerReachable()
 
-    override suspend fun testControllerGroupDelay(groupName: String) =
-        MihomoControllerClient.testGroupDelay(groupName)
+    override suspend fun testControllerGroupDelay(groupName: String) = MihomoControllerClient.testGroupDelay(groupName)
 
-    override suspend fun testControllerProxyDelay(proxyName: String) =
-        MihomoControllerClient.testProxyDelayResult(proxyName)
+    override suspend fun testControllerProxyDelay(proxyName: String) = MihomoControllerClient.testProxyDelayResult(proxyName)
 
     override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> =
         executeNativeHealthCheck(
             groupName = groupName,
             triggerHealthCheck = { deferred, group -> Bridge.nativeHealthCheck(deferred, group) },
-            queryGroupJson = { group -> Bridge.nativeQueryGroup(group, "default") }
+            queryGroupJson = { group -> Bridge.nativeQueryGroup(group, "default") },
         )
 
     override suspend fun measureDirectHttpDelay(): Int =
         executeDirectHttpDelayProbe(
-            client = probeClientCache.resolve(ClashVpnService.currentUnderlyingNetwork)
+            client = probeClientCache.resolve(ClashVpnService.currentUnderlyingNetwork),
         )
 
-    override suspend fun measureTcpConnectDelay(host: String, port: Int): Int {
+    override suspend fun measureTcpConnectDelay(
+        host: String,
+        port: Int,
+    ): Int {
         val underlying = ClashVpnService.currentUnderlyingNetwork
         return executeTcpConnectDelayProbe(
             host = host,
             port = port,
             hasUnderlyingNetwork = underlying != null,
             underlyingLookup = { target -> underlying?.getAllByName(target) },
-            socketFactory = { underlying?.socketFactory?.createSocket() ?: Socket() }
+            socketFactory = { underlying?.socketFactory?.createSocket() ?: Socket() },
         )
     }
 
     override suspend fun getLiveConnections() = MihomoControllerClient.getConnections()
+
     override suspend fun closeControllerConnection(id: String) = MihomoControllerClient.closeConnection(id)
+
     override suspend fun closeAllControllerConnections() = MihomoControllerClient.closeAllConnections()
 
-    override suspend fun showToast(message: String, long: Boolean) {
+    override suspend fun showToast(
+        message: String,
+        long: Boolean,
+    ) {
         withContext(Dispatchers.Main) {
-            Toast.makeText(
-                appContext,
-                message,
-                if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-            ).show()
+            Toast
+                .makeText(
+                    appContext,
+                    message,
+                    if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
+                ).show()
         }
     }
 }

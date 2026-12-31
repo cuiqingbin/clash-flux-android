@@ -2,7 +2,6 @@ package com.clashflux.android.core
 
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
-import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -11,30 +10,30 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import java.io.File
 
 /**
  * Pure-Kotlin helper that parses Clash YAML proxy groups and merges live REST / Bridge snapshots.
  */
 object YamlProxyGroupParser {
-
     const val GLOBAL_GROUP_NAME = "GLOBAL"
 
     private val builtInDirectPolicies = BUILT_IN_POLICIES
 
     data class ParsedProxyConfig(
         val groups: List<ProxyGroup>,
-        val hostPortMap: Map<String, Pair<String, Int>>
+        val hostPortMap: Map<String, Pair<String, Int>>,
     )
 
     internal data class FileFingerprint(
         val canonicalPath: String,
         val fileLength: Long,
-        val lastModified: Long
+        val lastModified: Long,
     )
 
     private data class CachedFileParse(
         val fingerprint: FileFingerprint,
-        val parsed: ParsedProxyConfig
+        val parsed: ParsedProxyConfig,
     )
 
     @Volatile
@@ -52,13 +51,14 @@ object YamlProxyGroupParser {
     fun parseFile(
         file: File,
         readText: () -> String = { file.readText() },
-        readSavedSelector: (groupName: String) -> String? = { null }
+        readSavedSelector: (groupName: String) -> String? = { null },
     ): ParsedProxyConfig {
-        val fingerprint = FileFingerprint(
-            canonicalPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath),
-            fileLength = file.length(),
-            lastModified = file.lastModified()
-        )
+        val fingerprint =
+            FileFingerprint(
+                canonicalPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath),
+                fileLength = file.length(),
+                lastModified = file.lastModified(),
+            )
         val cached = lastFileCache
         if (cached != null && cached.fingerprint == fingerprint) {
             return applySavedSelectors(cached.parsed, readSavedSelector)
@@ -70,17 +70,18 @@ object YamlProxyGroupParser {
 
     fun applySavedSelectors(
         base: ParsedProxyConfig,
-        readSavedSelector: (groupName: String) -> String?
+        readSavedSelector: (groupName: String) -> String?,
     ): ParsedProxyConfig {
         if (base.groups.isEmpty()) return base
-        val updatedGroups = base.groups.map { group ->
-            val savedNow = readSavedSelector(group.name)
-            if (!savedNow.isNullOrBlank() && group.all.any { it.name == savedNow }) {
-                group.copy(now = savedNow)
-            } else {
-                group
+        val updatedGroups =
+            base.groups.map { group ->
+                val savedNow = readSavedSelector(group.name)
+                if (!savedNow.isNullOrBlank() && group.all.any { it.name == savedNow }) {
+                    group.copy(now = savedNow)
+                } else {
+                    group
+                }
             }
-        }
         return base.copy(groups = updatedGroups)
     }
 
@@ -88,14 +89,17 @@ object YamlProxyGroupParser {
         val type: String,
         val now: String,
         val nodes: List<ProxyNode>,
-        val delays: Map<String, Int>
+        val delays: Map<String, Int>,
     )
 
     /**
      * Produces a profile-scoped SharedPreferences key for persisting selector choices without
      * leaking a group's choice (e.g. `DIRECT`) across unrelated profiles that share group names.
      */
-    fun scopedSelectorKey(profileId: String?, groupName: String): String {
+    fun scopedSelectorKey(
+        profileId: String?,
+        groupName: String,
+    ): String {
         val cleanProfileId = profileId?.trim().orEmpty()
         return if (cleanProfileId.isEmpty()) groupName else "profile:$cleanProfileId:$groupName"
     }
@@ -108,7 +112,7 @@ object YamlProxyGroupParser {
     fun resolveSavedSelectorChoice(
         profileId: String?,
         groupName: String,
-        readPreference: (String) -> String?
+        readPreference: (String) -> String?,
     ): String? {
         val scopedKey = scopedSelectorKey(profileId, groupName)
         return readPreference(scopedKey) ?: if (scopedKey != groupName) {
@@ -132,12 +136,11 @@ object YamlProxyGroupParser {
     /**
      * Picks the primary user-facing selector group consistently across UI display and delay warmup.
      */
-    fun selectPrimaryGroup(groups: List<ProxyGroup>): ProxyGroup? {
-        return groups.find { it.name.contains("节点") }
+    fun selectPrimaryGroup(groups: List<ProxyGroup>): ProxyGroup? =
+        groups.find { it.name.contains("节点") }
             ?: groups.find { isManualSelectorType(it.type) && !it.name.equals(GLOBAL_GROUP_NAME, ignoreCase = true) }
             ?: groups.find { isManualSelectorType(it.type) }
             ?: groups.firstOrNull()
-    }
 
     /**
      * Resolves the target proxy/group that Mihomo's built-in `GLOBAL` selector should point to so
@@ -153,9 +156,11 @@ object YamlProxyGroupParser {
         if (selectedNow.isNotEmpty() && selectedNow.uppercase() !in builtInDirectPolicies) {
             return selectedNow
         }
-        val firstProxyCandidate = primary.all.firstOrNull { node ->
-            node.name.isNotBlank() && node.name.trim().uppercase() !in builtInDirectPolicies
-        }?.name
+        val firstProxyCandidate =
+            primary.all
+                .firstOrNull { node ->
+                    node.name.isNotBlank() && node.name.trim().uppercase() !in builtInDirectPolicies
+                }?.name
         if (!firstProxyCandidate.isNullOrBlank()) {
             return firstProxyCandidate
         }
@@ -164,15 +169,16 @@ object YamlProxyGroupParser {
 
     fun parse(
         rawYaml: String,
-        readSavedSelector: (groupName: String) -> String? = { null }
+        readSavedSelector: (groupName: String) -> String? = { null },
     ): ParsedProxyConfig {
         val text = ClashConfigEditor.sanitizeYaml(rawYaml)
         if (text.isBlank()) return ParsedProxyConfig(emptyList(), emptyMap())
 
-        val sections = ClashConfigEditor.parseListSectionsWithFallbackSanitized(
-            text,
-            setOf("proxies", "proxy-groups")
-        )
+        val sections =
+            ClashConfigEditor.parseListSectionsWithFallbackSanitized(
+                text,
+                setOf("proxies", "proxy-groups"),
+            )
         val rawProxies = sections["proxies"]
         val rawGroups = sections["proxy-groups"]
 
@@ -185,9 +191,10 @@ object YamlProxyGroupParser {
             val pType = pMap["type"]?.toString() ?: "vless"
             nodeTypeMap[pName] = pType
             val server = pMap["server"]?.toString() ?: return@forEach
-            val port = pMap["port"]?.toString()?.toIntOrNull()
-                ?: (pMap["port"] as? Number)?.toInt()
-                ?: return@forEach
+            val port =
+                pMap["port"]?.toString()?.toIntOrNull()
+                    ?: (pMap["port"] as? Number)?.toInt()
+                    ?: return@forEach
             hostPortMap[pName] = server to port
         }
 
@@ -210,29 +217,32 @@ object YamlProxyGroupParser {
                 val type = groupMap["type"]?.toString() ?: "select"
                 val proxiesList = (groupMap["proxies"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
                 val savedNow = readSavedSelector(name)
-                val preferredNow = if (!savedNow.isNullOrBlank() && proxiesList.contains(savedNow)) {
-                    savedNow
-                } else {
-                    proxiesList.firstOrNull { nodeTypeMap.containsKey(it) }
-                        ?: proxiesList.firstOrNull()
-                        ?: ""
-                }
+                val preferredNow =
+                    if (!savedNow.isNullOrBlank() && proxiesList.contains(savedNow)) {
+                        savedNow
+                    } else {
+                        proxiesList.firstOrNull { nodeTypeMap.containsKey(it) }
+                            ?: proxiesList.firstOrNull()
+                            ?: ""
+                    }
                 parsedGroups.add(
                     ProxyGroup(
                         name = name,
                         type = type,
                         now = preferredNow,
-                        all = proxiesList.map { nodeName ->
-                            val resolvedType = when {
-                                nodeTypeMap.containsKey(nodeName) -> nodeTypeMap[nodeName]!!
-                                groupTypeMap.containsKey(nodeName) -> groupTypeMap[nodeName]!!
-                                nodeName.equals("DIRECT", ignoreCase = true) -> "DIRECT"
-                                nodeName.equals("REJECT", ignoreCase = true) -> "REJECT"
-                                else -> type
-                            }
-                            ProxyNode(name = nodeName, type = resolvedType)
-                        }
-                    )
+                        all =
+                            proxiesList.map { nodeName ->
+                                val resolvedType =
+                                    when {
+                                        nodeTypeMap.containsKey(nodeName) -> nodeTypeMap[nodeName]!!
+                                        groupTypeMap.containsKey(nodeName) -> groupTypeMap[nodeName]!!
+                                        nodeName.equals("DIRECT", ignoreCase = true) -> "DIRECT"
+                                        nodeName.equals("REJECT", ignoreCase = true) -> "REJECT"
+                                        else -> type
+                                    }
+                                ProxyNode(name = nodeName, type = resolvedType)
+                            },
+                    ),
                 )
             }
         }
@@ -244,9 +254,10 @@ object YamlProxyGroupParser {
                     name = "🚀 节点选择",
                     type = "select",
                     now = proxyNames.first(),
-                    all = proxyNames.map { ProxyNode(name = it, type = nodeTypeMap[it] ?: "vless") } +
-                        ProxyNode(name = "DIRECT", type = "DIRECT")
-                )
+                    all =
+                        proxyNames.map { ProxyNode(name = it, type = nodeTypeMap[it] ?: "vless") } +
+                            ProxyNode(name = "DIRECT", type = "DIRECT"),
+                ),
             )
         }
 
@@ -255,48 +266,52 @@ object YamlProxyGroupParser {
 
     fun mergeLiveProxies(
         currentGroups: List<ProxyGroup>,
-        liveProxies: Map<String, MihomoControllerClient.LiveProxyInfo>
+        liveProxies: Map<String, MihomoControllerClient.LiveProxyInfo>,
     ): List<ProxyGroup> {
         if (liveProxies.isEmpty()) return currentGroups
 
-        val baseGroups = if (currentGroups.isNotEmpty()) {
-            currentGroups
-        } else {
-            val discovered = liveProxies.values.filter {
-                it.all.isNotEmpty() && !it.name.equals("GLOBAL", ignoreCase = true)
+        val baseGroups =
+            if (currentGroups.isNotEmpty()) {
+                currentGroups
+            } else {
+                val discovered =
+                    liveProxies.values.filter {
+                        it.all.isNotEmpty() && !it.name.equals("GLOBAL", ignoreCase = true)
+                    }
+                val candidates =
+                    discovered.ifEmpty {
+                        liveProxies.values.filter { it.all.isNotEmpty() }
+                    }
+                candidates.map { info ->
+                    ProxyGroup(
+                        name = info.name,
+                        type = info.type.ifBlank { "select" },
+                        now = info.now,
+                        all = emptyList(),
+                    )
+                }
             }
-            val candidates = discovered.ifEmpty {
-                liveProxies.values.filter { it.all.isNotEmpty() }
-            }
-            candidates.map { info ->
-                ProxyGroup(
-                    name = info.name,
-                    type = info.type.ifBlank { "select" },
-                    now = info.now,
-                    all = emptyList()
-                )
-            }
-        }
 
         return baseGroups.map { group ->
             val live = liveProxies[group.name] ?: return@map group
             val existingByName = group.all.associateBy { it.name }
             val candidateNames = if (live.all.isNotEmpty()) live.all else group.all.map { it.name }
             val nextType = live.type.ifBlank { group.type }
-            val nextNodes = candidateNames.map { nodeName ->
-                val existing = existingByName[nodeName]
-                val liveNode = liveProxies[nodeName]
-                ProxyNode(
-                    name = nodeName,
-                    type = liveNode?.type?.takeIf { it.isNotBlank() } ?: existing?.type ?: nextType,
-                    delay = liveNode?.delay?.takeIf { it > 0 } ?: existing?.delay,
-                    isTesting = existing?.isTesting ?: false
-                )
-            }
+            val nextNodes =
+                candidateNames.map { nodeName ->
+                    val existing = existingByName[nodeName]
+                    val liveNode = liveProxies[nodeName]
+                    ProxyNode(
+                        name = nodeName,
+                        type = liveNode?.type?.takeIf { it.isNotBlank() } ?: existing?.type ?: nextType,
+                        delay = liveNode?.delay?.takeIf { it > 0 } ?: existing?.delay,
+                        isTesting = existing?.isTesting ?: false,
+                    )
+                }
             group.copy(
                 type = nextType,
                 now = live.now.ifBlank { group.now },
-                all = nextNodes
+                all = nextNodes,
             )
         }
     }
@@ -336,21 +351,23 @@ object YamlProxyGroupParser {
                 val histDelay = (lastHistory?.get("delay") as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..65534 }
                 if (histDelay != null) delays[name] = histDelay
                 val prev = nodesByName[name]
-                val itemType = (item["type"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                    ?: prev?.type
-                    ?: groupType
-                nodesByName[name] = ProxyNode(
-                    name = name,
-                    type = itemType,
-                    delay = histDelay ?: prev?.delay
-                )
+                val itemType =
+                    (item["type"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: prev?.type
+                        ?: groupType
+                nodesByName[name] =
+                    ProxyNode(
+                        name = name,
+                        type = itemType,
+                        delay = histDelay ?: prev?.delay,
+                    )
             }
 
             BridgeGroupSnapshot(
                 type = groupType,
                 now = now,
                 nodes = nodesByName.values.toList(),
-                delays = delays
+                delays = delays,
             )
         } catch (_: Throwable) {
             null
@@ -360,32 +377,34 @@ object YamlProxyGroupParser {
     fun mergeBridgeSnapshots(
         currentGroups: List<ProxyGroup>,
         groupNames: List<String>,
-        snapshots: Map<String, BridgeGroupSnapshot?>
+        snapshots: Map<String, BridgeGroupSnapshot?>,
     ): List<ProxyGroup> {
-        val baseGroups = currentGroups.ifEmpty {
-            groupNames.mapNotNull { name ->
-                val snap = snapshots[name] ?: return@mapNotNull null
-                ProxyGroup(name = name, type = snap.type, now = snap.now, all = snap.nodes)
+        val baseGroups =
+            currentGroups.ifEmpty {
+                groupNames.mapNotNull { name ->
+                    val snap = snapshots[name] ?: return@mapNotNull null
+                    ProxyGroup(name = name, type = snap.type, now = snap.now, all = snap.nodes)
+                }
             }
-        }
         return baseGroups.map { group ->
             val snap = snapshots[group.name] ?: return@map group
             val existingByName = group.all.associateBy { it.name }
-            val nextNodes = if (snap.nodes.isNotEmpty()) {
-                snap.nodes.map { n ->
-                    val existing = existingByName[n.name]
-                    n.copy(
-                        delay = n.delay ?: existing?.delay,
-                        isTesting = existing?.isTesting ?: false
-                    )
+            val nextNodes =
+                if (snap.nodes.isNotEmpty()) {
+                    snap.nodes.map { n ->
+                        val existing = existingByName[n.name]
+                        n.copy(
+                            delay = n.delay ?: existing?.delay,
+                            isTesting = existing?.isTesting ?: false,
+                        )
+                    }
+                } else {
+                    group.all
                 }
-            } else {
-                group.all
-            }
             group.copy(
                 type = snap.type.ifBlank { group.type },
                 now = snap.now.ifBlank { group.now },
-                all = nextNodes
+                all = nextNodes,
             )
         }
     }
@@ -402,7 +421,7 @@ object YamlProxyGroupParser {
     private fun extractProxyFallbackFromText(
         text: String,
         nodeTypeMap: MutableMap<String, String>,
-        hostPortMap: MutableMap<String, Pair<String, Int>>
+        hostPortMap: MutableMap<String, Pair<String, Int>>,
     ) {
         var inProxiesSection = false
         var currentName: String? = null
@@ -440,13 +459,24 @@ object YamlProxyGroupParser {
                 }
                 if (trimmed.startsWith("- name:") || (trimmed.startsWith("-") && trimmed.contains("name:"))) {
                     flush()
-                    currentName = trimmed.substringAfter("name:").substringBefore(",").substringBefore("}").trim().trim('"', '\'')
+                    currentName =
+                        trimmed
+                            .substringAfter("name:")
+                            .substringBefore(",")
+                            .substringBefore("}")
+                            .trim()
+                            .trim('"', '\'')
                 } else if (trimmed.startsWith("type:")) {
                     currentType = trimmed.substringAfter("type:").trim().trim('"', '\'')
                 } else if (trimmed.startsWith("server:")) {
                     currentServer = trimmed.substringAfter("server:").trim().trim('"', '\'')
                 } else if (trimmed.startsWith("port:")) {
-                    currentPort = trimmed.substringAfter("port:").trim().trim('"', '\'').toIntOrNull()
+                    currentPort =
+                        trimmed
+                            .substringAfter("port:")
+                            .trim()
+                            .trim('"', '\'')
+                            .toIntOrNull()
                 }
             }
         }

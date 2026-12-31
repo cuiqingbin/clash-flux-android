@@ -35,14 +35,16 @@ internal class SettingsCoordinator(
     private val activeProfilePath: () -> String?,
     private val fileExists: (String) -> Boolean,
     private val onSyncSelectors: suspend () -> Unit,
-    private val onCloseAllConnections: suspend () -> Unit
+    private val onCloseAllConnections: suspend () -> Unit,
 ) {
-    val settingsState: StateFlow<AppSettings> = settingsStore.settingsFlow
-        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+    val settingsState: StateFlow<AppSettings> =
+        settingsStore.settingsFlow
+            .stateIn(scope, SharingStarted.Eagerly, AppSettings())
 
-    val selectedMode: StateFlow<ProxyMode> = settingsState
-        .map { it.proxyMode }
-        .stateIn(scope, SharingStarted.Eagerly, ProxyMode.Rule)
+    val selectedMode: StateFlow<ProxyMode> =
+        settingsState
+            .map { it.proxyMode }
+            .stateIn(scope, SharingStarted.Eagerly, ProxyMode.Rule)
 
     private val _isUpdatingGeo = MutableStateFlow(false)
     val isUpdatingGeo: StateFlow<Boolean> = _isUpdatingGeo.asStateFlow()
@@ -151,7 +153,11 @@ internal class SettingsCoordinator(
         }
     }
 
-    suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int): Result<Unit> {
+    suspend fun setProxyPorts(
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int,
+    ): Result<Unit> {
         val invalid = listOf(mixedPort, httpPort, socksPort).any { it !in 1024..65535 }
         if (invalid) {
             val err = IllegalArgumentException("端口必须在 1024 到 65535 之间")
@@ -169,31 +175,33 @@ internal class SettingsCoordinator(
             return Result.failure(err)
         }
 
-        return scope.async(ioDispatcher) {
-            val applied = settingsApplyMutex.withLock {
-                val previous = settingsStore.getSnapshot()
-                settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
-                val ok = applyRuntimeSettingsLocked()
-                if (!ok) {
-                    withContext(NonCancellable) {
-                        settingsStore.setProxyPorts(
-                            previous.mixedPort,
-                            previous.httpPort,
-                            previous.socksPort
-                        )
+        return scope
+            .async(ioDispatcher) {
+                val applied =
+                    settingsApplyMutex.withLock {
+                        val previous = settingsStore.getSnapshot()
+                        settingsStore.setProxyPorts(mixedPort, httpPort, socksPort)
+                        val ok = applyRuntimeSettingsLocked()
+                        if (!ok) {
+                            withContext(NonCancellable) {
+                                settingsStore.setProxyPorts(
+                                    previous.mixedPort,
+                                    previous.httpPort,
+                                    previous.socksPort,
+                                )
+                            }
+                        }
+                        ok
                     }
+                if (applied) {
+                    feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
+                    Result.success(Unit)
+                } else {
+                    val err = IllegalStateException("代理端口应用失败，已恢复原端口设置")
+                    feedbackEnv.showToast(err.message!!, long = true)
+                    Result.failure(err)
                 }
-                ok
-            }
-            if (applied) {
-                feedbackEnv.showToast("代理端口已更新 ($mixedPort / $httpPort / $socksPort)")
-                Result.success(Unit)
-            } else {
-                val err = IllegalStateException("代理端口应用失败，已恢复原端口设置")
-                feedbackEnv.showToast(err.message!!, long = true)
-                Result.failure(err)
-            }
-        }.await()
+            }.await()
     }
 
     fun setBypassLan(enabled: Boolean) {
@@ -263,18 +271,19 @@ internal class SettingsCoordinator(
 
     fun updateGeoDatabase() {
         if (!_isUpdatingGeo.compareAndSet(expect = false, update = true)) return
-        val job = scope.launch(ioDispatcher) {
-            try {
-                feedbackEnv.showToast("正在请求内核更新 Geo 数据库...")
-                val ok = coreEnv.updateGeoDatabase()
-                feedbackEnv.showToast(
-                    if (ok) "GeoIP / GeoSite 数据库已更新" else "Geo 更新失败，请确认配置已加载且网络畅通",
-                    long = !ok
-                )
-            } finally {
-                _isUpdatingGeo.value = false
+        val job =
+            scope.launch(ioDispatcher) {
+                try {
+                    feedbackEnv.showToast("正在请求内核更新 Geo 数据库...")
+                    val ok = coreEnv.updateGeoDatabase()
+                    feedbackEnv.showToast(
+                        if (ok) "GeoIP / GeoSite 数据库已更新" else "Geo 更新失败，请确认配置已加载且网络畅通",
+                        long = !ok,
+                    )
+                } finally {
+                    _isUpdatingGeo.value = false
+                }
             }
-        }
         job.invokeOnCompletion { _isUpdatingGeo.value = false }
     }
 

@@ -96,7 +96,6 @@ import org.junit.Rule
 import org.junit.Test
 
 class AccessibilityAndAdaptiveLayoutTest {
-
     @get:Rule
     val composeTestRule = createComposeRule()
 
@@ -106,12 +105,12 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     SegmentedModeSelector(
                         selectedMode = selected,
-                        onModeSelected = { selected = it }
+                        onModeSelected = { selected = it },
                     )
                 }
             }
@@ -135,7 +134,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                         value = query,
                         onValueChange = { query = it },
                         label = "搜索节点",
-                        placeholder = "搜索节点"
+                        placeholder = "搜索节点",
                     )
                     ValidatedTextField(
                         value = value,
@@ -145,7 +144,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                         },
                         label = "端口",
                         required = true,
-                        errorMessage = error
+                        errorMessage = error,
                     )
                 }
             }
@@ -154,7 +153,8 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithContentDescription("清空搜索").assertIsDisplayed().performClick()
         assertEquals("", query)
 
-        composeTestRule.onNodeWithText("不能为空")
+        composeTestRule
+            .onNodeWithText("不能为空")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
     }
@@ -171,23 +171,26 @@ class AccessibilityAndAdaptiveLayoutTest {
             }
         }
 
-        composeTestRule.onNodeWithText("无匹配节点")
+        composeTestRule
+            .onNodeWithText("无匹配节点")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "正在扫描已安装应用")
-        ).assertExists()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "正在扫描已安装应用"),
+            ).assertExists()
     }
 
     @Test
     fun proxiesScreen_exposesVisibleMoreButtonAndCustomActions() {
-        val groups = listOf(
-            ProxyGroup(
-                name = "Proxy",
-                type = "select",
-                now = "HK-01",
-                all = listOf(ProxyNode(name = "HK-01", type = "vless", delay = 45))
+        val groups =
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all = listOf(ProxyNode(name = "HK-01", type = "vless", delay = 45)),
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -195,12 +198,13 @@ class AccessibilityAndAdaptiveLayoutTest {
                     groups = groups,
                     activeProfileId = "p1",
                     onSelectNode = { _, _ -> },
-                    onTestGroupDelay = {}
+                    onTestGroupDelay = {},
                 )
             }
         }
 
-        composeTestRule.onNodeWithContentDescription("节点 HK-01 更多选项")
+        composeTestRule
+            .onNodeWithContentDescription("节点 HK-01 更多选项")
             .assertIsDisplayed()
             .performClick()
         composeTestRule.onNodeWithText("测试此节点延迟").assertIsDisplayed()
@@ -215,11 +219,11 @@ class AccessibilityAndAdaptiveLayoutTest {
                     LatencyBadge(delay = -1, isTesting = false)
                     TrafficDirectionCounter(
                         direction = TrafficDirection.DOWNLOAD,
-                        valueText = "1.2 MB/s"
+                        valueText = "1.2 MB/s",
                     )
                     TrafficProportionBar(downloadBytes = 750L, uploadBytes = 250L)
                     VergeWaveSpeedChart(
-                        history = listOf(TrafficStats(1024L, 512L), TrafficStats(2048L, 1024L))
+                        history = listOf(TrafficStats(1024L, 512L), TrafficStats(2048L, 1024L)),
                     )
                 }
             }
@@ -242,14 +246,14 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp)) {
                         AccessibleCheckboxRow(
                             checked = checked,
                             onCheckedChange = { checked = it },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column {
                                 Text("演示应用名称")
@@ -277,19 +281,19 @@ class AccessibilityAndAdaptiveLayoutTest {
                         AccessibleFilterChip(
                             selected = selectedOption == "浅色",
                             onClick = { selectedOption = "浅色" },
-                            label = { Text("浅色") }
+                            label = { Text("浅色") },
                         )
                         AccessibleFilterChip(
                             selected = selectedOption == "暗色",
                             onClick = { selectedOption = "暗色" },
-                            label = { Text("暗色") }
+                            label = { Text("暗色") },
                         )
                     }
                     LiveStreamPauseButton(
                         isPaused = paused,
                         pauseContentDescription = "暂停实时速率刷新",
                         resumeContentDescription = "恢复实时速率刷新",
-                        onToggle = { paused = !paused }
+                        onToggle = { paused = !paused },
                     )
                 }
             }
@@ -299,13 +303,15 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithText("浅色").performClick()
         assertEquals("浅色", selectedOption)
 
-        composeTestRule.onNodeWithContentDescription("暂停实时速率刷新")
+        composeTestRule
+            .onNodeWithContentDescription("暂停实时速率刷新")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "实时刷新中"))
             .performClick()
         assertTrue(paused)
-        composeTestRule.onNodeWithContentDescription("恢复实时速率刷新")
+        composeTestRule
+            .onNodeWithContentDescription("恢复实时速率刷新")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已暂停"))
     }
 
@@ -319,22 +325,23 @@ class AccessibilityAndAdaptiveLayoutTest {
                         onValueChange = {},
                         label = "服务器",
                         required = true,
-                        errorMessage = "请输入服务器地址"
+                        errorMessage = "请输入服务器地址",
                     )
                     EditRulesDialog(
                         profileName = "测试配置",
                         initialRules = emptyList(),
                         availablePolicies = listOf("DIRECT", "REJECT"),
                         onDismiss = {},
-                        onSave = {}
+                        onSave = {},
                     )
                 }
             }
         }
 
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.Error, "请输入服务器地址")
-        ).assertExists()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.Error, "请输入服务器地址"),
+            ).assertExists()
 
         composeTestRule.onNodeWithText("添加前置规则").performClick()
         composeTestRule.onNodeWithText("请输入规则内容").assertIsDisplayed()
@@ -346,7 +353,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Column(modifier = Modifier.width(320.dp)) {
@@ -357,15 +364,15 @@ class AccessibilityAndAdaptiveLayoutTest {
                         TrafficDirectionCounter(
                             direction = TrafficDirection.DOWNLOAD,
                             valueText = "12 MB",
-                            spokenDescription = "下行已用"
+                            spokenDescription = "下行已用",
                         )
                         AdaptiveTwoColumnRow(
                             first = { mod -> Text("左列内容", modifier = mod) },
-                            second = { mod -> Text("右列内容", modifier = mod) }
+                            second = { mod -> Text("右列内容", modifier = mod) },
                         )
                         ResponsiveKeyValueRow(
                             label = { Text("已用: 1.2 GB") },
-                            value = { Text("总量: 100 GB") }
+                            value = { Text("总量: 100 GB") },
                         )
                         SettingInfoItem(title = "内核版本", value = "mihomo 1.18")
                     }
@@ -373,9 +380,11 @@ class AccessibilityAndAdaptiveLayoutTest {
             }
         }
 
-        composeTestRule.onNodeWithText("配置详情")
+        composeTestRule
+            .onNodeWithText("配置详情")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeTestRule.onNodeWithText("快捷入口")
+        composeTestRule
+            .onNodeWithText("快捷入口")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .performClick()
         assertTrue(cardClicked)
@@ -388,24 +397,26 @@ class AccessibilityAndAdaptiveLayoutTest {
 
     @Test
     fun cardActionsAndSelectableCards_exposeRolesAndIndependentButtons() {
-        val profile = Profile(
-            id = "p1",
-            name = "主订阅",
-            url = "https://example.com/sub.yaml",
-            isSelected = true
-        )
+        val profile =
+            Profile(
+                id = "p1",
+                name = "主订阅",
+                url = "https://example.com/sub.yaml",
+                isSelected = true,
+            )
         val node = ProxyNode(name = "JP-01", type = "vless", delay = 36)
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 Column {
                     Box(
-                        modifier = Modifier.accessibleCardClickAndLongPress(
-                            onClickLabel = "打开默认卡片",
-                            onLongClickLabel = "更多卡片操作",
-                            onClick = {},
-                            onLongClick = {}
-                        )
+                        modifier =
+                            Modifier.accessibleCardClickAndLongPress(
+                                onClickLabel = "打开默认卡片",
+                                onLongClickLabel = "更多卡片操作",
+                                onClick = {},
+                                onLongClick = {},
+                            ),
                     ) {
                         Text("默认按钮卡片")
                     }
@@ -414,30 +425,34 @@ class AccessibilityAndAdaptiveLayoutTest {
                         isSelected = true,
                         onClick = {},
                         onLongClick = {},
-                        onTestDelay = {}
+                        onTestDelay = {},
                     )
                     ProfileCardItem(
                         profile = profile,
                         onSelect = {},
                         onUpdate = {},
                         onDelete = {},
-                        onShowMenu = {}
+                        onShowMenu = {},
                     )
                 }
             }
         }
 
-        composeTestRule.onNodeWithText("默认按钮卡片")
+        composeTestRule
+            .onNodeWithText("默认按钮卡片")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
 
-        composeTestRule.onNodeWithText("JP-01")
+        composeTestRule
+            .onNodeWithText("JP-01")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已选中"))
-        composeTestRule.onNodeWithContentDescription("节点 JP-01 更多选项")
+        composeTestRule
+            .onNodeWithContentDescription("节点 JP-01 更多选项")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
 
-        composeTestRule.onNodeWithText("主订阅")
+        composeTestRule
+            .onNodeWithText("主订阅")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已选中"))
@@ -452,19 +467,21 @@ class AccessibilityAndAdaptiveLayoutTest {
                     onDismissRequest = {},
                     title = "SG-01",
                     subtitle = "策略组: Proxy  |  类型: VLESS",
-                    paneTitle = "SG-01"
+                    paneTitle = "SG-01",
                 ) {
                     Text("测试此节点延迟")
                 }
             }
         }
 
-        composeTestRule.onNodeWithText("SG-01")
+        composeTestRule
+            .onNodeWithText("SG-01")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "SG-01")
-        ).assertExists()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "SG-01"),
+            ).assertExists()
     }
 
     @Test
@@ -481,13 +498,13 @@ class AccessibilityAndAdaptiveLayoutTest {
                         connectedDurationSeconds = 754L,
                         onToggleConnection = {},
                         onNavigateToProxies = {},
-                        reducedMotion = true
+                        reducedMotion = true,
                     )
                     TrafficTelemetryCard(
                         currentSpeed = TrafficStats(up = 2048L, down = 4096L),
                         sessionTraffic = TrafficStats(up = 1024L * 1024L, down = 2048L * 1024L),
                         totalTraffic = TrafficStats(up = 2048L * 1024L, down = 4096L * 1024L),
-                        speedHistory = listOf(TrafficStats(up = 1024L, down = 2048L))
+                        speedHistory = listOf(TrafficStats(up = 1024L, down = 2048L)),
                     )
                 }
             }
@@ -503,13 +520,14 @@ class AccessibilityAndAdaptiveLayoutTest {
 
     @Test
     fun editRulesDialog_mergesRuleInfoColumnAndKeepsDeleteButtonIndependent() {
-        val sampleRule = ClashRule(
-            type = "DOMAIN-SUFFIX",
-            payload = "example.com",
-            policy = "DIRECT",
-            noResolve = true,
-            isCustom = true
-        )
+        val sampleRule =
+            ClashRule(
+                type = "DOMAIN-SUFFIX",
+                payload = "example.com",
+                policy = "DIRECT",
+                noResolve = true,
+                isCustom = true,
+            )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -518,13 +536,14 @@ class AccessibilityAndAdaptiveLayoutTest {
                     initialRules = listOf(sampleRule),
                     availablePolicies = listOf("DIRECT", "REJECT"),
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
 
         composeTestRule.onNodeWithText("example.com", substring = true).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("删除规则 example.com")
+        composeTestRule
+            .onNodeWithContentDescription("删除规则 example.com")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
@@ -534,26 +553,28 @@ class AccessibilityAndAdaptiveLayoutTest {
         var switchChecked by mutableStateOf(false)
         var selectedLevel by mutableStateOf("info")
 
-        val sampleConnection = ConnectionItem(
-            id = "conn-1",
-            metadata = ConnectionMetadata(
-                network = "tcp",
-                host = "api.very-long-example-domain.test",
-                destinationPort = "443",
-                sourceIP = "198.18.0.1",
-                sourcePort = "54321"
-            ),
-            upload = 1024L * 16L,
-            download = 1024L * 128L,
-            start = "12:00:00",
-            chains = listOf("HK-01", "Proxy"),
-            rule = "DOMAIN-SUFFIX"
-        )
+        val sampleConnection =
+            ConnectionItem(
+                id = "conn-1",
+                metadata =
+                    ConnectionMetadata(
+                        network = "tcp",
+                        host = "api.very-long-example-domain.test",
+                        destinationPort = "443",
+                        sourceIP = "198.18.0.1",
+                        sourcePort = "54321",
+                    ),
+                upload = 1024L * 16L,
+                download = 1024L * 128L,
+                start = "12:00:00",
+                chains = listOf("HK-01", "Proxy"),
+                rule = "DOMAIN-SUFFIX",
+            )
 
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Column(modifier = Modifier.width(320.dp)) {
@@ -561,7 +582,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                             leading = {
                                 AccessibleSwitchRow(
                                     checked = switchChecked,
-                                    onCheckedChange = { switchChecked = it }
+                                    onCheckedChange = { switchChecked = it },
                                 ) {
                                     Text("跳过证书验证 (insecure)")
                                 }
@@ -569,13 +590,13 @@ class AccessibilityAndAdaptiveLayoutTest {
                             trailing = {
                                 TextButton(onClick = {}) { Text("全选当前") }
                                 TextButton(onClick = {}) { Text("清空已选") }
-                            }
+                            },
                         )
                         ConnectionItemRow(
                             item = sampleConnection,
                             processLabel = "DemoApp",
                             onLongClick = {},
-                            onClose = {}
+                            onClose = {},
                         )
                         ConnectionsScreen(
                             connections = emptyList(),
@@ -583,14 +604,15 @@ class AccessibilityAndAdaptiveLayoutTest {
                             onCloseConnection = {},
                             selectedTab = 1,
                             currentLogLevel = selectedLevel,
-                            onLogLevelChange = { selectedLevel = it }
+                            onLogLevelChange = { selectedLevel = it },
                         )
                     }
                 }
             }
         }
 
-        composeTestRule.onNodeWithText("跳过证书验证 (insecure)")
+        composeTestRule
+            .onNodeWithText("跳过证书验证 (insecure)")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .performClick()
@@ -598,9 +620,11 @@ class AccessibilityAndAdaptiveLayoutTest {
 
         composeTestRule.onNodeWithText("全选当前").assertIsDisplayed()
         composeTestRule.onNodeWithText("清空已选").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("复制连接 api.very-long-example-domain.test:443 信息")
+        composeTestRule
+            .onNodeWithContentDescription("复制连接 api.very-long-example-domain.test:443 信息")
             .assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("关闭连接 api.very-long-example-domain.test:443")
+        composeTestRule
+            .onNodeWithContentDescription("关闭连接 api.very-long-example-domain.test:443")
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("全部").assertIsDisplayed().assertIsSelected()
         composeTestRule.onAllNodesWithText("DEBUG")[0].performClick()
@@ -614,7 +638,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp).height(420.dp)) {
@@ -624,13 +648,13 @@ class AccessibilityAndAdaptiveLayoutTest {
                             actions = {
                                 OutlinedButton(onClick = {}) { Text("取消") }
                                 Button(onClick = {}) { Text("保存") }
-                            }
+                            },
                         ) {
                             OutlinedTextField(
                                 value = textInput,
                                 onValueChange = { textInput = it },
                                 label = { Text("配置名称") },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -648,7 +672,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     EditProxyPortsDialog(
@@ -656,12 +680,12 @@ class AccessibilityAndAdaptiveLayoutTest {
                         initialHttp = 7891,
                         initialSocks = 7892,
                         onDismiss = {},
-                        onSave = { _, _, _ -> }
+                        onSave = { _, _, _ -> },
                     )
                     FullScreenEditorDialog(
                         title = "编辑文件",
                         subtitle = "测试配置",
-                        onDismiss = {}
+                        onDismiss = {},
                     ) {
                         Text("编辑器内容")
                     }
@@ -680,7 +704,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp).height(640.dp)) {
@@ -691,17 +715,19 @@ class AccessibilityAndAdaptiveLayoutTest {
                             logs = listOf(LogEntry(type = "debug", payload = "sample debug log")),
                             selectedTab = 1,
                             currentLogLevel = coreLogLevel,
-                            onLogLevelChange = { coreLogLevel = it }
+                            onLogLevelChange = { coreLogLevel = it },
                         )
                     }
                 }
             }
         }
 
-        composeTestRule.onNodeWithText("内核日志等级")
+        composeTestRule
+            .onNodeWithText("内核日志等级")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeTestRule.onNodeWithText("显示日志筛选")
+        composeTestRule
+            .onNodeWithText("显示日志筛选")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
@@ -709,14 +735,16 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithContentDescription("显示日志筛选").assertExists()
 
         // Clicking core log level DEBUG triggers onLogLevelChange("debug")
-        composeTestRule.onNodeWithContentDescription("内核日志等级 DEBUG")
+        composeTestRule
+            .onNodeWithContentDescription("内核日志等级 DEBUG")
             .assertIsDisplayed()
             .performClick()
         assertEquals("debug", coreLogLevel)
 
         // Clicking display filter DEBUG does not change coreLogLevel
         coreLogLevel = "warning"
-        composeTestRule.onNodeWithContentDescription("显示日志筛选 DEBUG")
+        composeTestRule
+            .onNodeWithContentDescription("显示日志筛选 DEBUG")
             .assertIsDisplayed()
             .performClick()
         assertEquals("warning", coreLogLevel)
@@ -725,14 +753,15 @@ class AccessibilityAndAdaptiveLayoutTest {
 
     @Test
     fun profilesScreen_bottomItemActionsAvoidFabAndRemainClickable() {
-        val profiles = (1..14).map { idx ->
-            Profile(
-                id = "p$idx",
-                name = "配置 $idx",
-                url = "https://example.com/sub/$idx.yaml",
-                isSelected = idx == 1
-            )
-        }
+        val profiles =
+            (1..14).map { idx ->
+                Profile(
+                    id = "p$idx",
+                    name = "配置 $idx",
+                    url = "https://example.com/sub/$idx.yaml",
+                    isSelected = idx == 1,
+                )
+            }
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -742,26 +771,32 @@ class AccessibilityAndAdaptiveLayoutTest {
                         onSelectProfile = {},
                         onUpdateProfile = {},
                         onDeleteProfile = {},
-                        onAddProfile = { _, _ -> Result.success(Unit) }
+                        onAddProfile = { _, _ -> Result.success(Unit) },
                     )
                 }
             }
         }
 
-        composeTestRule.onNode(hasScrollToNodeAction())
+        composeTestRule
+            .onNode(hasScrollToNodeAction())
             .performScrollToNode(hasText("配置 14"))
 
-        val deleteNode = composeTestRule.onNodeWithContentDescription("删除 配置 14")
-            .assertIsDisplayed()
-        val fabNode = composeTestRule.onNodeWithContentDescription("添加配置")
-            .assertIsDisplayed()
+        val deleteNode =
+            composeTestRule
+                .onNodeWithContentDescription("删除 配置 14")
+                .assertIsDisplayed()
+        val fabNode =
+            composeTestRule
+                .onNodeWithContentDescription("添加配置")
+                .assertIsDisplayed()
 
         val deleteBounds = deleteNode.getUnclippedBoundsInRoot()
         val fabBounds = fabNode.getUnclippedBoundsInRoot()
-        val overlaps = deleteBounds.left < fabBounds.right &&
-            deleteBounds.right > fabBounds.left &&
-            deleteBounds.top < fabBounds.bottom &&
-            deleteBounds.bottom > fabBounds.top
+        val overlaps =
+            deleteBounds.left < fabBounds.right &&
+                deleteBounds.right > fabBounds.left &&
+                deleteBounds.top < fabBounds.bottom &&
+                deleteBounds.bottom > fabBounds.top
         assertTrue("Bottom profile delete button must not overlap FAB", !overlaps)
 
         deleteNode.performClick()
@@ -775,7 +810,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp)) {
@@ -792,7 +827,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                                     "light" -> "浅色"
                                     else -> "深色"
                                 }
-                            }
+                            },
                         )
                     }
                 }
@@ -800,12 +835,15 @@ class AccessibilityAndAdaptiveLayoutTest {
         }
 
         composeTestRule.onNodeWithText("主题模式").performClick()
-        composeTestRule.onNode(
-            hasText("跟随系统") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
-        ).assertIsSelected()
-        composeTestRule.onNode(
-            hasText("深色") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
-        ).assertIsNotSelected().performClick()
+        composeTestRule
+            .onNode(
+                hasText("跟随系统") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+            ).assertIsSelected()
+        composeTestRule
+            .onNode(
+                hasText("深色") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false),
+            ).assertIsNotSelected()
+            .performClick()
         assertEquals("dark", selectedTheme)
     }
 
@@ -818,18 +856,21 @@ class AccessibilityAndAdaptiveLayoutTest {
                     initialRules = emptyList(),
                     availablePolicies = listOf("DIRECT", "REJECT"),
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
 
         composeTestRule.onNodeWithText("规则类型").performClick()
-        composeTestRule.onNode(
-            hasText("DOMAIN-SUFFIX") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
-        ).assertIsSelected()
-        composeTestRule.onNode(
-            hasText("IP-CIDR") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
-        ).assertIsNotSelected().performClick()
+        composeTestRule
+            .onNode(
+                hasText("DOMAIN-SUFFIX") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+            ).assertIsSelected()
+        composeTestRule
+            .onNode(
+                hasText("IP-CIDR") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false),
+            ).assertIsNotSelected()
+            .performClick()
     }
 
     @Test
@@ -840,18 +881,21 @@ class AccessibilityAndAdaptiveLayoutTest {
                     initialProxy = null,
                     isNew = true,
                     onDismiss = {},
-                    onConfirm = {}
+                    onConfirm = {},
                 )
             }
         }
 
         composeTestRule.onNodeWithText("协议类型").performClick()
-        composeTestRule.onNode(
-            hasText("VLESS") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
-        ).assertIsSelected()
-        composeTestRule.onNode(
-            hasText("TROJAN") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false)
-        ).assertIsNotSelected().performClick()
+        composeTestRule
+            .onNode(
+                hasText("VLESS") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+            ).assertIsSelected()
+        composeTestRule
+            .onNode(
+                hasText("TROJAN") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false),
+            ).assertIsNotSelected()
+            .performClick()
     }
 
     @Test
@@ -859,7 +903,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Column(modifier = Modifier.width(320.dp).height(420.dp)) {
@@ -870,7 +914,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                             onSetPackages = {},
                             onHideSystemAppsChange = {},
                             onRestartVpn = {},
-                            onNavigateBack = {}
+                            onNavigateBack = {},
                         )
                     }
                 }
@@ -881,19 +925,20 @@ class AccessibilityAndAdaptiveLayoutTest {
 
     @Test
     fun narrowViewportAndCompactHeight_reflowsProfilesScreen() {
-        val sampleProfiles = listOf(
-            Profile(
-                id = "p1",
-                name = "超长订阅名称用于测试窄屏与大字号回流显示效果",
-                url = "https://example.com/very-long-subscription-url.yaml",
-                isSelected = true
+        val sampleProfiles =
+            listOf(
+                Profile(
+                    id = "p1",
+                    name = "超长订阅名称用于测试窄屏与大字号回流显示效果",
+                    url = "https://example.com/very-long-subscription-url.yaml",
+                    isSelected = true,
+                ),
             )
-        )
 
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp).height(420.dp)) {
@@ -902,7 +947,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                             onSelectProfile = {},
                             onUpdateProfile = {},
                             onDeleteProfile = {},
-                            onAddProfile = { _, _ -> Result.success(Unit) }
+                            onAddProfile = { _, _ -> Result.success(Unit) },
                         )
                     }
                 }
@@ -913,19 +958,20 @@ class AccessibilityAndAdaptiveLayoutTest {
 
     @Test
     fun narrowViewportAndCompactHeight_reflowsEditProxiesDialog() {
-        val sampleProxies = listOf<Map<String, Any>>(
-            mapOf(
-                "name" to "HK-01-Ultra-Long-Proxy-Node-Name",
-                "type" to "vless",
-                "server" to "hk-edge.very-long-example-domain.test",
-                "port" to 443
+        val sampleProxies =
+            listOf<Map<String, Any>>(
+                mapOf(
+                    "name" to "HK-01-Ultra-Long-Proxy-Node-Name",
+                    "type" to "vless",
+                    "server" to "hk-edge.very-long-example-domain.test",
+                    "port" to 443,
+                ),
             )
-        )
 
         composeTestRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
             ) {
                 ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                     Box(modifier = Modifier.width(320.dp).height(420.dp)) {
@@ -933,7 +979,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                             profileName = "测试配置",
                             initialProxies = sampleProxies,
                             onDismiss = {},
-                            onSave = {}
+                            onSave = {},
                         )
                     }
                 }

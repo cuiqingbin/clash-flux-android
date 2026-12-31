@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.dashboard
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,12 +24,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.clashflux.android.R
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.LiveStreamPauseButton
@@ -42,14 +48,8 @@ import com.clashflux.android.ui.components.WarningBanner
 import com.clashflux.android.ui.components.calculatePeakSpeedBytes
 import com.clashflux.android.ui.components.semanticHeading
 import com.clashflux.android.ui.main.TelemetrySnapshot
-import java.util.Locale
-import androidx.annotation.DrawableRes
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import com.clashflux.android.R
 import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 
 @Composable
 internal fun TrafficTelemetryCard(
@@ -59,7 +59,7 @@ internal fun TrafficTelemetryCard(
     speedHistoryFlow: StateFlow<List<TrafficStats>>,
     isTelemetryPaused: Boolean = false,
     pausedTelemetrySnapshot: TelemetrySnapshot? = null,
-    onToggleTelemetryPaused: (() -> Unit)? = null
+    onToggleTelemetryPaused: (() -> Unit)? = null,
 ) {
     TrafficTelemetryCardContent(
         currentSpeedFlow = currentSpeedFlow,
@@ -72,7 +72,7 @@ internal fun TrafficTelemetryCard(
         fallbackSpeedHistory = emptyList(),
         isTelemetryPaused = isTelemetryPaused,
         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-        onToggleTelemetryPaused = onToggleTelemetryPaused
+        onToggleTelemetryPaused = onToggleTelemetryPaused,
     )
 }
 
@@ -83,7 +83,7 @@ internal fun TrafficTelemetryCard(
     totalTraffic: TrafficStats,
     speedHistory: List<TrafficStats>,
     isTelemetryPaused: Boolean = false,
-    onToggleTelemetryPaused: (() -> Unit)? = null
+    onToggleTelemetryPaused: (() -> Unit)? = null,
 ) {
     TrafficTelemetryCardContent(
         currentSpeedFlow = null,
@@ -96,7 +96,7 @@ internal fun TrafficTelemetryCard(
         fallbackSpeedHistory = speedHistory,
         isTelemetryPaused = isTelemetryPaused,
         pausedTelemetrySnapshot = null,
-        onToggleTelemetryPaused = onToggleTelemetryPaused
+        onToggleTelemetryPaused = onToggleTelemetryPaused,
     )
 }
 
@@ -112,7 +112,7 @@ private fun TrafficTelemetryCardContent(
     fallbackSpeedHistory: List<TrafficStats>,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    onToggleTelemetryPaused: (() -> Unit)?
+    onToggleTelemetryPaused: (() -> Unit)?,
 ) {
     val extendedColors = ClashFluxTheme.colors
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -122,23 +122,24 @@ private fun TrafficTelemetryCardContent(
 
     VergeCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp)
+        contentPadding = PaddingValues(16.dp),
     ) {
         ResponsiveHeaderRow(
             leading = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(primaryColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
+                        modifier =
+                            Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(primaryColor.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_speed),
                             contentDescription = null,
                             tint = primaryColor,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -149,7 +150,7 @@ private fun TrafficTelemetryCardContent(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semanticHeading()
+                        modifier = Modifier.semanticHeading(),
                     )
                 }
             },
@@ -160,17 +161,17 @@ private fun TrafficTelemetryCardContent(
                     fallbackSpeedHistory = fallbackSpeedHistory,
                     isTelemetryPaused = isTelemetryPaused,
                     pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                    mutedTextColor = extendedColors.mutedText
+                    mutedTextColor = extendedColors.mutedText,
                 )
                 if (onToggleTelemetryPaused != null) {
                     LiveStreamPauseButton(
                         isPaused = isTelemetryPaused,
                         pauseContentDescription = stringResource(R.string.cd_pause_telemetry),
                         resumeContentDescription = stringResource(R.string.cd_resume_telemetry),
-                        onToggle = onToggleTelemetryPaused
+                        onToggle = onToggleTelemetryPaused,
                     )
                 }
-            }
+            },
         )
 
         if (isTelemetryPaused && onToggleTelemetryPaused != null) {
@@ -178,7 +179,7 @@ private fun TrafficTelemetryCardContent(
             WarningBanner(
                 message = "实时速率与图表已暂停更新（当前展示暂停时快照）",
                 actionLabel = "点击恢复",
-                onBannerClick = onToggleTelemetryPaused
+                onBannerClick = onToggleTelemetryPaused,
             )
         }
 
@@ -196,7 +197,7 @@ private fun TrafficTelemetryCardContent(
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                         isUpload = false,
-                        accentColor = downloadColor
+                        accentColor = downloadColor,
                     )
                 },
                 speedContent = {
@@ -205,10 +206,10 @@ private fun TrafficTelemetryCardContent(
                         fallbackCurrentSpeed = fallbackCurrentSpeed,
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                        isUpload = false
+                        isUpload = false,
                     )
                 },
-                modifier = cardModifier
+                modifier = cardModifier,
             )
         }
         val uploadRateCard: @Composable (Modifier) -> Unit = { cardModifier ->
@@ -223,7 +224,7 @@ private fun TrafficTelemetryCardContent(
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                         isUpload = true,
-                        accentColor = uploadColor
+                        accentColor = uploadColor,
                     )
                 },
                 speedContent = {
@@ -232,17 +233,17 @@ private fun TrafficTelemetryCardContent(
                         fallbackCurrentSpeed = fallbackCurrentSpeed,
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                        isUpload = true
+                        isUpload = true,
                     )
                 },
-                modifier = cardModifier
+                modifier = cardModifier,
             )
         }
 
         if (isLargeFont) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 downloadRateCard(Modifier.fillMaxWidth())
                 uploadRateCard(Modifier.fillMaxWidth())
@@ -250,7 +251,7 @@ private fun TrafficTelemetryCardContent(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 downloadRateCard(Modifier.weight(1f))
                 uploadRateCard(Modifier.weight(1f))
@@ -264,38 +265,39 @@ private fun TrafficTelemetryCardContent(
                 speedHistoryFlow = speedHistoryFlow,
                 height = 56.dp,
                 isTelemetryPaused = isTelemetryPaused,
-                pausedHistory = pausedTelemetrySnapshot?.speedHistory
+                pausedHistory = pausedTelemetrySnapshot?.speedHistory,
             )
         } else {
             VergeWaveSpeedChart(
                 history = fallbackSpeedHistory,
-                height = 56.dp
+                height = 56.dp,
             )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                    ).padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ResponsiveHeaderRow(
                     leading = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(primaryColor)
+                                modifier =
+                                    Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(primaryColor),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -303,7 +305,7 @@ private fun TrafficTelemetryCardContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.semanticHeading()
+                                modifier = Modifier.semanticHeading(),
                             )
                         }
                     },
@@ -315,9 +317,9 @@ private fun TrafficTelemetryCardContent(
                             fallbackSessionTraffic = fallbackSessionTraffic,
                             isTelemetryPaused = isTelemetryPaused,
                             pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            primaryColor = primaryColor
+                            primaryColor = primaryColor,
                         )
-                    }
+                    },
                 )
 
                 val totalTile: @Composable (Modifier) -> Unit = { tileModifier ->
@@ -327,14 +329,14 @@ private fun TrafficTelemetryCardContent(
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                         field = SessionMetricField.TOTAL,
-                        modifier = tileModifier
+                        modifier = tileModifier,
                     ) {
                         Text(
                             text = "本次总消耗",
                             style = MaterialTheme.typography.labelSmall,
                             color = extendedColors.mutedText,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -345,7 +347,7 @@ private fun TrafficTelemetryCardContent(
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                         field = SessionMetricField.DOWNLOAD,
-                        modifier = tileModifier
+                        modifier = tileModifier,
                     ) {
                         TrafficDirectionCounter(
                             direction = TrafficDirection.DOWNLOAD,
@@ -354,7 +356,7 @@ private fun TrafficTelemetryCardContent(
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
                             maxLines = 2,
-                            mergeSemantics = false
+                            mergeSemantics = false,
                         )
                     }
                 }
@@ -365,7 +367,7 @@ private fun TrafficTelemetryCardContent(
                         isTelemetryPaused = isTelemetryPaused,
                         pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                         field = SessionMetricField.UPLOAD,
-                        modifier = tileModifier
+                        modifier = tileModifier,
                     ) {
                         TrafficDirectionCounter(
                             direction = TrafficDirection.UPLOAD,
@@ -374,7 +376,7 @@ private fun TrafficTelemetryCardContent(
                             textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             iconSize = 12.dp,
                             maxLines = 2,
-                            mergeSemantics = false
+                            mergeSemantics = false,
                         )
                     }
                 }
@@ -382,7 +384,7 @@ private fun TrafficTelemetryCardContent(
                 if (isLargeFont) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         totalTile(Modifier.fillMaxWidth())
                         downloadTile(Modifier.fillMaxWidth())
@@ -391,7 +393,7 @@ private fun TrafficTelemetryCardContent(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         totalTile(Modifier.weight(1f))
                         downloadTile(Modifier.weight(1f))
@@ -403,7 +405,7 @@ private fun TrafficTelemetryCardContent(
                     sessionTrafficFlow = sessionTrafficFlow,
                     fallbackSessionTraffic = fallbackSessionTraffic,
                     isTelemetryPaused = isTelemetryPaused,
-                    pausedTelemetrySnapshot = pausedTelemetrySnapshot
+                    pausedTelemetrySnapshot = pausedTelemetrySnapshot,
                 )
             }
         }
@@ -416,25 +418,27 @@ private fun PeakSpeedBadge(
     fallbackSpeedHistory: List<TrafficStats>,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    mutedTextColor: Color
+    mutedTextColor: Color,
 ) {
-    val speedHistory = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.speedHistory
-        speedHistoryFlow != null -> speedHistoryFlow.collectAsStateWithLifecycle().value
-        else -> fallbackSpeedHistory
-    }
+    val speedHistory =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.speedHistory
+            speedHistoryFlow != null -> speedHistoryFlow.collectAsStateWithLifecycle().value
+            else -> fallbackSpeedHistory
+        }
     val peakSpeed = remember(speedHistory) { calculatePeakSpeedBytes(speedHistory) }
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = "峰值 ${TrafficStats.formatBytes(peakSpeed)}/s",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             fontWeight = FontWeight.SemiBold,
-            color = mutedTextColor
+            color = mutedTextColor,
         )
     }
 }
@@ -446,19 +450,20 @@ private fun TelemetryUsedBytesText(
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
     isUpload: Boolean,
-    accentColor: Color
+    accentColor: Color,
 ) {
-    val sessionTraffic = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
-        sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
-        else -> fallbackSessionTraffic
-    }
+    val sessionTraffic =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
+            sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
+            else -> fallbackSessionTraffic
+        }
     val bytes = if (isUpload) sessionTraffic.up else sessionTraffic.down
     Text(
         text = "已用 ${TrafficStats.formatBytes(bytes)}",
         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
         fontWeight = FontWeight.Medium,
-        color = accentColor
+        color = accentColor,
     )
 }
 
@@ -468,18 +473,19 @@ private fun TelemetryCurrentSpeedText(
     fallbackCurrentSpeed: TrafficStats,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    isUpload: Boolean
+    isUpload: Boolean,
 ) {
-    val currentSpeed = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.currentSpeed
-        currentSpeedFlow != null -> currentSpeedFlow.collectAsStateWithLifecycle().value
-        else -> fallbackCurrentSpeed
-    }
+    val currentSpeed =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.currentSpeed
+            currentSpeedFlow != null -> currentSpeedFlow.collectAsStateWithLifecycle().value
+            else -> fallbackCurrentSpeed
+        }
     Text(
         text = if (isUpload) currentSpeed.formatUpSpeed() else currentSpeed.formatDownSpeed(),
         style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
         fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.onSurface
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
@@ -491,24 +497,26 @@ private fun HistoricalTotalText(
     fallbackSessionTraffic: TrafficStats,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    primaryColor: Color
+    primaryColor: Color,
 ) {
-    val totalTraffic = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.totalTraffic
-        totalTrafficFlow != null -> totalTrafficFlow.collectAsStateWithLifecycle().value
-        else -> fallbackTotalTraffic
-    }
-    val sessionTraffic = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
-        sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
-        else -> fallbackSessionTraffic
-    }
+    val totalTraffic =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.totalTraffic
+            totalTrafficFlow != null -> totalTrafficFlow.collectAsStateWithLifecycle().value
+            else -> fallbackTotalTraffic
+        }
+    val sessionTraffic =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
+            sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
+            else -> fallbackSessionTraffic
+        }
     val historicalTotal = maxOf(totalTraffic.totalBytes(), sessionTraffic.totalBytes())
     Text(
         text = "累计总消耗: ${TrafficStats.formatBytes(historicalTotal)}",
         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
         fontWeight = FontWeight.Bold,
-        color = primaryColor
+        color = primaryColor,
     )
 }
 
@@ -522,14 +530,15 @@ private fun TelemetryStatTile(
     pausedTelemetrySnapshot: TelemetrySnapshot?,
     field: SessionMetricField,
     modifier: Modifier = Modifier,
-    headerContent: @Composable () -> Unit
+    headerContent: @Composable () -> Unit,
 ) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = 9.dp, vertical = 6.dp),
     ) {
         headerContent()
         Spacer(modifier = Modifier.height(2.dp))
@@ -538,7 +547,7 @@ private fun TelemetryStatTile(
             fallbackSessionTraffic = fallbackSessionTraffic,
             isTelemetryPaused = isTelemetryPaused,
             pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-            field = field
+            field = field,
         )
     }
 }
@@ -549,25 +558,27 @@ private fun SessionTrafficValueText(
     fallbackSessionTraffic: TrafficStats,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    field: SessionMetricField
+    field: SessionMetricField,
 ) {
-    val sessionTraffic = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
-        sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
-        else -> fallbackSessionTraffic
-    }
-    val bytes = when (field) {
-        SessionMetricField.TOTAL -> sessionTraffic.totalBytes()
-        SessionMetricField.DOWNLOAD -> sessionTraffic.down
-        SessionMetricField.UPLOAD -> sessionTraffic.up
-    }
+    val sessionTraffic =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
+            sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
+            else -> fallbackSessionTraffic
+        }
+    val bytes =
+        when (field) {
+            SessionMetricField.TOTAL -> sessionTraffic.totalBytes()
+            SessionMetricField.DOWNLOAD -> sessionTraffic.down
+            SessionMetricField.UPLOAD -> sessionTraffic.up
+        }
     Text(
         text = TrafficStats.formatBytes(bytes),
         style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
         fontWeight = FontWeight.ExtraBold,
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 2,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -576,16 +587,17 @@ private fun LiveTrafficProportionBar(
     sessionTrafficFlow: StateFlow<TrafficStats>?,
     fallbackSessionTraffic: TrafficStats,
     isTelemetryPaused: Boolean,
-    pausedTelemetrySnapshot: TelemetrySnapshot?
+    pausedTelemetrySnapshot: TelemetrySnapshot?,
 ) {
-    val sessionTraffic = when {
-        isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
-        sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
-        else -> fallbackSessionTraffic
-    }
+    val sessionTraffic =
+        when {
+            isTelemetryPaused && pausedTelemetrySnapshot != null -> pausedTelemetrySnapshot.sessionTraffic
+            sessionTrafficFlow != null -> sessionTrafficFlow.collectAsStateWithLifecycle().value
+            else -> fallbackSessionTraffic
+        }
     TrafficProportionBar(
         downloadBytes = sessionTraffic.down,
-        uploadBytes = sessionTraffic.up
+        uploadBytes = sessionTraffic.up,
     )
 }
 
@@ -596,19 +608,19 @@ private fun TelemetryRateCard(
     accentColor: Color,
     usedContent: @Composable () -> Unit,
     speedContent: @Composable () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(accentColor.copy(alpha = 0.08f))
-            .border(
-                width = 1.dp,
-                color = accentColor.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 12.dp, vertical = 11.dp)
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(accentColor.copy(alpha = 0.08f))
+                .border(
+                    width = 1.dp,
+                    color = accentColor.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(14.dp),
+                ).semantics(mergeDescendants = true) {}
+                .padding(horizontal = 12.dp, vertical = 11.dp),
     ) {
         Column {
             ResponsiveHeaderRow(
@@ -619,20 +631,20 @@ private fun TelemetryRateCard(
                             painter = painterResource(iconRes),
                             contentDescription = null,
                             tint = accentColor,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(14.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = title,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = accentColor
+                            color = accentColor,
                         )
                     }
                 },
                 trailing = {
                     usedContent()
-                }
+                },
             )
 
             Spacer(modifier = Modifier.height(3.dp))

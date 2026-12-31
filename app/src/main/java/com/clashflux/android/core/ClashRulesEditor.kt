@@ -7,29 +7,41 @@ import java.util.concurrent.atomic.AtomicInteger
  * 负责 `rules:` 分段的解析、渲染、保存、自定义规则合并以及运行时规则预处理（Google 规则去重与局域网绕过注入）。
  */
 internal object ClashRulesEditor {
-
     val rulesParseCount = AtomicInteger(0)
 
-    private val legacyRedundantGoogleSuffixes = setOf(
-        "googleapis.cn", "googleapis.com", "xn--ngstr-lra8j.com",
-        "gvt1.com", "gvt2.com", "gvt3.com", "ggpht.com",
-        "gstatic.com", "gstatic.cn", "android.com",
-        "google.com", "googlezip.net", "1e100.net"
-    )
+    private val legacyRedundantGoogleSuffixes =
+        setOf(
+            "googleapis.cn",
+            "googleapis.com",
+            "xn--ngstr-lra8j.com",
+            "gvt1.com",
+            "gvt2.com",
+            "gvt3.com",
+            "ggpht.com",
+            "gstatic.com",
+            "gstatic.cn",
+            "android.com",
+            "google.com",
+            "googlezip.net",
+            "1e100.net",
+        )
 
-    private val defaultLanRules = listOf(
-        ClashRule(id = "", type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-        ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
-        ClashRule(id = "", type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
-        ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
-        ClashRule(id = "", type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true)
-    )
+    private val defaultLanRules =
+        listOf(
+            ClashRule(id = "", type = "IP-CIDR", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "IP-CIDR", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
+            ClashRule(id = "", type = "GEOIP", payload = "lan", policy = "DIRECT", noResolve = true),
+        )
     private const val ALL_LAN_RULES_MASK = (1 shl 5) - 1
 
-    private fun buildCustomRuleKey(rule: ClashRule): String =
-        "${rule.type.uppercase()}|${rule.payload.trim()}|${rule.policy}"
+    private fun buildCustomRuleKey(rule: ClashRule): String = "${rule.type.uppercase()}|${rule.payload.trim()}|${rule.policy}"
 
-    fun mergeCustomRules(newYaml: String, customRules: List<ClashRule>): String {
+    fun mergeCustomRules(
+        newYaml: String,
+        customRules: List<ClashRule>,
+    ): String {
         if (customRules.isEmpty()) return newYaml
         val sanitized = YamlDocumentCodec.sanitizeYaml(newYaml)
         val incoming = parseRulesSanitized(sanitized, generateIds = false)
@@ -60,20 +72,29 @@ internal object ClashRulesEditor {
         return if (dedupedCustom.isEmpty()) sanitized else saveRulesSanitized(sanitized, dedupedCustom + incoming)
     }
 
-    fun prepareRuntimeRules(rawYaml: String, bypassLan: Boolean): String {
+    fun prepareRuntimeRules(
+        rawYaml: String,
+        bypassLan: Boolean,
+    ): String {
         val sanitized = YamlDocumentCodec.sanitizeYaml(rawYaml)
         if (sanitized.isBlank()) return sanitized
         return prepareRuntimeRulesSanitized(sanitized, bypassLan)
     }
 
-    fun prepareRuntimeRulesSanitized(sanitized: String, bypassLan: Boolean): String {
+    fun prepareRuntimeRulesSanitized(
+        sanitized: String,
+        bypassLan: Boolean,
+    ): String {
         val rules = parseRulesSanitized(sanitized, generateIds = false)
         if (rules.isEmpty()) return sanitized
         val (finalRules, changed) = transformRuntimeRules(rules, bypassLan)
         return if (changed) saveRulesSanitized(sanitized, finalRules) else sanitized
     }
 
-    fun transformRuntimeRules(rules: List<ClashRule>, bypassLan: Boolean): Pair<List<ClashRule>, Boolean> {
+    fun transformRuntimeRules(
+        rules: List<ClashRule>,
+        bypassLan: Boolean,
+    ): Pair<List<ClashRule>, Boolean> {
         if (rules.isEmpty()) return rules to false
         val normalized = deduplicateRedundantGoogleRules(rules)
         var finalRules = normalized
@@ -110,7 +131,10 @@ internal object ClashRulesEditor {
         return finalRules to changed
     }
 
-    fun parseRulesFromSectionLines(sectionLines: List<String>, generateIds: Boolean): List<ClashRule> {
+    fun parseRulesFromSectionLines(
+        sectionLines: List<String>,
+        generateIds: Boolean,
+    ): List<ClashRule> {
         rulesParseCount.incrementAndGet()
         if (sectionLines.isEmpty()) return emptyList()
         val firstLine = sectionLines.first()
@@ -132,20 +156,25 @@ internal object ClashRulesEditor {
     }
 
     private fun deduplicateRedundantGoogleRules(rules: List<ClashRule>): List<ClashRule> {
-        val hasGoogleGeosite = rules.any {
-            it.type.equals("GEOSITE", ignoreCase = true) && it.payload.equals("google", ignoreCase = true)
-        }
+        val hasGoogleGeosite =
+            rules.any {
+                it.type.equals("GEOSITE", ignoreCase = true) && it.payload.equals("google", ignoreCase = true)
+            }
         if (!hasGoogleGeosite) return rules
 
-        val cleaned = rules.filterNot { rule ->
-            !rule.isCustom &&
-                rule.type.equals("DOMAIN-SUFFIX", ignoreCase = true) &&
-                rule.payload.lowercase() in legacyRedundantGoogleSuffixes
-        }
+        val cleaned =
+            rules.filterNot { rule ->
+                !rule.isCustom &&
+                    rule.type.equals("DOMAIN-SUFFIX", ignoreCase = true) &&
+                    rule.payload.lowercase() in legacyRedundantGoogleSuffixes
+            }
         return if (cleaned.size != rules.size) cleaned else rules
     }
 
-    fun parseRules(yamlContent: String, generateIds: Boolean = true): List<ClashRule> {
+    fun parseRules(
+        yamlContent: String,
+        generateIds: Boolean = true,
+    ): List<ClashRule> {
         val sanitized = YamlDocumentCodec.sanitizeYaml(yamlContent)
         if (sanitized.isBlank()) {
             rulesParseCount.incrementAndGet()
@@ -154,7 +183,10 @@ internal object ClashRulesEditor {
         return parseRulesSanitized(sanitized, generateIds)
     }
 
-    private fun parseRulesSanitized(sanitized: String, generateIds: Boolean): List<ClashRule> {
+    private fun parseRulesSanitized(
+        sanitized: String,
+        generateIds: Boolean,
+    ): List<ClashRule> {
         rulesParseCount.incrementAndGet()
         if (sanitized.isBlank()) return emptyList()
 
@@ -195,7 +227,10 @@ internal object ClashRulesEditor {
         return rules
     }
 
-    private fun parseInlineRulesList(inlineList: String, generateIds: Boolean): List<ClashRule> {
+    private fun parseInlineRulesList(
+        inlineList: String,
+        generateIds: Boolean,
+    ): List<ClashRule> {
         return try {
             YamlDocumentCodec.sectionParseCount.incrementAndGet()
             val loaded = YamlDocumentCodec.createSafeYaml().load<Any>(inlineList) as? List<*> ?: return emptyList()
@@ -205,24 +240,32 @@ internal object ClashRulesEditor {
         }
     }
 
-    fun renderRulesSection(newRules: List<ClashRule>): String = buildString {
-        appendLine("rules:")
-        for (rule in newRules) {
-            appendLine(rule.toRuleLine())
-        }
-    }.trimEnd()
+    fun renderRulesSection(newRules: List<ClashRule>): String =
+        buildString {
+            appendLine("rules:")
+            for (rule in newRules) {
+                appendLine(rule.toRuleLine())
+            }
+        }.trimEnd()
 
-    private fun saveRulesSanitized(sanitizedYaml: String, newRules: List<ClashRule>): String {
+    private fun saveRulesSanitized(
+        sanitizedYaml: String,
+        newRules: List<ClashRule>,
+    ): String {
         val rendered = renderRulesSection(newRules)
         return YamlDocumentCodec.replaceTopLevelSectionSanitized(sanitizedYaml, "rules", rendered)
     }
 
-    fun saveRulesWithSection(yamlContent: String, newRules: List<ClashRule>): Pair<String, String> {
+    fun saveRulesWithSection(
+        yamlContent: String,
+        newRules: List<ClashRule>,
+    ): Pair<String, String> {
         val rendered = renderRulesSection(newRules)
         return YamlDocumentCodec.replaceTopLevelSection(yamlContent, "rules", rendered) to rendered
     }
 
-    fun saveRules(yamlContent: String, newRules: List<ClashRule>): String {
-        return saveRulesWithSection(yamlContent, newRules).first
-    }
+    fun saveRules(
+        yamlContent: String,
+        newRules: List<ClashRule>,
+    ): String = saveRulesWithSection(yamlContent, newRules).first
 }

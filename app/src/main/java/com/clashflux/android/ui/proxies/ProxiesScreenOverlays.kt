@@ -43,7 +43,7 @@ internal fun ProxiesScreenHeader(
     allExpanded: Boolean,
     onToggleExpandAll: () -> Unit,
     searchQuery: String,
-    onSearchQueryChange: (String) -> Unit
+    onSearchQueryChange: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column {
@@ -52,43 +52,44 @@ internal fun ProxiesScreenHeader(
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.semanticHeading()
+                modifier = Modifier.semanticHeading(),
             )
             Text(
                 text = if (groupCount == 0) "暂无策略组" else "共 $groupCount 个策略组（点击「⋮」或长按节点可快速创建规则）",
                 style = MaterialTheme.typography.bodySmall,
-                color = ClashFluxTheme.colors.mutedText
+                color = ClashFluxTheme.colors.mutedText,
             )
         }
 
         if (groupCount > 0) {
             ResponsiveChipGroup(
                 horizontalSpacing = 8.dp,
-                verticalSpacing = 6.dp
+                verticalSpacing = 6.dp,
             ) {
                 AccessibleFilterChip(
                     selected = sortByDelay,
                     onClick = onToggleSortByDelay,
                     label = { Text(stringResource(R.string.cd_sort_by_delay), fontSize = 12.sp) },
-                    unselectedIcon = R.drawable.ic_sort
+                    unselectedIcon = R.drawable.ic_sort,
                 )
 
                 OutlinedButton(
                     onClick = onToggleExpandAll,
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Icon(
                         painter = painterResource(if (allExpanded) R.drawable.ic_unfold_less else R.drawable.ic_unfold_more),
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(
-                            if (allExpanded) R.string.cd_collapse_all_groups else R.string.cd_expand_all_groups
-                        ),
-                        style = MaterialTheme.typography.labelMedium
+                        text =
+                            stringResource(
+                                if (allExpanded) R.string.cd_collapse_all_groups else R.string.cd_expand_all_groups,
+                            ),
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 }
             }
@@ -97,7 +98,7 @@ internal fun ProxiesScreenHeader(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 label = "搜索节点或策略组",
-                placeholder = "输入节点名称、协议或策略组..."
+                placeholder = "输入节点名称、协议或策略组...",
             )
         }
     }
@@ -111,7 +112,7 @@ internal fun ProxyNodeActionSheet(
     onDismiss: () -> Unit,
     onCreateRuleForNode: () -> Unit,
     onSelectNode: () -> Unit,
-    onTestNodeDelay: () -> Unit
+    onTestNodeDelay: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -121,7 +122,7 @@ internal fun ProxyNodeActionSheet(
         subtitle = "策略组: $groupName  |  类型: ${node.type.uppercase()}",
         paneTitle = node.name,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-        contentSpacing = 0.dp
+        contentSpacing = 0.dp,
     ) {
         // 1. 为此节点创建分流规则
         ContextMenuItem(
@@ -131,7 +132,7 @@ internal fun ProxyNodeActionSheet(
             onClick = {
                 onDismiss()
                 onCreateRuleForNode()
-            }
+            },
         )
 
         // 2. 选择此节点
@@ -143,7 +144,7 @@ internal fun ProxyNodeActionSheet(
             onClick = {
                 onSelectNode()
                 onDismiss()
-            }
+            },
         )
 
         // 3. 测试此节点延迟
@@ -154,7 +155,7 @@ internal fun ProxyNodeActionSheet(
             onClick = {
                 onTestNodeDelay()
                 onDismiss()
-            }
+            },
         )
 
         // 4. 复制节点名称
@@ -165,7 +166,7 @@ internal fun ProxyNodeActionSheet(
             onClick = {
                 copyToClipboard(context, "proxy_node_name", node.name, "已复制节点名称")
                 onDismiss()
-            }
+            },
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -179,7 +180,7 @@ internal fun ProxyQuickRulesHost(
     targetNode: String,
     loadProfileRulesData: suspend (profileId: String) -> Pair<List<ClashRule>, List<String>>,
     onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
 ) {
     ProfileAsyncEditorHost(
         loadKey = "quick-rule:$profileId:$targetNode",
@@ -188,7 +189,7 @@ internal fun ProxyQuickRulesHost(
         onSave = { updatedRules -> onSaveProfileRules(profileId, updatedRules) },
         successMessage = "分流规则已创建并生效",
         failureMessage = "分流规则保存失败",
-        loadingMessage = "正在解析分流规则..."
+        loadingMessage = "正在解析分流规则...",
     ) { (initialRules, policies), isSaving, saveError, handleDismiss, handleSave ->
         EditRulesDialog(
             profileName = currentProfileName.ifBlank { "当前配置" },
@@ -198,7 +199,7 @@ internal fun ProxyQuickRulesHost(
             isSaving = isSaving,
             saveError = saveError,
             onDismiss = handleDismiss,
-            onSave = handleSave
+            onSave = handleSave,
         )
     }
 }

@@ -13,7 +13,6 @@ import org.junit.Before
 import org.junit.Test
 
 class VpnServiceStateBusTest {
-
     @Before
     fun setUp() {
         VpnServiceStateBus.resetForTesting()
@@ -71,12 +70,13 @@ class VpnServiceStateBusTest {
         VpnServiceStateBus.clearLastError()
         assertNull(VpnServiceStateBus.lastError.value)
 
-        val snapshot = VpnRouteSnapshot(
-            perAppMode = PerAppMode.BYPASS_SELECTED,
-            perAppPackages = setOf("com.example"),
-            ipv6Enabled = true,
-            bypassLan = false
-        )
+        val snapshot =
+            VpnRouteSnapshot(
+                perAppMode = PerAppMode.BYPASS_SELECTED,
+                perAppPackages = setOf("com.example"),
+                ipv6Enabled = true,
+                bypassLan = false,
+            )
         VpnServiceStateBus.setAppliedRouteSnapshot(snapshot)
         assertEquals(snapshot, VpnServiceStateBus.appliedRouteSnapshot.value)
 

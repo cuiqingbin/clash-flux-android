@@ -4,11 +4,6 @@ import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.model.ClashRule
 import com.sun.net.httpserver.HttpServer
-import java.io.File
-import java.net.InetSocketAddress
-import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -21,148 +16,162 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProfileRepositoryTest {
-
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun `importLocalYamlProfile saves yaml selects profile and supports deletion`() = runBlocking {
-        val repo = ProfileRepository(tempFolder.newFolder("repo_local"))
-        val yaml = """
-            mode: rule
-            proxy-providers:
-              sub:
-                type: http
-                url: https://example.com/provider.yaml
-            proxy-groups:
-              - name: Auto
-                type: url-test
-                use: [sub]
-            rules:
-              - MATCH,Auto
-        """.trimIndent()
+    fun `importLocalYamlProfile saves yaml selects profile and supports deletion`() =
+        runBlocking {
+            val repo = ProfileRepository(tempFolder.newFolder("repo_local"))
+            val yaml =
+                """
+                mode: rule
+                proxy-providers:
+                  sub:
+                    type: http
+                    url: https://example.com/provider.yaml
+                proxy-groups:
+                  - name: Auto
+                    type: url-test
+                    use: [sub]
+                rules:
+                  - MATCH,Auto
+                """.trimIndent()
 
-        val imported = repo.importLocalYamlProfile("测试本地配置", yaml).getOrThrow()
-        assertEquals(1, imported.first.size)
-        val firstProfile = imported.second
-        assertEquals("测试本地配置", firstProfile.name)
-        assertEquals("", firstProfile.url)
-        assertTrue(firstProfile.isSelected)
-        assertTrue(File(firstProfile.filePath).exists())
+            val imported = repo.importLocalYamlProfile("测试本地配置", yaml).getOrThrow()
+            assertEquals(1, imported.first.size)
+            val firstProfile = imported.second
+            assertEquals("测试本地配置", firstProfile.name)
+            assertEquals("", firstProfile.url)
+            assertTrue(firstProfile.isSelected)
+            assertTrue(File(firstProfile.filePath).exists())
 
-        val second = repo.addProfile("单节点", "trojan://pass123@node.example.com:443#Node1").getOrThrow()
-        assertEquals(2, second.first.size)
-        assertTrue(second.second.isSelected)
+            val second = repo.addProfile("单节点", "trojan://pass123@node.example.com:443#Node1").getOrThrow()
+            assertEquals(2, second.first.size)
+            assertTrue(second.second.isSelected)
 
-        val (reselected, activeAfterSelect) = repo.selectProfile(firstProfile.id).getOrThrow()
-        assertEquals(firstProfile.id, activeAfterSelect?.id)
-        assertFalse(reselected.first { it.id == second.second.id }.isSelected)
+            val (reselected, activeAfterSelect) = repo.selectProfile(firstProfile.id).getOrThrow()
+            assertEquals(firstProfile.id, activeAfterSelect?.id)
+            assertFalse(reselected.first { it.id == second.second.id }.isSelected)
 
-        val (afterDelete, nextActive) = repo.deleteProfile(firstProfile.id).getOrThrow()
-        assertEquals(1, afterDelete.size)
-        assertEquals(second.second.id, nextActive?.id)
-        assertFalse(File(firstProfile.filePath).exists())
-        assertNull(repo.writeProfileYaml("missing-id", yaml).getOrThrow())
-    }
+            val (afterDelete, nextActive) = repo.deleteProfile(firstProfile.id).getOrThrow()
+            assertEquals(1, afterDelete.size)
+            assertEquals(second.second.id, nextActive?.id)
+            assertFalse(File(firstProfile.filePath).exists())
+            assertNull(repo.writeProfileYaml("missing-id", yaml).getOrThrow())
+        }
 
     @Test
-    fun `updateProfile fetches upstream config and preserves custom rules`() = runBlocking {
-        var currentBody = """
-            mode: rule
-            proxies:
-              - name: NodeA
-                type: trojan
-                server: a.example.com
-                port: 443
-                password: p1
-            proxy-groups:
-              - name: Proxy
-                type: select
-                proxies: [NodeA, DIRECT]
-            rules:
-              - DOMAIN-SUFFIX,example.com,Proxy
-              - MATCH,Proxy
-        """.trimIndent()
-        var currentUserInfo = "upload=100; download=200; total=1000; expire=1790000000"
-
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/sub.yaml") { exchange ->
-            val bytes = currentBody.toByteArray(StandardCharsets.UTF_8)
-            exchange.responseHeaders.add("Content-Type", "text/yaml; charset=utf-8")
-            exchange.responseHeaders.add("Subscription-Userinfo", currentUserInfo)
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-
-        try {
-            val loopbackClient = NetworkClients.baseClient.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
-            val repo = ProfileRepository(
-                baseDir = tempFolder.newFolder("repo_http"),
-                httpClient = loopbackClient,
-                allowCleartextForTesting = true
-            )
-            val url = "http://127.0.0.1:${server.address.port}/sub.yaml"
-            val (_, initial) = repo.addProfile("机场订阅", url).getOrThrow()
-            assertEquals(100L, initial.uploadBytes)
-            assertEquals(200L, initial.downloadBytes)
-
-            val initialYaml = repo.readProfileYaml(initial.id)
-            val withCustom = ClashConfigEditor.saveRules(
-                initialYaml,
-                listOf(ClashRule(type = "DOMAIN-SUFFIX", payload = "internal.corp", policy = "DIRECT", isCustom = true)) +
-                    ClashConfigEditor.parseRules(initialYaml)
-            )
-            repo.writeProfileYaml(initial.id, withCustom).getOrThrow()
-
-            currentBody = """
+    fun `updateProfile fetches upstream config and preserves custom rules`() =
+        runBlocking {
+            var currentBody =
+                """
                 mode: rule
                 proxies:
-                  - name: NodeB
+                  - name: NodeA
                     type: trojan
-                    server: b.example.com
+                    server: a.example.com
                     port: 443
-                    password: p2
+                    password: p1
                 proxy-groups:
                   - name: Proxy
                     type: select
-                    proxies: [NodeB, DIRECT]
+                    proxies: [NodeA, DIRECT]
                 rules:
-                  - DOMAIN-SUFFIX,upstream.org,Proxy
+                  - DOMAIN-SUFFIX,example.com,Proxy
                   - MATCH,Proxy
-            """.trimIndent()
-            currentUserInfo = "upload=300; download=700; total=2000; expire=1795000000"
+                """.trimIndent()
+            var currentUserInfo = "upload=100; download=200; total=1000; expire=1790000000"
 
-            val (_, refreshed) = repo.updateProfile(initial.id).getOrThrow()
-            assertEquals(300L, refreshed.uploadBytes)
-            assertEquals(700L, refreshed.downloadBytes)
-            assertEquals(2000L, refreshed.totalBytes)
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/sub.yaml") { exchange ->
+                val bytes = currentBody.toByteArray(StandardCharsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "text/yaml; charset=utf-8")
+                exchange.responseHeaders.add("Subscription-Userinfo", currentUserInfo)
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            server.start()
 
-            val updatedYaml = repo.readProfileYaml(initial.id)
-            val rules = ClashConfigEditor.parseRules(updatedYaml)
-            assertTrue(rules.any { it.payload == "internal.corp" && it.isCustom })
-            assertTrue(rules.any { it.payload == "upstream.org" })
-            assertTrue(updatedYaml.contains("NodeB"))
-        } finally {
-            server.stop(0)
+            try {
+                val loopbackClient =
+                    NetworkClients.baseClient
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .build()
+                val repo =
+                    ProfileRepository(
+                        baseDir = tempFolder.newFolder("repo_http"),
+                        httpClient = loopbackClient,
+                        allowCleartextForTesting = true,
+                    )
+                val url = "http://127.0.0.1:${server.address.port}/sub.yaml"
+                val (_, initial) = repo.addProfile("机场订阅", url).getOrThrow()
+                assertEquals(100L, initial.uploadBytes)
+                assertEquals(200L, initial.downloadBytes)
+
+                val initialYaml = repo.readProfileYaml(initial.id)
+                val withCustom =
+                    ClashConfigEditor.saveRules(
+                        initialYaml,
+                        listOf(ClashRule(type = "DOMAIN-SUFFIX", payload = "internal.corp", policy = "DIRECT", isCustom = true)) +
+                            ClashConfigEditor.parseRules(initialYaml),
+                    )
+                repo.writeProfileYaml(initial.id, withCustom).getOrThrow()
+
+                currentBody =
+                    """
+                    mode: rule
+                    proxies:
+                      - name: NodeB
+                        type: trojan
+                        server: b.example.com
+                        port: 443
+                        password: p2
+                    proxy-groups:
+                      - name: Proxy
+                        type: select
+                        proxies: [NodeB, DIRECT]
+                    rules:
+                      - DOMAIN-SUFFIX,upstream.org,Proxy
+                      - MATCH,Proxy
+                    """.trimIndent()
+                currentUserInfo = "upload=300; download=700; total=2000; expire=1795000000"
+
+                val (_, refreshed) = repo.updateProfile(initial.id).getOrThrow()
+                assertEquals(300L, refreshed.uploadBytes)
+                assertEquals(700L, refreshed.downloadBytes)
+                assertEquals(2000L, refreshed.totalBytes)
+
+                val updatedYaml = repo.readProfileYaml(initial.id)
+                val rules = ClashConfigEditor.parseRules(updatedYaml)
+                assertTrue(rules.any { it.payload == "internal.corp" && it.isCustom })
+                assertTrue(rules.any { it.payload == "upstream.org" })
+                assertTrue(updatedYaml.contains("NodeB"))
+            } finally {
+                server.stop(0)
+            }
         }
-    }
 
     @Test
     fun `prepareRuntimeYaml injects LAN bypass rules including 172_16_0_0_12 without duplication`() {
-        val raw = """
+        val raw =
+            """
             mode: rule
             rules:
               - DOMAIN-SUFFIX,google.com,Proxy
               - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
               - MATCH,Proxy
-        """.trimIndent()
+            """.trimIndent()
 
         val result = ProfileRepository.prepareRuntimeYaml(raw, bypassLan = true)
         val parsedRules = ClashConfigEditor.parseRules(result)
@@ -181,11 +190,18 @@ class ProfileRepositoryTest {
         assertEquals("port: 7890\n", ProfileRepository.readBoundedUtf8Stream(small, maxBytes = 64L))
 
         val oversized = ByteArray(1024 * 1024 + 32) { 'a'.code.toByte() }.inputStream()
-        val failed = runCatching {
-            ProfileRepository.readBoundedUtf8Stream(oversized, maxBytes = 1024L * 1024L, errorLabel = "配置文件")
-        }
+        val failed =
+            runCatching {
+                ProfileRepository.readBoundedUtf8Stream(oversized, maxBytes = 1024L * 1024L, errorLabel = "配置文件")
+            }
         assertTrue(failed.isFailure)
-        assertTrue(failed.exceptionOrNull()?.message.orEmpty().contains("1MB"))
+        assertTrue(
+            failed
+                .exceptionOrNull()
+                ?.message
+                .orEmpty()
+                .contains("1MB"),
+        )
     }
 
     @Test
@@ -196,218 +212,274 @@ class ProfileRepositoryTest {
     }
 
     @Test
-    fun `default ProfileRepository rejects cleartext http and loopback URLs without contacting server`() = runBlocking {
-        val directHit = AtomicBoolean(false)
-        val redirectTargetHit = AtomicBoolean(false)
+    fun `default ProfileRepository rejects cleartext http and loopback URLs without contacting server`() =
+        runBlocking {
+            val directHit = AtomicBoolean(false)
+            val redirectTargetHit = AtomicBoolean(false)
 
-        val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        internalServer.createContext("/marker-direct-probe") { exchange ->
-            directHit.set(true)
-            exchange.sendResponseHeaders(403, -1)
-            exchange.close()
+            val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            internalServer.createContext("/marker-direct-probe") { exchange ->
+                directHit.set(true)
+                exchange.sendResponseHeaders(403, -1)
+                exchange.close()
+            }
+            internalServer.createContext("/marker-ssrf-probe") { exchange ->
+                redirectTargetHit.set(true)
+                exchange.sendResponseHeaders(403, -1)
+                exchange.close()
+            }
+            internalServer.start()
+
+            val redirectServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            redirectServer.createContext("/marker-redirect") { exchange ->
+                exchange.responseHeaders.add(
+                    "Location",
+                    "http://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe",
+                )
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+            }
+            redirectServer.start()
+
+            try {
+                val repo = ProfileRepository(tempFolder.newFolder("repo_ssrf_default"))
+
+                val cleartextDirect =
+                    repo.addProfile(
+                        "direct-probe",
+                        "http://127.0.0.1:${internalServer.address.port}/marker-direct-probe",
+                    )
+                assertTrue(cleartextDirect.isFailure)
+                assertTrue(
+                    cleartextDirect
+                        .exceptionOrNull()
+                        ?.message
+                        .orEmpty()
+                        .contains("HTTPS"),
+                )
+
+                val cleartextRedirect =
+                    repo.addProfile(
+                        "redirect-probe",
+                        "http://127.0.0.1:${redirectServer.address.port}/marker-redirect",
+                    )
+                assertTrue(cleartextRedirect.isFailure)
+
+                val httpsLoopback =
+                    repo.addProfile(
+                        "https-loopback",
+                        "https://127.0.0.1:${internalServer.address.port}/marker-direct-probe",
+                    )
+                assertTrue(httpsLoopback.isFailure)
+                assertTrue(
+                    httpsLoopback
+                        .exceptionOrNull()
+                        ?.message
+                        .orEmpty()
+                        .contains("非公网"),
+                )
+
+                assertFalse("Direct loopback probe must not reach internalServer", directHit.get())
+                assertFalse("Redirect probe must not reach internalServer", redirectTargetHit.get())
+            } finally {
+                redirectServer.stop(0)
+                internalServer.stop(0)
+            }
         }
-        internalServer.createContext("/marker-ssrf-probe") { exchange ->
-            redirectTargetHit.set(true)
-            exchange.sendResponseHeaders(403, -1)
-            exchange.close()
-        }
-        internalServer.start()
-
-        val redirectServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        redirectServer.createContext("/marker-redirect") { exchange ->
-            exchange.responseHeaders.add(
-                "Location",
-                "http://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe"
-            )
-            exchange.sendResponseHeaders(302, -1)
-            exchange.close()
-        }
-        redirectServer.start()
-
-        try {
-            val repo = ProfileRepository(tempFolder.newFolder("repo_ssrf_default"))
-
-            val cleartextDirect = repo.addProfile(
-                "direct-probe",
-                "http://127.0.0.1:${internalServer.address.port}/marker-direct-probe"
-            )
-            assertTrue(cleartextDirect.isFailure)
-            assertTrue(cleartextDirect.exceptionOrNull()?.message.orEmpty().contains("HTTPS"))
-
-            val cleartextRedirect = repo.addProfile(
-                "redirect-probe",
-                "http://127.0.0.1:${redirectServer.address.port}/marker-redirect"
-            )
-            assertTrue(cleartextRedirect.isFailure)
-
-            val httpsLoopback = repo.addProfile(
-                "https-loopback",
-                "https://127.0.0.1:${internalServer.address.port}/marker-direct-probe"
-            )
-            assertTrue(httpsLoopback.isFailure)
-            assertTrue(httpsLoopback.exceptionOrNull()?.message.orEmpty().contains("非公网"))
-
-            assertFalse("Direct loopback probe must not reach internalServer", directHit.get())
-            assertFalse("Redirect probe must not reach internalServer", redirectTargetHit.get())
-        } finally {
-            redirectServer.stop(0)
-            internalServer.stop(0)
-        }
-    }
 
     @Test
-    fun `fetchAndResolveConfig rejects 302 redirect to 127_0_0_1 without hitting internal server`() = runBlocking {
-        val redirectTargetHit = AtomicBoolean(false)
-        val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        internalServer.createContext("/marker-ssrf-probe") { exchange ->
-            redirectTargetHit.set(true)
-            exchange.sendResponseHeaders(403, -1)
-            exchange.close()
-        }
-        internalServer.start()
+    fun `fetchAndResolveConfig rejects 302 redirect to 127_0_0_1 without hitting internal server`() =
+        runBlocking {
+            val redirectTargetHit = AtomicBoolean(false)
+            val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            internalServer.createContext("/marker-ssrf-probe") { exchange ->
+                redirectTargetHit.set(true)
+                exchange.sendResponseHeaders(403, -1)
+                exchange.close()
+            }
+            internalServer.start()
 
-        try {
-            val client = ProfileRepository.defaultHttpClient().newBuilder()
-                .addInterceptor { chain ->
-                    val req = chain.request()
-                    if (req.url.host == "sub.example.com") {
-                        Response.Builder()
+            try {
+                val client =
+                    ProfileRepository
+                        .defaultHttpClient()
+                        .newBuilder()
+                        .addInterceptor { chain ->
+                            val req = chain.request()
+                            if (req.url.host == "sub.example.com") {
+                                Response
+                                    .Builder()
+                                    .request(req)
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(302)
+                                    .message("Found")
+                                    .header("Location", "https://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe")
+                                    .body("".toResponseBody("text/plain".toMediaType()))
+                                    .build()
+                            } else {
+                                chain.proceed(req)
+                            }
+                        }.build()
+
+                val repo = ProfileRepository(tempFolder.newFolder("repo_redirect_ssrf"), httpClient = client)
+                val result = repo.addProfile("redirect-to-loopback", "https://sub.example.com/start")
+                assertTrue(result.isFailure)
+                assertTrue(
+                    result
+                        .exceptionOrNull()
+                        ?.message
+                        .orEmpty()
+                        .contains("非公网"),
+                )
+                assertFalse("302 redirect to loopback must not reach internalServer", redirectTargetHit.get())
+            } finally {
+                internalServer.stop(0)
+            }
+        }
+
+    @Test
+    fun `fetchAndResolveConfig rejects HTTPS to HTTP downgrade redirect`() =
+        runBlocking {
+            val downgradeTargetHit = AtomicBoolean(false)
+            val client =
+                ProfileRepository
+                    .defaultHttpClient()
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        if (req.url.scheme == "https" && req.url.host == "sub.example.com") {
+                            Response
+                                .Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(302)
+                                .message("Found")
+                                .header("Location", "http://sub.example.com/downgrade.yaml")
+                                .body("".toResponseBody("text/plain".toMediaType()))
+                                .build()
+                        } else {
+                            downgradeTargetHit.set(true)
+                            chain.proceed(req)
+                        }
+                    }.build()
+
+            val repo = ProfileRepository(tempFolder.newFolder("repo_downgrade"), httpClient = client)
+            val result = repo.addProfile("downgrade", "https://sub.example.com/start")
+            assertTrue(result.isFailure)
+            assertTrue(
+                result
+                    .exceptionOrNull()
+                    ?.message
+                    .orEmpty()
+                    .contains("降级"),
+            )
+            assertFalse("Downgraded HTTP target must never be requested", downgradeTargetHit.get())
+        }
+
+    @Test
+    fun `fetchAndResolveConfig caps redirect hops and supports valid public HTTPS redirects`() =
+        runBlocking {
+            val validYaml =
+                """
+                mode: rule
+                proxies:
+                  - name: NodeCDN
+                    type: trojan
+                    server: cdn.example.com
+                    port: 443
+                    password: secret
+                proxy-groups:
+                  - name: Proxy
+                    type: select
+                    proxies: [NodeCDN, DIRECT]
+                rules:
+                  - MATCH,Proxy
+                """.trimIndent()
+
+            val loopClient =
+                ProfileRepository
+                    .defaultHttpClient()
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        val hop =
+                            req.url.encodedPath
+                                .removePrefix("/hop/")
+                                .toIntOrNull() ?: 0
+                        Response
+                            .Builder()
                             .request(req)
                             .protocol(Protocol.HTTP_1_1)
                             .code(302)
                             .message("Found")
-                            .header("Location", "https://127.0.0.1:${internalServer.address.port}/marker-ssrf-probe")
+                            .header("Location", "https://sub.example.com/hop/${hop + 1}")
                             .body("".toResponseBody("text/plain".toMediaType()))
                             .build()
-                    } else {
-                        chain.proceed(req)
-                    }
-                }
-                .build()
+                    }.build()
 
-            val repo = ProfileRepository(tempFolder.newFolder("repo_redirect_ssrf"), httpClient = client)
-            val result = repo.addProfile("redirect-to-loopback", "https://sub.example.com/start")
-            assertTrue(result.isFailure)
-            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("非公网"))
-            assertFalse("302 redirect to loopback must not reach internalServer", redirectTargetHit.get())
-        } finally {
-            internalServer.stop(0)
+            val loopRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_cap"), httpClient = loopClient)
+            val capped = loopRepo.addProfile("too-many-hops", "https://sub.example.com/hop/0")
+            assertTrue(capped.isFailure)
+            assertTrue(
+                capped
+                    .exceptionOrNull()
+                    ?.message
+                    .orEmpty()
+                    .contains("重定向次数过多"),
+            )
+
+            val hopsSeen = AtomicInteger(0)
+            val validRedirectClient =
+                ProfileRepository
+                    .defaultHttpClient()
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        hopsSeen.incrementAndGet()
+                        if (req.url.host == "sub.example.com") {
+                            Response
+                                .Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(301)
+                                .message("Moved Permanently")
+                                .header("Location", "https://cdn.example.com/final.yaml")
+                                .body("".toResponseBody("text/plain".toMediaType()))
+                                .build()
+                        } else {
+                            Response
+                                .Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(validYaml.toResponseBody("text/yaml".toMediaType()))
+                                .build()
+                        }
+                    }.build()
+
+            val validRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_ok"), httpClient = validRedirectClient)
+            val (_, created) = validRepo.addProfile("cdn-sub", "https://sub.example.com/sub").getOrThrow()
+            assertEquals(2, hopsSeen.get())
+            assertTrue(validRepo.readProfileYaml(created.id).contains("NodeCDN"))
         }
-    }
-
-    @Test
-    fun `fetchAndResolveConfig rejects HTTPS to HTTP downgrade redirect`() = runBlocking {
-        val downgradeTargetHit = AtomicBoolean(false)
-        val client = ProfileRepository.defaultHttpClient().newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                if (req.url.scheme == "https" && req.url.host == "sub.example.com") {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(302)
-                        .message("Found")
-                        .header("Location", "http://sub.example.com/downgrade.yaml")
-                        .body("".toResponseBody("text/plain".toMediaType()))
-                        .build()
-                } else {
-                    downgradeTargetHit.set(true)
-                    chain.proceed(req)
-                }
-            }
-            .build()
-
-        val repo = ProfileRepository(tempFolder.newFolder("repo_downgrade"), httpClient = client)
-        val result = repo.addProfile("downgrade", "https://sub.example.com/start")
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("降级"))
-        assertFalse("Downgraded HTTP target must never be requested", downgradeTargetHit.get())
-    }
-
-    @Test
-    fun `fetchAndResolveConfig caps redirect hops and supports valid public HTTPS redirects`() = runBlocking {
-        val validYaml = """
-            mode: rule
-            proxies:
-              - name: NodeCDN
-                type: trojan
-                server: cdn.example.com
-                port: 443
-                password: secret
-            proxy-groups:
-              - name: Proxy
-                type: select
-                proxies: [NodeCDN, DIRECT]
-            rules:
-              - MATCH,Proxy
-        """.trimIndent()
-
-        val loopClient = ProfileRepository.defaultHttpClient().newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val hop = req.url.encodedPath.removePrefix("/hop/").toIntOrNull() ?: 0
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(302)
-                    .message("Found")
-                    .header("Location", "https://sub.example.com/hop/${hop + 1}")
-                    .body("".toResponseBody("text/plain".toMediaType()))
-                    .build()
-            }
-            .build()
-
-        val loopRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_cap"), httpClient = loopClient)
-        val capped = loopRepo.addProfile("too-many-hops", "https://sub.example.com/hop/0")
-        assertTrue(capped.isFailure)
-        assertTrue(capped.exceptionOrNull()?.message.orEmpty().contains("重定向次数过多"))
-
-        val hopsSeen = AtomicInteger(0)
-        val validRedirectClient = ProfileRepository.defaultHttpClient().newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                hopsSeen.incrementAndGet()
-                if (req.url.host == "sub.example.com") {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(301)
-                        .message("Moved Permanently")
-                        .header("Location", "https://cdn.example.com/final.yaml")
-                        .body("".toResponseBody("text/plain".toMediaType()))
-                        .build()
-                } else {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(200)
-                        .message("OK")
-                        .body(validYaml.toResponseBody("text/yaml".toMediaType()))
-                        .build()
-                }
-            }
-            .build()
-
-        val validRepo = ProfileRepository(tempFolder.newFolder("repo_redirect_ok"), httpClient = validRedirectClient)
-        val (_, created) = validRepo.addProfile("cdn-sub", "https://sub.example.com/sub").getOrThrow()
-        assertEquals(2, hopsSeen.get())
-        assertTrue(validRepo.readProfileYaml(created.id).contains("NodeCDN"))
-    }
 
     @Test
     fun `manifest and network security config restrict cleartext strictly to 127_0_0_1`() {
-        val manifestFile = listOf(
-            File("src/main/AndroidManifest.xml"),
-            File("app/src/main/AndroidManifest.xml")
-        ).first { it.exists() }
+        val manifestFile =
+            listOf(
+                File("src/main/AndroidManifest.xml"),
+                File("app/src/main/AndroidManifest.xml"),
+            ).first { it.exists() }
         val manifest = manifestFile.readText()
         assertFalse(manifest.contains("android:usesCleartextTraffic=\"true\""))
         assertTrue(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""))
 
-        val netSecFile = listOf(
-            File("src/main/res/xml/network_security_config.xml"),
-            File("app/src/main/res/xml/network_security_config.xml")
-        ).first { it.exists() }
+        val netSecFile =
+            listOf(
+                File("src/main/res/xml/network_security_config.xml"),
+                File("app/src/main/res/xml/network_security_config.xml"),
+            ).first { it.exists() }
         val netSec = netSecFile.readText()
         assertTrue(netSec.contains("<base-config cleartextTrafficPermitted=\"false\""))
         assertTrue(netSec.contains("<domain-config cleartextTrafficPermitted=\"true\">"))
@@ -426,185 +498,198 @@ class ProfileRepositoryTest {
 
         assertEquals(
             "机场订阅",
-            ProfileRepository.parseContentDispositionName("attachment; filename*=UTF-8''%E6%9C%BA%E5%9C%BA%E8%AE%A2%E9%98%85.yaml")
+            ProfileRepository.parseContentDispositionName("attachment; filename*=UTF-8''%E6%9C%BA%E5%9C%BA%E8%AE%A2%E9%98%85.yaml"),
         )
         assertEquals(
             "my-config",
-            ProfileRepository.parseContentDispositionName("""attachment; filename="my-config.yml"""")
+            ProfileRepository.parseContentDispositionName("""attachment; filename="my-config.yml""""),
         )
         assertEquals(null, ProfileRepository.parseContentDispositionName(null))
         assertEquals(null, ProfileRepository.parseContentDispositionName("   "))
     }
 
     @Test
-    fun `editProfileInfo updates metadata and recovers from corrupt profiles index via backup`() = runBlocking {
-        val dir = tempFolder.newFolder("repo_edit_recover")
-        val repo = ProfileRepository(dir)
-        val yaml = "proxies:\n  - name: A\n    type: ss\n    server: 1.2.3.4\n    port: 8388\n    cipher: aes-128-gcm\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
-        val (_, p1) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
-        val (_, p2) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
+    fun `editProfileInfo updates metadata and recovers from corrupt profiles index via backup`() =
+        runBlocking {
+            val dir = tempFolder.newFolder("repo_edit_recover")
+            val repo = ProfileRepository(dir)
+            val yaml = "proxies:\n  - name: A\n    type: ss\n    server: 1.2.3.4\n    port: 8388\n    cipher: aes-128-gcm\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
+            val (_, p1) = repo.importLocalYamlProfile("First", yaml).getOrThrow()
+            val (_, p2) = repo.importLocalYamlProfile("Second", yaml).getOrThrow()
 
-        // editProfileInfo updates target profile name and url
-        val edited = repo.editProfileInfo(p1.id, "Renamed First", "https://sub.example.com/new.yaml").getOrThrow()
-        val updatedP1 = edited.first { it.id == p1.id }
-        assertEquals("Renamed First", updatedP1.name)
-        assertEquals("https://sub.example.com/new.yaml", updatedP1.url)
+            // editProfileInfo updates target profile name and url
+            val edited = repo.editProfileInfo(p1.id, "Renamed First", "https://sub.example.com/new.yaml").getOrThrow()
+            val updatedP1 = edited.first { it.id == p1.id }
+            assertEquals("Renamed First", updatedP1.name)
+            assertEquals("https://sub.example.com/new.yaml", updatedP1.url)
 
-        // Corrupt profiles.json -> loadProfiles recovers from profiles.json.bak
-        val indexFile = File(dir, "profiles.json")
-        indexFile.writeText("{corrupted-json")
-        val recovered = repo.loadProfiles()
-        assertTrue(recovered.isNotEmpty())
-        assertTrue(dir.listFiles()?.any { it.name.startsWith("profiles.json.corrupt.") } == true)
+            // Corrupt profiles.json -> loadProfiles recovers from profiles.json.bak
+            val indexFile = File(dir, "profiles.json")
+            indexFile.writeText("{corrupted-json")
+            val recovered = repo.loadProfiles()
+            assertTrue(recovered.isNotEmpty())
+            assertTrue(dir.listFiles()?.any { it.name.startsWith("profiles.json.corrupt.") } == true)
 
-        // Corrupt both index and backup -> write operation refuses silent overwrite
-        indexFile.writeText("{still-corrupted")
-        File(dir, "profiles.json.bak").delete()
-        val emptyLoaded = repo.loadProfiles()
-        assertTrue(emptyLoaded.isEmpty())
-        val writeBlocked = repo.selectProfile(p2.id)
-        assertTrue(writeBlocked.isFailure)
-        assertTrue(repo.editProfileInfo(p2.id, "Blocked", "").isFailure)
-        assertTrue(repo.deleteProfile(p2.id).isFailure)
-        assertTrue(repo.writeProfileYaml(p2.id, yaml).isFailure)
-    }
-
-    @Test
-    fun `import and subscription entrypoints reject alias overflow and deeply nested Clash YAML`() = runBlocking {
-        val aliases = List(51) { "*m" }.joinToString(", ")
-        val flowAliasBomb = """
-            {
-              proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
-              x-anchor: &m { k: v },
-              x-pad: [$aliases],
-              hosts: { marker.example: "127.0.0.1" },
-              proxy-providers: { marker-provider: { type: file, path: "../marker-outside-providers.yaml" } }
-            }
-        """.trimIndent()
-
-        val blockDeepNested = buildString {
-            appendLine("proxies:")
-            appendLine("  - name: test")
-            appendLine("    type: ss")
-            appendLine("    server: 1.1.1.1")
-            appendLine("    port: 443")
-            appendLine("    cipher: aes-128-gcm")
-            appendLine("    password: p")
-            appendLine("x-deep: " + "[".repeat(55) + "1" + "]".repeat(55))
+            // Corrupt both index and backup -> write operation refuses silent overwrite
+            indexFile.writeText("{still-corrupted")
+            File(dir, "profiles.json.bak").delete()
+            val emptyLoaded = repo.loadProfiles()
+            assertTrue(emptyLoaded.isEmpty())
+            val writeBlocked = repo.selectProfile(p2.id)
+            assertTrue(writeBlocked.isFailure)
+            assertTrue(repo.editProfileInfo(p2.id, "Blocked", "").isFailure)
+            assertTrue(repo.deleteProfile(p2.id).isFailure)
+            assertTrue(repo.writeProfileYaml(p2.id, yaml).isFailure)
         }
 
-        val dir = tempFolder.newFolder("repo_fail_closed")
-        val mockClient = ProfileRepository.defaultHttpClient().newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val body = if (req.url.encodedPath.contains("deep")) blockDeepNested else flowAliasBomb
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body(body.toResponseBody("text/yaml".toMediaType()))
-                    .build()
-            }
-            .build()
-        val repo = ProfileRepository(dir, httpClient = mockClient)
+    @Test
+    fun `import and subscription entrypoints reject alias overflow and deeply nested Clash YAML`() =
+        runBlocking {
+            val aliases = List(51) { "*m" }.joinToString(", ")
+            val flowAliasBomb =
+                """
+                {
+                  proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
+                  x-anchor: &m { k: v },
+                  x-pad: [$aliases],
+                  hosts: { marker.example: "127.0.0.1" },
+                  proxy-providers: { marker-provider: { type: file, path: "../marker-outside-providers.yaml" } }
+                }
+                """.trimIndent()
 
-        // 1. importLocalYamlProfile 拒绝 51 别名与超深嵌套 YAML
-        val localAlias = repo.importLocalYamlProfile("local-alias", flowAliasBomb)
-        assertTrue("本地导入必须拒绝 51 别名 YAML", localAlias.isFailure)
-        val localDeep = repo.importLocalYamlProfile("local-deep", blockDeepNested)
-        assertTrue("本地导入必须拒绝超深嵌套 YAML", localDeep.isFailure)
+            val blockDeepNested =
+                buildString {
+                    appendLine("proxies:")
+                    appendLine("  - name: test")
+                    appendLine("    type: ss")
+                    appendLine("    server: 1.1.1.1")
+                    appendLine("    port: 443")
+                    appendLine("    cipher: aes-128-gcm")
+                    appendLine("    password: p")
+                    appendLine("x-deep: " + "[".repeat(55) + "1" + "]".repeat(55))
+                }
 
-        // 2. fetchRemoteSubscription (addProfile URL) 拒绝 51 别名与超深嵌套 YAML
-        val remoteAlias = repo.addProfile("remote-alias", "https://sub.example.com/alias.yaml")
-        assertTrue("远程订阅必须拒绝 51 别名 YAML", remoteAlias.isFailure)
-        val remoteDeep = repo.addProfile("remote-deep", "https://sub.example.com/deep.yaml")
-        assertTrue("远程订阅必须拒绝超深嵌套 YAML", remoteDeep.isFailure)
+            val dir = tempFolder.newFolder("repo_fail_closed")
+            val mockClient =
+                ProfileRepository
+                    .defaultHttpClient()
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        val body = if (req.url.encodedPath.contains("deep")) blockDeepNested else flowAliasBomb
+                        Response
+                            .Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(body.toResponseBody("text/yaml".toMediaType()))
+                            .build()
+                    }.build()
+            val repo = ProfileRepository(dir, httpClient = mockClient)
 
-        // 3. fetchAndResolveConfig 原始文本分支 (addProfile raw YAML) 拒绝 51 别名与超深嵌套 YAML
-        val rawAlias = repo.addProfile("raw-alias", flowAliasBomb)
-        assertTrue("原始 YAML 文本入口必须拒绝 51 别名 YAML", rawAlias.isFailure)
-        val rawDeep = repo.addProfile("raw-deep", blockDeepNested)
-        assertTrue("原始 YAML 文本入口必须拒绝超深嵌套 YAML", rawDeep.isFailure)
+            // 1. importLocalYamlProfile 拒绝 51 别名与超深嵌套 YAML
+            val localAlias = repo.importLocalYamlProfile("local-alias", flowAliasBomb)
+            assertTrue("本地导入必须拒绝 51 别名 YAML", localAlias.isFailure)
+            val localDeep = repo.importLocalYamlProfile("local-deep", blockDeepNested)
+            assertTrue("本地导入必须拒绝超深嵌套 YAML", localDeep.isFailure)
 
-        // 确认没有任何非法配置落盘
-        assertTrue(repo.loadProfiles().isEmpty())
-    }
+            // 2. fetchRemoteSubscription (addProfile URL) 拒绝 51 别名与超深嵌套 YAML
+            val remoteAlias = repo.addProfile("remote-alias", "https://sub.example.com/alias.yaml")
+            assertTrue("远程订阅必须拒绝 51 别名 YAML", remoteAlias.isFailure)
+            val remoteDeep = repo.addProfile("remote-deep", "https://sub.example.com/deep.yaml")
+            assertTrue("远程订阅必须拒绝超深嵌套 YAML", remoteDeep.isFailure)
+
+            // 3. fetchAndResolveConfig 原始文本分支 (addProfile raw YAML) 拒绝 51 别名与超深嵌套 YAML
+            val rawAlias = repo.addProfile("raw-alias", flowAliasBomb)
+            assertTrue("原始 YAML 文本入口必须拒绝 51 别名 YAML", rawAlias.isFailure)
+            val rawDeep = repo.addProfile("raw-deep", blockDeepNested)
+            assertTrue("原始 YAML 文本入口必须拒绝超深嵌套 YAML", rawDeep.isFailure)
+
+            // 确认没有任何非法配置落盘
+            assertTrue(repo.loadProfiles().isEmpty())
+        }
 
     @Test
-    fun `addProfile rejects malicious Clash YAML smuggled with node URI lines and accepts valid node URIs`() = runBlocking {
-        val dir = tempFolder.newFolder("repo_smuggled_node_uri")
-        val repo = ProfileRepository(dir)
-        val smuggledLine = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#Smuggled"
+    fun `addProfile rejects malicious Clash YAML smuggled with node URI lines and accepts valid node URIs`() =
+        runBlocking {
+            val dir = tempFolder.newFolder("repo_smuggled_node_uri")
+            val repo = ProfileRepository(dir)
+            val smuggledLine = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#Smuggled"
 
-        val aliases = List(51) { "*m" }.joinToString(", ")
-        val smuggledAliasBomb = """
-            proxies:
-              - name: test
-                type: ss
-                server: 1.1.1.1
-                port: 443
-                cipher: aes-128-gcm
-                password: p
-            x-anchor: &m { k: v }
-            x-pad: [$aliases]
-            # $smuggledLine
-            $smuggledLine
-        """.trimIndent()
+            val aliases = List(51) { "*m" }.joinToString(", ")
+            val smuggledAliasBomb =
+                """
+                proxies:
+                  - name: test
+                    type: ss
+                    server: 1.1.1.1
+                    port: 443
+                    cipher: aes-128-gcm
+                    password: p
+                x-anchor: &m { k: v }
+                x-pad: [$aliases]
+                # $smuggledLine
+                $smuggledLine
+                """.trimIndent()
 
-        val smuggledDeepNested = """
-            proxies:
-              - name: test
-                type: ss
-                server: 1.1.1.1
-                port: 443
-                cipher: aes-128-gcm
-                password: p
-            x-deep: ${"[".repeat(55)}1${"]".repeat(55)}
-            $smuggledLine
-        """.trimIndent()
+            val smuggledDeepNested =
+                """
+                proxies:
+                  - name: test
+                    type: ss
+                    server: 1.1.1.1
+                    port: 443
+                    cipher: aes-128-gcm
+                    password: p
+                x-deep: ${"[".repeat(55)}1${"]".repeat(55)}
+                $smuggledLine
+                """.trimIndent()
 
-        val smuggledJavaTag = """
-            proxies:
-              - name: test
-                type: ss
-                server: 1.1.1.1
-                port: 443
-                cipher: aes-128-gcm
-                password: p
-            exploit: !!javax.script.ScriptEngineManager []
-            $smuggledLine
-        """.trimIndent()
+            val smuggledJavaTag =
+                """
+                proxies:
+                  - name: test
+                    type: ss
+                    server: 1.1.1.1
+                    port: 443
+                    cipher: aes-128-gcm
+                    password: p
+                exploit: !!javax.script.ScriptEngineManager []
+                $smuggledLine
+                """.trimIndent()
 
-        val smuggledMultiDoc = """
-            proxies:
-              - name: test
-                type: ss
-                server: 1.1.1.1
-                port: 443
-                cipher: aes-128-gcm
-                password: p
-            ---
-            port: 9999
-            $smuggledLine
-        """.trimIndent()
+            val smuggledMultiDoc =
+                """
+                proxies:
+                  - name: test
+                    type: ss
+                    server: 1.1.1.1
+                    port: 443
+                    cipher: aes-128-gcm
+                    password: p
+                ---
+                port: 9999
+                $smuggledLine
+                """.trimIndent()
 
-        assertTrue(repo.addProfile("smuggled-alias", smuggledAliasBomb).isFailure)
-        assertTrue(repo.addProfile("smuggled-deep", smuggledDeepNested).isFailure)
-        assertTrue(repo.addProfile("smuggled-tag", smuggledJavaTag).isFailure)
-        assertTrue(repo.addProfile("smuggled-multidoc", smuggledMultiDoc).isFailure)
-        assertTrue("恶意配置不得落盘", repo.loadProfiles().isEmpty())
+            assertTrue(repo.addProfile("smuggled-alias", smuggledAliasBomb).isFailure)
+            assertTrue(repo.addProfile("smuggled-deep", smuggledDeepNested).isFailure)
+            assertTrue(repo.addProfile("smuggled-tag", smuggledJavaTag).isFailure)
+            assertTrue(repo.addProfile("smuggled-multidoc", smuggledMultiDoc).isFailure)
+            assertTrue("恶意配置不得落盘", repo.loadProfiles().isEmpty())
 
-        // 正常单条与多行节点链接仍可成功导入
-        val singleNode = repo.addProfile("SingleNode", smuggledLine)
-        assertTrue("正常单条节点链接应导入成功", singleNode.isSuccess)
+            // 正常单条与多行节点链接仍可成功导入
+            val singleNode = repo.addProfile("SingleNode", smuggledLine)
+            assertTrue("正常单条节点链接应导入成功", singleNode.isSuccess)
 
-        val multiLineNodes = """
-            $smuggledLine
-            trojan://secret@example.org:443#TrojanNode
-        """.trimIndent()
-        val multiNode = repo.addProfile("MultiNodes", multiLineNodes)
-        assertTrue("正常多行节点链接应导入成功", multiNode.isSuccess)
-        assertEquals(2, repo.loadProfiles().size)
-    }
+            val multiLineNodes =
+                """
+                $smuggledLine
+                trojan://secret@example.org:443#TrojanNode
+                """.trimIndent()
+            val multiNode = repo.addProfile("MultiNodes", multiLineNodes)
+            assertTrue("正常多行节点链接应导入成功", multiNode.isSuccess)
+            assertEquals(2, repo.loadProfiles().size)
+        }
 }

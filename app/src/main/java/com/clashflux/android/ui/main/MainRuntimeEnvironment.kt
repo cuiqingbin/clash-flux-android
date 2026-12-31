@@ -27,9 +27,13 @@ interface VpnServiceEnvironment {
     val isVpnRunning: Boolean
 
     fun clearServiceError()
+
     fun ensureTotalTrafficLoaded()
+
     fun startVpn()
+
     fun stopVpn()
+
     fun restartVpn()
 }
 
@@ -38,9 +42,13 @@ interface VpnServiceEnvironment {
  */
 interface CoreControlEnvironment {
     suspend fun initCore()
+
     suspend fun loadCoreConfig(path: String): Boolean
+
     fun lastCoreLoadError(): String? = null
+
     suspend fun applySettingsUpdate(settings: AppSettings): Boolean
+
     suspend fun updateGeoDatabase(): Boolean
 }
 
@@ -49,13 +57,27 @@ interface CoreControlEnvironment {
  */
 interface ProxyControlEnvironment {
     fun getSelectorChoice(groupName: String): String?
-    fun putSelectorChoice(groupName: String, nodeName: String)
-    fun patchNativeSelector(groupName: String, nodeName: String): Boolean
+
+    fun putSelectorChoice(
+        groupName: String,
+        nodeName: String,
+    )
+
+    fun patchNativeSelector(
+        groupName: String,
+        nodeName: String,
+    ): Boolean
 
     suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>?
+
     suspend fun queryNativeGroupNames(): List<String>
+
     suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot?
-    suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean
+
+    suspend fun selectControllerProxy(
+        groupName: String,
+        nodeName: String,
+    ): Boolean
 }
 
 /**
@@ -63,11 +85,19 @@ interface ProxyControlEnvironment {
  */
 interface ProxyDelayEnvironment {
     suspend fun isControllerReachable(): Boolean = false
+
     suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>?
+
     suspend fun testControllerProxyDelay(proxyName: String): MihomoControllerClient.ProxyDelayResult
+
     suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int>
+
     suspend fun measureDirectHttpDelay(): Int
-    suspend fun measureTcpConnectDelay(host: String, port: Int): Int
+
+    suspend fun measureTcpConnectDelay(
+        host: String,
+        port: Int,
+    ): Int
 }
 
 /**
@@ -75,7 +105,9 @@ interface ProxyDelayEnvironment {
  */
 interface ConnectionControlEnvironment {
     suspend fun getLiveConnections(): List<ConnectionItem>?
+
     suspend fun closeControllerConnection(id: String): Boolean
+
     suspend fun closeAllControllerConnections(): Boolean
 }
 
@@ -90,7 +122,10 @@ interface LogStreamEnvironment {
  * 轻量级 UI 反馈提示窄接口。
  */
 interface UiFeedbackEnvironment {
-    suspend fun showToast(message: String, long: Boolean = false)
+    suspend fun showToast(
+        message: String,
+        long: Boolean = false,
+    )
 }
 
 /**
@@ -113,7 +148,7 @@ data class TelemetrySnapshot(
     val currentSpeed: TrafficStats,
     val sessionTraffic: TrafficStats,
     val totalTraffic: TrafficStats,
-    val speedHistory: List<TrafficStats>
+    val speedHistory: List<TrafficStats>,
 )
 
 /**
@@ -136,59 +171,126 @@ interface MainCoordinatorApi {
     val hasPendingVpnRestart: StateFlow<Boolean>
 
     fun setConnectionsMonitoringActive(active: Boolean)
+
     fun setLogsMonitoringActive(active: Boolean)
+
     fun setConnectionsPaused(paused: Boolean)
+
     fun toggleConnectionsPaused()
-    fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null)
+
+    fun setTelemetryPaused(
+        paused: Boolean,
+        snapshot: TelemetrySnapshot? = null,
+    )
+
     fun toggleTelemetryPaused(snapshot: TelemetrySnapshot)
+
     fun startVpnService()
+
     fun stopVpnService()
+
     fun restartVpnIfRunning()
+
     fun cancelConnecting()
 
     fun setProxyMode(mode: ProxyMode)
+
     fun setAllowLan(enabled: Boolean)
+
     fun setIpv6Enabled(enabled: Boolean)
+
     fun setLogLevel(level: String)
+
     fun setStartOnBoot(enabled: Boolean)
+
     fun setBypassLan(enabled: Boolean)
+
     fun setAutoUpdateProfiles(enabled: Boolean)
-    suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int): Result<Unit>
+
+    suspend fun setProxyPorts(
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int,
+    ): Result<Unit>
 
     fun updateGeoDatabase()
 
     fun setPerAppMode(mode: PerAppMode)
+
     fun togglePerAppPackage(packageName: String)
+
     fun setPerAppPackages(packages: Set<String>)
+
     fun setHideSystemApps(hide: Boolean)
+
     fun setThemeMode(mode: ThemeMode)
+
     fun setDynamicColor(enabled: Boolean)
 
-    fun selectNode(groupName: String, nodeName: String)
+    fun selectNode(
+        groupName: String,
+        nodeName: String,
+    )
+
     fun testGroupDelay(groupName: String)
-    fun testNodeDelay(groupName: String, nodeName: String)
+
+    fun testNodeDelay(
+        groupName: String,
+        nodeName: String,
+    )
 
     fun selectProfile(profileId: String)
-    suspend fun addProfile(name: String, url: String): Result<Unit>
-    suspend fun importLocalProfile(name: String, yamlText: String): Result<Unit>
+
+    suspend fun addProfile(
+        name: String,
+        url: String,
+    ): Result<Unit>
+
+    suspend fun importLocalProfile(
+        name: String,
+        yamlText: String,
+    ): Result<Unit>
 
     fun updateProfile(profileId: String)
+
     fun updateAllRemoteProfiles()
-    fun editProfileInfo(profileId: String, name: String, url: String)
+
+    fun editProfileInfo(
+        profileId: String,
+        name: String,
+        url: String,
+    )
 
     fun deleteProfile(profileId: String)
+
     suspend fun hasProfileBackup(profileId: String): Boolean
+
     suspend fun restoreProfileBackup(profileId: String): Boolean
 
     suspend fun loadProfileYaml(profileId: String): String
-    suspend fun saveProfileYaml(profileId: String, content: String): Boolean
+
+    suspend fun saveProfileYaml(
+        profileId: String,
+        content: String,
+    ): Boolean
+
     suspend fun loadProfileRulesData(profileId: String): Pair<List<ClashRule>, List<String>>
-    suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean
+
+    suspend fun saveProfileRules(
+        profileId: String,
+        rules: List<ClashRule>,
+    ): Boolean
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>>
-    suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean
+
+    suspend fun saveProfileProxies(
+        profileId: String,
+        proxies: List<Map<String, Any>>,
+    ): Boolean
 
     fun closeConnection(connectionId: String)
+
     fun closeAllConnections()
+
     fun clearLogs()
 }

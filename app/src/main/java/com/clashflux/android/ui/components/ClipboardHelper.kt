@@ -12,18 +12,21 @@ import android.widget.Toast
 internal const val EXTRA_IS_SENSITIVE_COMPAT = "android.content.extra.IS_SENSITIVE"
 
 @SuppressLint("InlinedApi")
-internal fun sensitiveClipExtraKey(sdkInt: Int = Build.VERSION.SDK_INT): String {
-    return if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+internal fun sensitiveClipExtraKey(sdkInt: Int = Build.VERSION.SDK_INT): String =
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
         ClipDescription.EXTRA_IS_SENSITIVE
     } else {
         EXTRA_IS_SENSITIVE_COMPAT
     }
-}
 
 fun readClipboardText(context: Context): String {
     val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return ""
     if (clip.itemCount <= 0) return ""
-    return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+    return clip
+        .getItemAt(0)
+        .coerceToText(context)
+        ?.toString()
+        .orEmpty()
 }
 
 fun copyToClipboard(
@@ -31,14 +34,15 @@ fun copyToClipboard(
     label: String,
     text: String,
     toastMessage: String? = null,
-    isSensitive: Boolean = false
+    isSensitive: Boolean = false,
 ) {
     val cm = context.getSystemService(ClipboardManager::class.java) ?: return
     val clip = ClipData.newPlainText(label, text)
     if (isSensitive) {
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(sensitiveClipExtraKey(), true)
-        }
+        clip.description.extras =
+            PersistableBundle().apply {
+                putBoolean(sensitiveClipExtraKey(), true)
+            }
     }
     cm.setPrimaryClip(clip)
     if (!toastMessage.isNullOrBlank()) {

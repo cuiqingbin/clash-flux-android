@@ -10,12 +10,6 @@ import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.model.LogEntry
 import com.github.kr328.clash.core.bridge.Bridge
 import com.github.kr328.clash.core.bridge.LogcatInterface
-import java.io.File
-import java.io.InputStream
-import java.net.InetSocketAddress
-import java.time.ZoneId
-import java.util.TimeZone
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -27,6 +21,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.io.InputStream
+import java.net.InetSocketAddress
+import java.time.ZoneId
+import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Mihomo 内核生命周期、配置加载、TUN 控制与 JNI 桥接门面。
@@ -35,11 +35,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [MihomoLogParser]、[MihomoSocketAndTrafficCodec]、[RuntimeConfigBackupManager]。
  */
 object MihomoCoreManager {
-
     internal data class InstalledAppEntry(
         val uid: Int,
         val packageName: String,
-        val sharedUserId: String? = null
+        val sharedUserId: String? = null,
     )
 
     internal data class LoadedConfigFingerprint(
@@ -47,7 +46,7 @@ object MihomoCoreManager {
         val fileLength: Long,
         val lastModified: Long,
         val runtimeSettingsHash: Int,
-        val bypassLan: Boolean
+        val bypassLan: Boolean,
     )
 
     private const val TAG = "MihomoCoreManager"
@@ -69,32 +68,45 @@ object MihomoCoreManager {
     private val logSubscribed = AtomicBoolean(false)
 
     @Volatile private var isInitialized = false
+
     @Volatile private var tunActive = false
+
     @Volatile private var tunSessionToken: Long = INVALID_TUN_SESSION_TOKEN
+
     @Volatile private var coreSuspended = false
+
     @Volatile private var lastLoadedConfigPath: String? = null
+
     @Volatile private var lastLoadedFingerprint: LoadedConfigFingerprint? = null
+
     @Volatile private var cachedCoreVersion: String? = null
+
     @Volatile var lastLoadError: String? = null
         private set
 
-    private val _logEvents = MutableSharedFlow<LogEntry>(
-        replay = 0,
-        extraBufferCapacity = 128,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
+    private val _logEvents =
+        MutableSharedFlow<LogEntry>(
+            replay = 0,
+            extraBufferCapacity = 128,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
     val logEvents = _logEvents.asSharedFlow()
 
-    internal fun computeRuntimeSettingsHash(settings: AppSettings): Int =
-        RuntimeConfigBackupManager.computeRuntimeSettingsHash(settings)
+    internal fun computeRuntimeSettingsHash(settings: AppSettings): Int = RuntimeConfigBackupManager.computeRuntimeSettingsHash(settings)
 
-    internal fun buildConfigFingerprint(configFile: File, settings: AppSettings): LoadedConfigFingerprint =
-        RuntimeConfigBackupManager.buildConfigFingerprint(configFile, settings)
+    internal fun buildConfigFingerprint(
+        configFile: File,
+        settings: AppSettings,
+    ): LoadedConfigFingerprint = RuntimeConfigBackupManager.buildConfigFingerprint(configFile, settings)
 
     internal fun getLastLoadedFingerprintForTesting(): LoadedConfigFingerprint? = lastLoadedFingerprint
+
     internal fun isInitializedForTesting(): Boolean = isInitialized
+
     internal fun isTunActiveForTesting(): Boolean = synchronized(tunLock) { tunActive }
+
     internal fun currentTunSessionTokenForTesting(): Long = synchronized(tunLock) { tunSessionToken }
+
     internal fun isCoreSuspendedForTesting(): Boolean = synchronized(suspendLock) { coreSuspended }
 
     internal fun resetRuntimeStateForTesting() {
@@ -110,20 +122,21 @@ object MihomoCoreManager {
         synchronized(suspendLock) { coreSuspended = false }
     }
 
-    suspend fun initCore(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
-        initCoreInternal(
-            homeDir = File(appContext.filesDir, "clash"),
-            assetVersion = "${BuildConfig.VERSION_CODE}-canonical-geosite",
-            openAsset = { assetName -> appContext.assets.open(assetName) },
-            nativeInit = { home ->
-                Bridge.nativeInit(home = home, versionName = BuildConfig.VERSION_NAME, sdkVersion = Build.VERSION.SDK_INT)
-            },
-            onSyncTimeZone = { syncTimeZone() },
-            onSubscribeLogcat = { subscribeLogcatOnce() },
-            nativeVersion = { Bridge.nativeCoreVersion() }
-        )
-    }
+    suspend fun initCore(context: Context): Boolean =
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            initCoreInternal(
+                homeDir = File(appContext.filesDir, "clash"),
+                assetVersion = "${BuildConfig.VERSION_CODE}-canonical-geosite",
+                openAsset = { assetName -> appContext.assets.open(assetName) },
+                nativeInit = { home ->
+                    Bridge.nativeInit(home = home, versionName = BuildConfig.VERSION_NAME, sdkVersion = Build.VERSION.SDK_INT)
+                },
+                onSyncTimeZone = { syncTimeZone() },
+                onSubscribeLogcat = { subscribeLogcatOnce() },
+                nativeVersion = { Bridge.nativeCoreVersion() },
+            )
+        }
 
     internal suspend fun initCoreInternal(
         homeDir: File,
@@ -132,7 +145,7 @@ object MihomoCoreManager {
         nativeInit: (homePath: String) -> Unit,
         onSyncTimeZone: () -> Unit = {},
         onSubscribeLogcat: () -> Unit = {},
-        nativeVersion: (() -> String)? = null
+        nativeVersion: (() -> String)? = null,
     ): Boolean {
         if (isInitialized) return true
         return coreMutex.withLock {
@@ -180,14 +193,12 @@ object MihomoCoreManager {
 
     internal fun notifyInstalledAppsIfChanged(
         payload: String,
-        notifyNative: (String) -> Unit = { Bridge.nativeNotifyInstalledAppChanged(it) }
+        notifyNative: (String) -> Unit = { Bridge.nativeNotifyInstalledAppChanged(it) },
     ): Boolean = InstalledAppsUidSync.notifyInstalledAppsIfChanged(payload, notifyNative)
 
-    internal fun resetLastNotifiedAppsPayloadForTest() =
-        InstalledAppsUidSync.resetLastNotifiedAppsPayloadForTest()
+    internal fun resetLastNotifiedAppsPayloadForTest() = InstalledAppsUidSync.resetLastNotifiedAppsPayloadForTest()
 
-    internal fun formatInstalledAppsUidList(entries: List<InstalledAppEntry>): String =
-        InstalledAppsUidSync.formatInstalledAppsUidList(entries)
+    internal fun formatInstalledAppsUidList(entries: List<InstalledAppEntry>): String = InstalledAppsUidSync.formatInstalledAppsUidList(entries)
 
     internal fun onNativeLogReceived(message: String) {
         if (_logEvents.subscriptionCount.value == 0) return
@@ -197,9 +208,11 @@ object MihomoCoreManager {
     private fun subscribeLogcatOnce() {
         if (!logSubscribed.compareAndSet(false, true)) return
         try {
-            Bridge.nativeSubscribeLogcat(object : LogcatInterface {
-                override fun received(message: String) = onNativeLogReceived(message)
-            })
+            Bridge.nativeSubscribeLogcat(
+                object : LogcatInterface {
+                    override fun received(message: String) = onNativeLogReceived(message)
+                },
+            )
         } catch (e: Throwable) {
             logSubscribed.set(false)
             Log.w(TAG, "Bridge.nativeSubscribeLogcat failed: ${e.message}")
@@ -209,27 +222,28 @@ object MihomoCoreManager {
     suspend fun loadConfig(
         context: Context,
         configPath: String,
-        forceReload: Boolean = false
-    ): Boolean = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
-        val configFile = File(configPath)
-        if (!configFile.exists() || configFile.length() == 0L) {
-            lastLoadError = "配置文件不存在或为空"
-            return@withContext false
+        forceReload: Boolean = false,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            val configFile = File(configPath)
+            if (!configFile.exists() || configFile.length() == 0L) {
+                lastLoadError = "配置文件不存在或为空"
+                return@withContext false
+            }
+            initCore(appContext)
+            if (!isInitialized) {
+                if (lastLoadError.isNullOrBlank()) lastLoadError = "内核未初始化"
+                return@withContext false
+            }
+            val settings = SettingsRepository.getInstance(appContext).getSnapshot()
+            loadConfigInternal(
+                configFile = configFile,
+                homeDir = File(appContext.filesDir, "clash"),
+                settings = settings,
+                forceReload = forceReload,
+            )
         }
-        initCore(appContext)
-        if (!isInitialized) {
-            if (lastLoadError.isNullOrBlank()) lastLoadError = "内核未初始化"
-            return@withContext false
-        }
-        val settings = SettingsRepository.getInstance(appContext).getSnapshot()
-        loadConfigInternal(
-            configFile = configFile,
-            homeDir = File(appContext.filesDir, "clash"),
-            settings = settings,
-            forceReload = forceReload
-        )
-    }
 
     internal suspend fun loadConfigInternal(
         configFile: File,
@@ -244,7 +258,7 @@ object MihomoCoreManager {
                 deferred.await()
                 true
             } == true
-        }
+        },
     ): Boolean {
         if (!configFile.exists() || configFile.length() == 0L) {
             lastLoadError = "配置文件不存在或为空"
@@ -262,19 +276,24 @@ object MihomoCoreManager {
 
             val backupFile = File(homeDir, "config.yaml.bak")
             val hasBackup = RuntimeConfigBackupManager.createRuntimeBackupFile(targetFile, backupFile)
-            val prepareError = RuntimeConfigBackupManager.prepareAndStageRuntimeConfig(
-                configFile = configFile,
-                targetFile = targetFile,
-                backupFile = backupFile,
-                settings = settings
-            )
+            val prepareError =
+                RuntimeConfigBackupManager.prepareAndStageRuntimeConfig(
+                    configFile = configFile,
+                    targetFile = targetFile,
+                    backupFile = backupFile,
+                    settings = settings,
+                )
             if (prepareError != null) {
                 if (prepareError != "生成的运行时配置为空") lastLoadedFingerprint = null
                 lastLoadError = prepareError
                 return false
             }
 
-            fun rollbackAndFail(errorMessage: String, logMessage: String, error: Throwable? = null): Boolean {
+            fun rollbackAndFail(
+                errorMessage: String,
+                logMessage: String,
+                error: Throwable? = null,
+            ): Boolean {
                 RuntimeConfigBackupManager.restorePreviousConfig(targetFile, backupFile, hasBackup)
                 lastLoadedFingerprint = null
                 lastLoadError = errorMessage
@@ -305,33 +324,40 @@ object MihomoCoreManager {
         }
     }
 
-    suspend fun applySettingsUpdate(context: Context, settings: AppSettings): Boolean = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
-        applySettingsUpdateInternal(
-            settings = settings,
-            ensureCoreInitialized = { initCore(appContext); isInitialized },
-            writeOverride = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
-            patchController = { next ->
-                MihomoControllerClient.patchConfig(
-                    mode = next.proxyMode,
-                    allowLan = next.allowLan,
-                    ipv6 = next.ipv6Enabled,
-                    logLevel = next.logLevel,
-                    mixedPort = next.mixedPort,
-                    port = next.httpPort,
-                    socksPort = next.socksPort
-                )
-            },
-            reloadFallbackConfig = { fallbackPath -> loadConfig(appContext, fallbackPath, forceReload = true) }
-        )
-    }
+    suspend fun applySettingsUpdate(
+        context: Context,
+        settings: AppSettings,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            applySettingsUpdateInternal(
+                settings = settings,
+                ensureCoreInitialized = {
+                    initCore(appContext)
+                    isInitialized
+                },
+                writeOverride = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
+                patchController = { next ->
+                    MihomoControllerClient.patchConfig(
+                        mode = next.proxyMode,
+                        allowLan = next.allowLan,
+                        ipv6 = next.ipv6Enabled,
+                        logLevel = next.logLevel,
+                        mixedPort = next.mixedPort,
+                        port = next.httpPort,
+                        socksPort = next.socksPort,
+                    )
+                },
+                reloadFallbackConfig = { fallbackPath -> loadConfig(appContext, fallbackPath, forceReload = true) },
+            )
+        }
 
     internal suspend fun applySettingsUpdateInternal(
         settings: AppSettings,
         ensureCoreInitialized: suspend () -> Boolean,
         writeOverride: (Int, String) -> Unit = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
         patchController: suspend (AppSettings) -> Boolean,
-        reloadFallbackConfig: suspend (String) -> Boolean
+        reloadFallbackConfig: suspend (String) -> Boolean,
     ): Boolean {
         if (!ensureCoreInitialized()) return false
         val overrideApplied = coreMutex.withLock { applySessionOverrideLocked(settings, writeOverride) }
@@ -343,11 +369,12 @@ object MihomoCoreManager {
             coreMutex.withLock {
                 val current = lastLoadedFingerprint
                 if (current != null) {
-                    lastLoadedFingerprint = if (current.bypassLan == settings.bypassLan) {
-                        current.copy(runtimeSettingsHash = computeRuntimeSettingsHash(settings))
-                    } else {
-                        null
-                    }
+                    lastLoadedFingerprint =
+                        if (current.bypassLan == settings.bypassLan) {
+                            current.copy(runtimeSettingsHash = computeRuntimeSettingsHash(settings))
+                        } else {
+                            null
+                        }
                 }
             }
             return true
@@ -364,16 +391,21 @@ object MihomoCoreManager {
 
     internal fun applySessionOverrideLocked(
         settings: AppSettings,
-        writeOverride: (Int, String) -> Unit = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) }
-    ): Boolean = try {
-        writeOverride(1, MihomoControllerClient.buildOverrideJson(settings))
-        true
-    } catch (e: Throwable) {
-        runCatching { Log.e(TAG, "Bridge.nativeWriteOverride failed: ${e.message}", e) }
-        false
-    }
+        writeOverride: (Int, String) -> Unit = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
+    ): Boolean =
+        try {
+            writeOverride(1, MihomoControllerClient.buildOverrideJson(settings))
+            true
+        } catch (e: Throwable) {
+            runCatching { Log.e(TAG, "Bridge.nativeWriteOverride failed: ${e.message}", e) }
+            false
+        }
 
-    fun startTun(vpnService: VpnService, fd: Int, ipv6Enabled: Boolean): Long {
+    fun startTun(
+        vpnService: VpnService,
+        fd: Int,
+        ipv6Enabled: Boolean,
+    ): Long {
         val tunInterface = MihomoSocketAndTrafficCodec.createTunInterface(vpnService)
         val gateway = if (ipv6Enabled) "${TunNetworkConfig.IPV4_GATEWAY},${TunNetworkConfig.IPV6_GATEWAY}" else TunNetworkConfig.IPV4_GATEWAY
         val portal = if (ipv6Enabled) "${TunNetworkConfig.IPV4_PORTAL},${TunNetworkConfig.IPV6_PORTAL}" else TunNetworkConfig.IPV4_PORTAL
@@ -383,54 +415,56 @@ object MihomoCoreManager {
         }
     }
 
-    internal fun startTunWithToken(nativeStart: () -> Unit): Long = synchronized(tunLock) {
-        try {
-            nativeStart()
-            tunActive = true
-            val nextToken = tunSessionToken + 1L
-            tunSessionToken = nextToken
-            nextToken
-        } catch (e: Throwable) {
-            tunActive = false
-            runCatching { Log.e(TAG, "nativeStartTun failed", e) }
-            INVALID_TUN_SESSION_TOKEN
+    internal fun startTunWithToken(nativeStart: () -> Unit): Long =
+        synchronized(tunLock) {
+            try {
+                nativeStart()
+                tunActive = true
+                val nextToken = tunSessionToken + 1L
+                tunSessionToken = nextToken
+                nextToken
+            } catch (e: Throwable) {
+                tunActive = false
+                runCatching { Log.e(TAG, "nativeStartTun failed", e) }
+                INVALID_TUN_SESSION_TOKEN
+            }
         }
-    }
 
-    fun stopTun(expectedToken: Long? = null): Boolean =
-        stopTunWithToken(expectedToken) { Bridge.nativeStopTun() }
+    fun stopTun(expectedToken: Long? = null): Boolean = stopTunWithToken(expectedToken) { Bridge.nativeStopTun() }
 
     internal fun stopTunWithToken(
         expectedToken: Long? = null,
-        nativeStop: () -> Unit
-    ): Boolean = synchronized(tunLock) {
-        if (!tunActive || (expectedToken != null && expectedToken != tunSessionToken)) return false
-        tunActive = false
-        try {
-            nativeStop()
-        } catch (e: Throwable) {
-            runCatching { Log.w(TAG, "nativeStopTun failed: ${e.message}") }
+        nativeStop: () -> Unit,
+    ): Boolean =
+        synchronized(tunLock) {
+            if (!tunActive || (expectedToken != null && expectedToken != tunSessionToken)) return false
+            tunActive = false
+            try {
+                nativeStop()
+            } catch (e: Throwable) {
+                runCatching { Log.w(TAG, "nativeStopTun failed: ${e.message}") }
+            }
+            true
         }
-        true
-    }
 
     fun suspendCore(suspend: Boolean): Boolean = suspendCoreInternal(suspend = suspend)
 
     internal fun suspendCoreInternal(
         suspend: Boolean,
         initialized: Boolean = isInitialized,
-        nativeSuspend: (Boolean) -> Unit = { Bridge.nativeSuspend(it) }
-    ): Boolean = synchronized(suspendLock) {
-        if (!initialized || coreSuspended == suspend) return false
-        try {
-            nativeSuspend(suspend)
-            coreSuspended = suspend
-            true
-        } catch (e: Throwable) {
-            runCatching { Log.w(TAG, "Bridge.nativeSuspend($suspend) failed: ${e.message}") }
-            false
+        nativeSuspend: (Boolean) -> Unit = { Bridge.nativeSuspend(it) },
+    ): Boolean =
+        synchronized(suspendLock) {
+            if (!initialized || coreSuspended == suspend) return false
+            try {
+                nativeSuspend(suspend)
+                coreSuspended = suspend
+                true
+            } catch (e: Throwable) {
+                runCatching { Log.w(TAG, "Bridge.nativeSuspend($suspend) failed: ${e.message}") }
+                false
+            }
         }
-    }
 
     fun notifyDnsChanged(dnsServers: List<String>) {
         if (!isInitialized) return
@@ -444,14 +478,16 @@ object MihomoCoreManager {
     /**
      * 将策略组选择同步至 Mihomo 内核，统一收敛底层 `Bridge.nativePatchSelector` JNI 调用。
      */
-    fun patchSelector(group: String, name: String): Boolean =
-        patchSelectorInternal(group = group, name = name)
+    fun patchSelector(
+        group: String,
+        name: String,
+    ): Boolean = patchSelectorInternal(group = group, name = name)
 
     internal fun patchSelectorInternal(
         group: String,
         name: String,
         initialized: Boolean = isInitialized,
-        nativePatch: (String, String) -> Boolean = { g, n -> Bridge.nativePatchSelector(g, n) }
+        nativePatch: (String, String) -> Boolean = { g, n -> Bridge.nativePatchSelector(g, n) },
     ): Boolean {
         if (!initialized || group.isBlank() || name.isBlank()) return false
         return synchronized(selectorLock) {
@@ -470,7 +506,7 @@ object MihomoCoreManager {
 
     internal suspend fun getCoreVersionInternal(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        nativeVersion: () -> String = { Bridge.nativeCoreVersion() }
+        nativeVersion: () -> String = { Bridge.nativeCoreVersion() },
     ): String {
         cachedCoreVersion?.let { return it }
         return coreVersionMutex.withLock {
@@ -508,26 +544,42 @@ object MihomoCoreManager {
         }
     }
 
-    fun queryTraffic(): Pair<Long, Long> = try {
-        MihomoSocketAndTrafficCodec.decodePackedTrafficPair(Bridge.nativeQueryTrafficNow())
-    } catch (_: Throwable) {
-        Pair(0L, 0L)
-    }
+    fun queryTraffic(): Pair<Long, Long> =
+        try {
+            MihomoSocketAndTrafficCodec.decodePackedTrafficPair(Bridge.nativeQueryTrafficNow())
+        } catch (_: Throwable) {
+            Pair(0L, 0L)
+        }
 
-    fun queryTotalTraffic(): Pair<Long, Long> = try {
-        MihomoSocketAndTrafficCodec.decodePackedTrafficPair(Bridge.nativeQueryTrafficTotal())
-    } catch (_: Throwable) {
-        Pair(0L, 0L)
-    }
+    fun queryTotalTraffic(): Pair<Long, Long> =
+        try {
+            MihomoSocketAndTrafficCodec.decodePackedTrafficPair(Bridge.nativeQueryTrafficTotal())
+        } catch (_: Throwable) {
+            Pair(0L, 0L)
+        }
 
-    internal fun parseInetSocketAddress(endpoint: String): InetSocketAddress? =
-        MihomoSocketAndTrafficCodec.parseInetSocketAddress(endpoint)
+    internal fun parseInetSocketAddress(endpoint: String): InetSocketAddress? = MihomoSocketAndTrafficCodec.parseInetSocketAddress(endpoint)
+
     internal fun parseLogMessage(raw: String): LogEntry? = MihomoLogParser.parseLogMessage(raw)
-    internal fun formatLogTime(rawTime: String?, fallback: String, zoneId: ZoneId = ZoneId.systemDefault()): String =
-        MihomoLogParser.formatLogTime(rawTime, fallback, zoneId)
+
+    internal fun formatLogTime(
+        rawTime: String?,
+        fallback: String,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String = MihomoLogParser.formatLogTime(rawTime, fallback, zoneId)
+
     internal fun decodeScaledTraffic(v: Long): Long = MihomoSocketAndTrafficCodec.decodeScaledTraffic(v)
-    internal fun syncGeoAssets(homeDir: File, assetVersion: String, openAsset: (String) -> InputStream): Boolean =
-        GeoAssetInstaller.syncGeoAssets(homeDir, assetVersion, openAsset)
-    internal fun copyAssetIfNeeded(assetName: String, destFile: File, overwrite: Boolean = false, openAsset: (String) -> InputStream): Boolean =
-        GeoAssetInstaller.copyAssetIfNeeded(assetName, destFile, overwrite, openAsset)
+
+    internal fun syncGeoAssets(
+        homeDir: File,
+        assetVersion: String,
+        openAsset: (String) -> InputStream,
+    ): Boolean = GeoAssetInstaller.syncGeoAssets(homeDir, assetVersion, openAsset)
+
+    internal fun copyAssetIfNeeded(
+        assetName: String,
+        destFile: File,
+        overwrite: Boolean = false,
+        openAsset: (String) -> InputStream,
+    ): Boolean = GeoAssetInstaller.copyAssetIfNeeded(assetName, destFile, overwrite, openAsset)
 }

@@ -1,13 +1,5 @@
 package com.clashflux.android.core
 
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.IOException
-import java.io.InputStream
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,9 +8,16 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class AtomicFileOpsTest {
-
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
@@ -81,11 +80,12 @@ class AtomicFileOpsTest {
         val dir = tempFolder.newFolder("atomic_empty_guard")
         val target = File(dir, "GeoSite.dat").apply { writeText("valid-existing-data") }
 
-        val copied = AtomicFileOps.copyStreamAtomic(
-            input = ByteArrayInputStream(ByteArray(0)),
-            target = target,
-            requireNonEmpty = true
-        )
+        val copied =
+            AtomicFileOps.copyStreamAtomic(
+                input = ByteArrayInputStream(ByteArray(0)),
+                target = target,
+                requireNonEmpty = true,
+            )
 
         assertFalse("Empty stream must be rejected when requireNonEmpty=true", copied)
         assertEquals("Original target must remain untouched", "valid-existing-data", target.readText())
@@ -97,16 +97,18 @@ class AtomicFileOpsTest {
     fun copyStreamAtomic_cleansUpTempFileWhenInputStreamThrows() {
         val dir = tempFolder.newFolder("atomic_io_error")
         val target = File(dir, "config.yaml").apply { writeText("previous-good-config") }
-        val failingStream = object : InputStream() {
-            private var emitted = false
-            override fun read(): Int {
-                if (!emitted) {
-                    emitted = true
-                    return 'a'.code
+        val failingStream =
+            object : InputStream() {
+                private var emitted = false
+
+                override fun read(): Int {
+                    if (!emitted) {
+                        emitted = true
+                        return 'a'.code
+                    }
+                    throw IOException("simulated read failure")
                 }
-                throw IOException("simulated read failure")
             }
-        }
 
         try {
             AtomicFileOps.copyStreamAtomic(failingStream, target, requireNonEmpty = true)
@@ -145,13 +147,15 @@ class AtomicFileOpsTest {
     fun restorePreviousConfig_preservesBackupFileWhenAtomicCopyFailsAndCleansEmptyBackup() {
         val dir = tempFolder.newFolder("runtime_backup_restore_fail")
         // 将 target 置为非空目录，使 AtomicFileOps.copyFileAtomic 替换目标时必然失败
-        val targetAsNonEmptyDir = File(dir, "config.yaml").apply {
-            assertTrue(mkdirs())
-            File(this, "blocker").writeText("block")
-        }
-        val backup = File(dir, "config.yaml.bak").apply {
-            writeText("port: 7890\nmode: rule\n")
-        }
+        val targetAsNonEmptyDir =
+            File(dir, "config.yaml").apply {
+                assertTrue(mkdirs())
+                File(this, "blocker").writeText("block")
+            }
+        val backup =
+            File(dir, "config.yaml.bak").apply {
+                writeText("port: 7890\nmode: rule\n")
+            }
 
         RuntimeConfigBackupManager.restorePreviousConfig(targetAsNonEmptyDir, backup, hasBackup = true)
 

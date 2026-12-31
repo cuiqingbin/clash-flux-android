@@ -28,33 +28,39 @@ fun AccessibleFilterChip(
     enabled: Boolean = true,
     @DrawableRes unselectedIcon: Int? = null,
     shape: Shape = RoundedCornerShape(8.dp),
-    colors: SelectableChipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-        selectedLabelColor = MaterialTheme.colorScheme.primary,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
-    )
+    colors: SelectableChipColors =
+        FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            selectedLabelColor = MaterialTheme.colorScheme.primary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+        ),
 ) {
-    val leadingIconContent: (@Composable () -> Unit)? = when {
-        selected -> {
-            {
-                Icon(
-                    painter = painterResource(R.drawable.ic_check),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
+    val leadingIconContent: (@Composable () -> Unit)? =
+        when {
+            selected -> {
+                {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            unselectedIcon != null -> {
+                {
+                    Icon(
+                        painter = painterResource(unselectedIcon),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            else -> {
+                null
             }
         }
-        unselectedIcon != null -> {
-            {
-                Icon(
-                    painter = painterResource(unselectedIcon),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        else -> null
-    }
 
     FilterChip(
         selected = selected,
@@ -64,6 +70,6 @@ fun AccessibleFilterChip(
         enabled = enabled,
         leadingIcon = leadingIconContent,
         shape = shape,
-        colors = colors
+        colors = colors,
     )
 }

@@ -7,7 +7,6 @@ import com.clashflux.android.data.ProfileStore
 import com.clashflux.android.data.VpnRouteSnapshot
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.Profile
-import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -20,11 +19,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfileCoordinatorTest {
-
-    private val sampleYaml = """
+    private val sampleYaml =
+        """
         mixed-port: 7892
         proxies:
           - name: NodeA
@@ -54,176 +54,199 @@ class ProfileCoordinatorTest {
           - DOMAIN-SUFFIX,google.com,Proxy
           - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
           - MATCH,Proxy
-    """.trimIndent()
-
-    @Test
-    fun `addProfile and importLocalProfile enforce atomic isAddingProfile guard and reset on completion`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = TestProfileStore(initialYaml = sampleYaml)
-        val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf())
-        val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
-
-        // 1. In-flight addProfile rejects concurrent addProfile and importLocalProfile
-        val remoteGate = CompletableDeferred<Unit>()
-        store.addGate = remoteGate
-        val firstRemote = async { coordinator.addProfile("Remote1", "https://example.com/1.yaml") }
-        runCurrent()
-        assertTrue(coordinator.isAddingProfile.value)
-        assertEquals(1, store.addCalls)
-
-        val concurrentRemote = coordinator.addProfile("Remote2", "https://example.com/2.yaml")
-        val concurrentLocal = coordinator.importLocalProfile("Local1", sampleYaml)
-        assertTrue(concurrentRemote.isFailure)
-        assertTrue(concurrentLocal.isFailure)
-        assertEquals("正在导入配置，请稍候", concurrentRemote.exceptionOrNull()?.message)
-        assertEquals("正在导入配置，请稍候", concurrentLocal.exceptionOrNull()?.message)
-        assertEquals(1, store.addCalls)
-
-        remoteGate.complete(Unit)
-        runCurrent()
-        assertTrue(firstRemote.await().isSuccess)
-        assertFalse(coordinator.isAddingProfile.value)
-
-        // 2. In-flight importLocalProfile rejects concurrent triggers and resets flag even on failure
-        val localGate = CompletableDeferred<Unit>()
-        store.addGate = localGate
-        store.nextAddFailure = IllegalStateException("disk full")
-        val firstLocal = async { coordinator.importLocalProfile("Local2", sampleYaml) }
-        runCurrent()
-        assertTrue(coordinator.isAddingProfile.value)
-        assertEquals(2, store.addCalls)
-
-        val rejectedRemote = coordinator.addProfile("Remote3", "https://example.com/3.yaml")
-        assertTrue(rejectedRemote.isFailure)
-        assertEquals(2, store.addCalls)
-
-        localGate.complete(Unit)
-        runCurrent()
-        assertTrue(firstLocal.await().isFailure)
-        assertFalse(coordinator.isAddingProfile.value)
-    }
-
-    @Test
-    fun `loadProfileYaml returns stored profile yaml text`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
-        val store = TestProfileStore(
-            initialProfiles = listOf(p1),
-            initialYamls = mapOf("p1" to sampleYaml)
-        )
-        val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf("/fake/p1.yaml" to sampleYaml))
-        val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
-
-        assertEquals(sampleYaml, coordinator.loadProfileYaml("p1"))
-        assertEquals("", coordinator.loadProfileYaml("non-existent"))
-    }
-
-    @Test
-    fun `loadProfileRulesData parses rules and merges deduplicated policies from yaml and live proxyGroups`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
-        val store = TestProfileStore(
-            initialProfiles = listOf(p1),
-            initialYamls = mapOf("p1" to sampleYaml)
-        )
-        val extraGroupYaml = """
-            proxies:
-              - name: NodeA
-                type: ss
-                server: 10.0.0.2
-                port: 8388
-                cipher: aes-128-gcm
-                password: pass
-              - name: LiveOnlyNode
-                type: ss
-                server: 10.0.0.9
-                port: 8390
-                cipher: aes-128-gcm
-                password: pass
-            proxy-groups:
-              - name: Proxy
-                type: select
-                proxies:
-                  - NodeA
-                  - LiveOnlyNode
-                  - DIRECT
-              - name: LiveOnlyGroup
-                type: select
-                proxies:
-                  - LiveOnlyNode
-                  - REJECT
         """.trimIndent()
-        val proxyGroups = buildProxyGroupCoordinator(
-            scope = backgroundScope,
-            dispatcher = dispatcher,
-            files = mapOf("/fake/live.yaml" to extraGroupYaml)
-        )
-        proxyGroups.parseProxyGroupsFromYamlPath("/fake/live.yaml", profileId = "p1")
-
-        val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
-        val (rules, policies) = coordinator.loadProfileRulesData("p1")
-
-        assertEquals(3, rules.size)
-        assertEquals("DOMAIN-SUFFIX", rules[0].type)
-        assertEquals("google.com", rules[0].payload)
-        assertEquals("Proxy", rules[0].policy)
-        assertEquals("MATCH", rules[2].type)
-
-        // Policies start with DIRECT & REJECT, include YAML policies + live proxyGroups + member nodes, all deduplicated
-        assertEquals("DIRECT", policies[0])
-        assertEquals("REJECT", policies[1])
-        assertEquals(policies.distinct(), policies)
-        assertTrue(policies.containsAll(listOf("DIRECT", "REJECT", "Proxy", "Streaming", "NodeA", "NodeB", "LiveOnlyGroup", "LiveOnlyNode")))
-    }
 
     @Test
-    fun `loadProfileProxies extracts proxy definitions from yaml`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
-        val store = TestProfileStore(
-            initialProfiles = listOf(p1),
-            initialYamls = mapOf("p1" to sampleYaml)
-        )
-        val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, emptyMap())
-        val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
+    fun `addProfile and importLocalProfile enforce atomic isAddingProfile guard and reset on completion`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestProfileStore(initialYaml = sampleYaml)
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf())
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
 
-        val proxies = coordinator.loadProfileProxies("p1")
-        assertEquals(2, proxies.size)
-        assertEquals("NodeA", proxies[0]["name"])
-        assertEquals("ss", proxies[0]["type"])
-        assertEquals("10.0.0.2", proxies[0]["server"])
-        assertEquals("NodeB", proxies[1]["name"])
-        assertEquals("trojan", proxies[1]["type"])
-        assertEquals(443, proxies[1]["port"])
-    }
+            // 1. In-flight addProfile rejects concurrent addProfile and importLocalProfile
+            val remoteGate = CompletableDeferred<Unit>()
+            store.addGate = remoteGate
+            val firstRemote = async { coordinator.addProfile("Remote1", "https://example.com/1.yaml") }
+            runCurrent()
+            assertTrue(coordinator.isAddingProfile.value)
+            assertEquals(1, store.addCalls)
+
+            val concurrentRemote = coordinator.addProfile("Remote2", "https://example.com/2.yaml")
+            val concurrentLocal = coordinator.importLocalProfile("Local1", sampleYaml)
+            assertTrue(concurrentRemote.isFailure)
+            assertTrue(concurrentLocal.isFailure)
+            assertEquals("正在导入配置，请稍候", concurrentRemote.exceptionOrNull()?.message)
+            assertEquals("正在导入配置，请稍候", concurrentLocal.exceptionOrNull()?.message)
+            assertEquals(1, store.addCalls)
+
+            remoteGate.complete(Unit)
+            runCurrent()
+            assertTrue(firstRemote.await().isSuccess)
+            assertFalse(coordinator.isAddingProfile.value)
+
+            // 2. In-flight importLocalProfile rejects concurrent triggers and resets flag even on failure
+            val localGate = CompletableDeferred<Unit>()
+            store.addGate = localGate
+            store.nextAddFailure = IllegalStateException("disk full")
+            val firstLocal = async { coordinator.importLocalProfile("Local2", sampleYaml) }
+            runCurrent()
+            assertTrue(coordinator.isAddingProfile.value)
+            assertEquals(2, store.addCalls)
+
+            val rejectedRemote = coordinator.addProfile("Remote3", "https://example.com/3.yaml")
+            assertTrue(rejectedRemote.isFailure)
+            assertEquals(2, store.addCalls)
+
+            localGate.complete(Unit)
+            runCurrent()
+            assertTrue(firstLocal.await().isFailure)
+            assertFalse(coordinator.isAddingProfile.value)
+        }
+
+    @Test
+    fun `loadProfileYaml returns stored profile yaml text`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                )
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf("/fake/p1.yaml" to sampleYaml))
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
+
+            assertEquals(sampleYaml, coordinator.loadProfileYaml("p1"))
+            assertEquals("", coordinator.loadProfileYaml("non-existent"))
+        }
+
+    @Test
+    fun `loadProfileRulesData parses rules and merges deduplicated policies from yaml and live proxyGroups`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                )
+            val extraGroupYaml =
+                """
+                proxies:
+                  - name: NodeA
+                    type: ss
+                    server: 10.0.0.2
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: LiveOnlyNode
+                    type: ss
+                    server: 10.0.0.9
+                    port: 8390
+                    cipher: aes-128-gcm
+                    password: pass
+                proxy-groups:
+                  - name: Proxy
+                    type: select
+                    proxies:
+                      - NodeA
+                      - LiveOnlyNode
+                      - DIRECT
+                  - name: LiveOnlyGroup
+                    type: select
+                    proxies:
+                      - LiveOnlyNode
+                      - REJECT
+                """.trimIndent()
+            val proxyGroups =
+                buildProxyGroupCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    files = mapOf("/fake/live.yaml" to extraGroupYaml),
+                )
+            proxyGroups.parseProxyGroupsFromYamlPath("/fake/live.yaml", profileId = "p1")
+
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
+            val (rules, policies) = coordinator.loadProfileRulesData("p1")
+
+            assertEquals(3, rules.size)
+            assertEquals("DOMAIN-SUFFIX", rules[0].type)
+            assertEquals("google.com", rules[0].payload)
+            assertEquals("Proxy", rules[0].policy)
+            assertEquals("MATCH", rules[2].type)
+
+            // Policies start with DIRECT & REJECT, include YAML policies + live proxyGroups + member nodes, all deduplicated
+            assertEquals("DIRECT", policies[0])
+            assertEquals("REJECT", policies[1])
+            assertEquals(policies.distinct(), policies)
+            assertTrue(policies.containsAll(listOf("DIRECT", "REJECT", "Proxy", "Streaming", "NodeA", "NodeB", "LiveOnlyGroup", "LiveOnlyNode")))
+        }
+
+    @Test
+    fun `loadProfileProxies extracts proxy definitions from yaml`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                )
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, emptyMap())
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
+
+            val proxies = coordinator.loadProfileProxies("p1")
+            assertEquals(2, proxies.size)
+            assertEquals("NodeA", proxies[0]["name"])
+            assertEquals("ss", proxies[0]["type"])
+            assertEquals("10.0.0.2", proxies[0]["server"])
+            assertEquals("NodeB", proxies[1]["name"])
+            assertEquals("trojan", proxies[1]["type"])
+            assertEquals(443, proxies[1]["port"])
+        }
 
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         store: TestProfileStore,
-        proxyGroups: ProxyGroupCoordinator
+        proxyGroups: ProxyGroupCoordinator,
     ): ProfileCoordinator {
         val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
-        val coreEnv = object : CoreControlEnvironment {
-            override suspend fun initCore() = Unit
-            override suspend fun loadCoreConfig(path: String): Boolean = true
-            override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
-            override suspend fun updateGeoDatabase(): Boolean = true
-        }
-        val vpnEnv = object : VpnServiceEnvironment {
-            override val serviceState: StateFlow<ConnectionStatus> = serviceState
-            override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = MutableStateFlow(null)
-            override val serviceErrors: StateFlow<String?> = MutableStateFlow(null)
-            override val isVpnRunning: Boolean = false
-            override fun clearServiceError() = Unit
-            override fun ensureTotalTrafficLoaded() = Unit
-            override fun startVpn() = Unit
-            override fun stopVpn() = Unit
-            override fun restartVpn() = Unit
-        }
-        val feedbackEnv = object : UiFeedbackEnvironment {
-            override suspend fun showToast(message: String, long: Boolean) = Unit
-        }
+        val coreEnv =
+            object : CoreControlEnvironment {
+                override suspend fun initCore() = Unit
+
+                override suspend fun loadCoreConfig(path: String): Boolean = true
+
+                override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
+
+                override suspend fun updateGeoDatabase(): Boolean = true
+            }
+        val vpnEnv =
+            object : VpnServiceEnvironment {
+                override val serviceState: StateFlow<ConnectionStatus> = serviceState
+                override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = MutableStateFlow(null)
+                override val serviceErrors: StateFlow<String?> = MutableStateFlow(null)
+                override val isVpnRunning: Boolean = false
+
+                override fun clearServiceError() = Unit
+
+                override fun ensureTotalTrafficLoaded() = Unit
+
+                override fun startVpn() = Unit
+
+                override fun stopVpn() = Unit
+
+                override fun restartVpn() = Unit
+            }
+        val feedbackEnv =
+            object : UiFeedbackEnvironment {
+                override suspend fun showToast(
+                    message: String,
+                    long: Boolean,
+                ) = Unit
+            }
         return ProfileCoordinator(
             scope = scope,
             ioDispatcher = dispatcher,
@@ -235,35 +258,62 @@ class ProfileCoordinatorTest {
             shouldAutoUpdateProfiles = { false },
             onCloseAllConnections = {},
             fileExists = { true },
-            nowMillis = { 0L }
+            nowMillis = { 0L },
         )
     }
 
     private fun buildProxyGroupCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
-        files: Map<String, String>
+        files: Map<String, String>,
     ): ProxyGroupCoordinator {
-        val proxyEnv = object : ProxyControlEnvironment {
-            override fun getSelectorChoice(groupName: String): String? = null
-            override fun putSelectorChoice(groupName: String, nodeName: String) = Unit
-            override fun patchNativeSelector(groupName: String, nodeName: String): Boolean = true
-            override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
-            override suspend fun queryNativeGroupNames(): List<String> = emptyList()
-            override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
-            override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
-        }
-        val delayEnv = object : ProxyDelayEnvironment {
-            override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
-            override suspend fun testControllerProxyDelay(proxyName: String) =
-                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
-            override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
-            override suspend fun measureDirectHttpDelay(): Int = -1
-            override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
-        }
-        val feedbackEnv = object : UiFeedbackEnvironment {
-            override suspend fun showToast(message: String, long: Boolean) = Unit
-        }
+        val proxyEnv =
+            object : ProxyControlEnvironment {
+                override fun getSelectorChoice(groupName: String): String? = null
+
+                override fun putSelectorChoice(
+                    groupName: String,
+                    nodeName: String,
+                ) = Unit
+
+                override fun patchNativeSelector(
+                    groupName: String,
+                    nodeName: String,
+                ): Boolean = true
+
+                override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+
+                override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+
+                override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
+
+                override suspend fun selectControllerProxy(
+                    groupName: String,
+                    nodeName: String,
+                ): Boolean = true
+            }
+        val delayEnv =
+            object : ProxyDelayEnvironment {
+                override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+
+                override suspend fun testControllerProxyDelay(proxyName: String) = MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+
+                override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+
+                override suspend fun measureDirectHttpDelay(): Int = -1
+
+                override suspend fun measureTcpConnectDelay(
+                    host: String,
+                    port: Int,
+                ): Int = -1
+            }
+        val feedbackEnv =
+            object : UiFeedbackEnvironment {
+                override suspend fun showToast(
+                    message: String,
+                    long: Boolean,
+                ) = Unit
+            }
         return ProxyGroupCoordinator(
             scope = scope,
             ioDispatcher = dispatcher,
@@ -272,14 +322,14 @@ class ProfileCoordinatorTest {
             delayEnv = delayEnv,
             feedbackEnv = feedbackEnv,
             fileExists = { it in files },
-            readFileText = { files[it].orEmpty() }
+            readFileText = { files[it].orEmpty() },
         )
     }
 
     private class TestProfileStore(
         initialProfiles: List<Profile> = emptyList(),
         initialYamls: Map<String, String> = emptyMap(),
-        private val initialYaml: String = ""
+        private val initialYaml: String = "",
     ) : ProfileStore {
         private val list = initialProfiles.toMutableList()
         private val yamls = initialYamls.toMutableMap()
@@ -288,10 +338,13 @@ class ProfileCoordinatorTest {
         var nextAddFailure: Throwable? = null
 
         override suspend fun loadProfiles(): List<Profile> = list.toList()
-        override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> =
-            Result.success(list.toList() to list.find { it.id == profileId })
 
-        override suspend fun addProfile(nameInput: String, rawInput: String): Result<Pair<List<Profile>, Profile>> {
+        override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> = Result.success(list.toList() to list.find { it.id == profileId })
+
+        override suspend fun addProfile(
+            nameInput: String,
+            rawInput: String,
+        ): Result<Pair<List<Profile>, Profile>> {
             addCalls++
             addGate?.await()
             nextAddFailure?.let {
@@ -306,15 +359,18 @@ class ProfileCoordinatorTest {
             return Result.success(list.toList() to created)
         }
 
-        override suspend fun importLocalYamlProfile(nameInput: String, yamlText: String): Result<Pair<List<Profile>, Profile>> {
-            return addProfile(nameInput, "")
-        }
+        override suspend fun importLocalYamlProfile(
+            nameInput: String,
+            yamlText: String,
+        ): Result<Pair<List<Profile>, Profile>> = addProfile(nameInput, "")
 
-        override suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>> =
-            Result.failure(UnsupportedOperationException())
+        override suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>> = Result.failure(UnsupportedOperationException())
 
-        override suspend fun editProfileInfo(profileId: String, name: String, url: String): Result<List<Profile>> =
-            Result.success(list.toList())
+        override suspend fun editProfileInfo(
+            profileId: String,
+            name: String,
+            url: String,
+        ): Result<List<Profile>> = Result.success(list.toList())
 
         override suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> {
             list.removeAll { it.id == profileId }
@@ -322,11 +378,14 @@ class ProfileCoordinatorTest {
         }
 
         override suspend fun readProfileYaml(profileId: String): String = yamls[profileId].orEmpty()
-        override suspend fun writeProfileYaml(profileId: String, content: String): Result<Profile?> =
-            Result.success(list.find { it.id == profileId })
+
+        override suspend fun writeProfileYaml(
+            profileId: String,
+            content: String,
+        ): Result<Profile?> = Result.success(list.find { it.id == profileId })
 
         override suspend fun hasProfileBackup(profileId: String): Boolean = false
-        override suspend fun restoreProfileBackup(profileId: String): Result<Profile> =
-            Result.failure(UnsupportedOperationException())
+
+        override suspend fun restoreProfileBackup(profileId: String): Result<Profile> = Result.failure(UnsupportedOperationException())
     }
 }

@@ -38,7 +38,10 @@ import kotlinx.coroutines.withContext
 
 private const val RULE_FILTER_DEBOUNCE_MS = 150L
 
-internal fun filterRules(rules: List<ClashRule>, filterText: String): List<ClashRule> {
+internal fun filterRules(
+    rules: List<ClashRule>,
+    filterText: String,
+): List<ClashRule> {
     if (filterText.isBlank()) return rules
     val query = filterText.trim()
     return rules.filter {
@@ -69,10 +72,15 @@ internal fun sanitizeAdvancedEditorText(rawText: String): String {
 }
 
 internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
-    rules.joinToString("\n") { it.toRuleLine().trim().removePrefix("-").trim() }
+    rules.joinToString("\n") {
+        it
+            .toRuleLine()
+            .trim()
+            .removePrefix("-")
+            .trim()
+    }
 
-internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> =
-    sanitizeAdvancedEditorText(rawText).lineSequence().mapNotNull { ClashRule.fromLine(it) }.toList()
+internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> = sanitizeAdvancedEditorText(rawText).lineSequence().mapNotNull { ClashRule.fromLine(it) }.toList()
 
 @Composable
 fun EditRulesDialog(
@@ -83,7 +91,7 @@ fun EditRulesDialog(
     isSaving: Boolean = false,
     saveError: String? = null,
     onDismiss: () -> Unit,
-    onSave: (List<ClashRule>) -> Unit
+    onSave: (List<ClashRule>) -> Unit,
 ) {
     var rules by remember { mutableStateOf(initialRules) }
     var selectedType by remember { mutableStateOf("DOMAIN-SUFFIX") }
@@ -93,7 +101,7 @@ fun EditRulesDialog(
         mutableStateOf(
             initialSelectedPolicy?.takeIf { availablePolicies.contains(it) }
                 ?: availablePolicies.firstOrNull()
-                ?: "DIRECT"
+                ?: "DIRECT",
         )
     }
     var noResolve by remember { mutableStateOf(false) }
@@ -107,14 +115,15 @@ fun EditRulesDialog(
     val density = LocalDensity.current
     val containerSize = LocalWindowInfo.current.containerSize
     val isWideScreen = with(density) { containerSize.width.toDp() >= 640.dp }
-    val isCompactHeightOrLargeFont = with(density) { containerSize.height.toDp() < 640.dp } ||
-        density.fontScale >= 1.5f
+    val isCompactHeightOrLargeFont =
+        with(density) { containerSize.height.toDp() < 640.dp } ||
+            density.fontScale >= 1.5f
 
     var lastFilteredRulesRef by remember { mutableStateOf(rules) }
     val filteredRules by produceState(
         initialValue = rules,
         key1 = rules,
-        key2 = filterText
+        key2 = filterText,
     ) {
         val rulesChanged = lastFilteredRulesRef !== rules
         lastFilteredRulesRef = rules
@@ -124,9 +133,10 @@ fun EditRulesDialog(
             if (!rulesChanged) {
                 delay(RULE_FILTER_DEBOUNCE_MS)
             }
-            value = withContext(Dispatchers.Default) {
-                filterRules(rules, filterText)
-            }
+            value =
+                withContext(Dispatchers.Default) {
+                    filterRules(rules, filterText)
+                }
         }
     }
 
@@ -137,9 +147,10 @@ fun EditRulesDialog(
                 isProcessingRules = true
                 scope.launch {
                     try {
-                        val finalRules = withContext(Dispatchers.Default) {
-                            parseAdvancedEditorRules(rawTextSnapshot)
-                        }
+                        val finalRules =
+                            withContext(Dispatchers.Default) {
+                                parseAdvancedEditorRules(rawTextSnapshot)
+                            }
                         onSave(finalRules)
                     } finally {
                         isProcessingRules = false
@@ -158,9 +169,10 @@ fun EditRulesDialog(
                 val rulesSnapshot = rules
                 scope.launch {
                     try {
-                        rawTextRules = withContext(Dispatchers.Default) {
-                            formatRulesForAdvancedEditor(rulesSnapshot)
-                        }
+                        rawTextRules =
+                            withContext(Dispatchers.Default) {
+                                formatRulesForAdvancedEditor(rulesSnapshot)
+                            }
                         isAdvancedMode = true
                     } finally {
                         isProcessingRules = false
@@ -171,9 +183,10 @@ fun EditRulesDialog(
                 scope.launch {
                     try {
                         // Parse raw text back into rules list (including intentionally cleared list)
-                        rules = withContext(Dispatchers.Default) {
-                            parseAdvancedEditorRules(rawTextSnapshot)
-                        }
+                        rules =
+                            withContext(Dispatchers.Default) {
+                                parseAdvancedEditorRules(rawTextSnapshot)
+                            }
                         isAdvancedMode = false
                     } finally {
                         isProcessingRules = false
@@ -188,13 +201,14 @@ fun EditRulesDialog(
             payloadError = "请输入规则内容"
         } else {
             payloadError = null
-            val newRule = ClashRule(
-                type = selectedType,
-                payload = if (selectedType == "MATCH") "" else rulePayload.trim(),
-                policy = selectedPolicy,
-                noResolve = noResolve,
-                isCustom = true
-            )
+            val newRule =
+                ClashRule(
+                    type = selectedType,
+                    payload = if (selectedType == "MATCH") "" else rulePayload.trim(),
+                    policy = selectedPolicy,
+                    noResolve = noResolve,
+                    isCustom = true,
+                )
             rules = insertRule(rules, newRule, prepend)
             rulePayload = ""
         }
@@ -214,9 +228,9 @@ fun EditRulesDialog(
             AdvancedModeToggleButton(
                 isAdvancedMode = isAdvancedMode,
                 enabled = !isBusy,
-                onToggle = handleToggleAdvancedMode
+                onToggle = handleToggleAdvancedMode,
             )
-        }
+        },
     ) {
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -224,7 +238,7 @@ fun EditRulesDialog(
             if (isAdvancedMode) {
                 AdvancedRulesEditorSection(
                     rawTextRules = rawTextRules,
-                    onRawTextChange = { rawTextRules = it }
+                    onRawTextChange = { rawTextRules = it },
                 )
             } else {
                 VisualRulesResponsiveLayout(
@@ -255,9 +269,9 @@ fun EditRulesDialog(
                             noResolve = noResolve,
                             onNoResolveChanged = { noResolve = it },
                             onPrependRule = { addRule(true) },
-                            onAppendRule = { addRule(false) }
+                            onAppendRule = { addRule(false) },
                         )
-                    }
+                    },
                 )
             }
         }
@@ -268,22 +282,23 @@ fun EditRulesDialog(
 private fun AdvancedModeToggleButton(
     isAdvancedMode: Boolean,
     enabled: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
 ) {
     Button(
         onClick = onToggle,
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-            contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-        ),
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = if (isAdvancedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (isAdvancedMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(8.dp),
     ) {
         Text(
             text = if (isAdvancedMode) "普通模式" else "高级",
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -291,28 +306,30 @@ private fun AdvancedModeToggleButton(
 @Composable
 private fun AdvancedRulesEditorSection(
     rawTextRules: String,
-    onRawTextChange: (String) -> Unit
+    onRawTextChange: (String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = "高级规则编辑（每行一条规则，格式: 类型,内容,策略[,no-resolve]）",
             fontSize = 12.sp,
             color = ClashFluxTheme.colors.mutedText,
-            modifier = Modifier.padding(bottom = 8.dp)
+            modifier = Modifier.padding(bottom = 8.dp),
         )
         OutlinedTextField(
             value = rawTextRules,
             onValueChange = onRawTextChange,
             label = { Text("高级规则文本") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            textStyle = LocalTextStyle.current.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                lineHeight = 18.sp
-            ),
-            placeholder = { Text("DOMAIN-SUFFIX,google.com,DIRECT\nMATCH,🚀 节点选择") }
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            textStyle =
+                LocalTextStyle.current.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                ),
+            placeholder = { Text("DOMAIN-SUFFIX,google.com,DIRECT\nMATCH,🚀 节点选择") },
         )
     }
 }
@@ -320,14 +337,15 @@ private fun AdvancedRulesEditorSection(
 private fun insertRule(
     rules: List<ClashRule>,
     newRule: ClashRule,
-    prepend: Boolean
-): List<ClashRule> = if (prepend) {
-    listOf(newRule) + rules
-} else {
-    val matchIdx = rules.indexOfLast { it.type.equals("MATCH", ignoreCase = true) }
-    if (matchIdx != -1) {
-        rules.subList(0, matchIdx) + newRule + rules.subList(matchIdx, rules.size)
+    prepend: Boolean,
+): List<ClashRule> =
+    if (prepend) {
+        listOf(newRule) + rules
     } else {
-        rules + newRule
+        val matchIdx = rules.indexOfLast { it.type.equals("MATCH", ignoreCase = true) }
+        if (matchIdx != -1) {
+            rules.subList(0, matchIdx) + newRule + rules.subList(matchIdx, rules.size)
+        } else {
+            rules + newRule
+        }
     }
-}

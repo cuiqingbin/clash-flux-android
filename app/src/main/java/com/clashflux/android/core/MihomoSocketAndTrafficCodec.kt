@@ -12,7 +12,6 @@ import java.net.InetSocketAddress
  * Decodes scaled Mihomo traffic counters and resolves Android socket UIDs from endpoint strings.
  */
 internal object MihomoSocketAndTrafficCodec {
-
     internal fun createTunInterface(vpnService: VpnService): TunInterface {
         val serviceRef = WeakReference(vpnService)
         val connectivityManager = vpnService.applicationContext.getSystemService(ConnectivityManager::class.java)
@@ -21,8 +20,11 @@ internal object MihomoSocketAndTrafficCodec {
                 serviceRef.get()?.protect(fd)
             }
 
-            override fun querySocketUid(protocol: Int, source: String, target: String): Int =
-                resolveSocketUid(connectivityManager, protocol, source, target)
+            override fun querySocketUid(
+                protocol: Int,
+                source: String,
+                target: String,
+            ): Int = resolveSocketUid(connectivityManager, protocol, source, target)
         }
     }
 
@@ -30,7 +32,7 @@ internal object MihomoSocketAndTrafficCodec {
         cm: ConnectivityManager?,
         protocol: Int,
         source: String,
-        target: String
+        target: String,
     ): Int {
         if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
         return try {
@@ -46,20 +48,21 @@ internal object MihomoSocketAndTrafficCodec {
     internal fun parseInetSocketAddress(endpoint: String): InetSocketAddress? {
         val trimmed = endpoint.trim()
         if (trimmed.isEmpty()) return null
-        val (host, portStr) = if (trimmed.startsWith("[")) {
-            val closeIdx = trimmed.indexOf(']')
-            if (closeIdx <= 1) return null
-            if (trimmed.getOrNull(closeIdx + 1) != ':') return null
-            val h = trimmed.substring(1, closeIdx)
-            if (h.isBlank() || !h.contains(':')) return null
-            h to trimmed.substring(closeIdx + 2)
-        } else {
-            val colonIdx = trimmed.lastIndexOf(':')
-            if (colonIdx <= 0) return null
-            val h = trimmed.substring(0, colonIdx)
-            if (h.contains(':') || h.contains('[') || h.contains(']')) return null
-            h to trimmed.substring(colonIdx + 1)
-        }
+        val (host, portStr) =
+            if (trimmed.startsWith("[")) {
+                val closeIdx = trimmed.indexOf(']')
+                if (closeIdx <= 1) return null
+                if (trimmed.getOrNull(closeIdx + 1) != ':') return null
+                val h = trimmed.substring(1, closeIdx)
+                if (h.isBlank() || !h.contains(':')) return null
+                h to trimmed.substring(closeIdx + 2)
+            } else {
+                val colonIdx = trimmed.lastIndexOf(':')
+                if (colonIdx <= 0) return null
+                val h = trimmed.substring(0, colonIdx)
+                if (h.contains(':') || h.contains('[') || h.contains(']')) return null
+                h to trimmed.substring(colonIdx + 1)
+            }
         val port = portStr.toIntOrNull() ?: return null
         if (port !in 0..65535) return null
         val address = NetworkClients.parseIpLiteralOrNull(host) ?: return null

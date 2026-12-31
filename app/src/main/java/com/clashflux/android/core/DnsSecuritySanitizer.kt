@@ -8,28 +8,29 @@ import java.util.Locale
  * 保留网段、混淆数字 IP 及明文 `http://` / `dhcp://` 的非公网 DNS 上游服务器（CWE-918）。
  */
 internal object DnsSecuritySanitizer {
+    private val upstreamListKeys =
+        setOf(
+            "nameserver",
+            "default-nameserver",
+            "fallback",
+            "proxy-server-nameserver",
+            "direct-nameserver",
+        )
 
-    private val upstreamListKeys = setOf(
-        "nameserver",
-        "default-nameserver",
-        "fallback",
-        "proxy-server-nameserver",
-        "direct-nameserver"
-    )
-
-    private val allowedDnsSchemes = setOf(
-        "udp",
-        "tcp",
-        "tls",
-        "https",
-        "h3",
-        "quic"
-    )
+    private val allowedDnsSchemes =
+        setOf(
+            "udp",
+            "tcp",
+            "tls",
+            "https",
+            "h3",
+            "quic",
+        )
 
     internal data class DnsSanitizeResult(
         val sanitizedMap: Map<String, Any>,
         val modified: Boolean,
-        val requiresDefaultFallback: Boolean
+        val requiresDefaultFallback: Boolean,
     )
 
     fun sanitizeDnsMap(dnsMap: Map<*, *>): DnsSanitizeResult {
@@ -150,22 +151,24 @@ internal object DnsSecuritySanitizer {
             }
         }
 
-        val enableValue = out.entries
-            .lastOrNull { it.key.equals("enable", ignoreCase = true) }
-            ?.value
+        val enableValue =
+            out.entries
+                .lastOrNull { it.key.equals("enable", ignoreCase = true) }
+                ?.value
         val dnsExplicitlyDisabled = enableValue == false
         val nameserverValue = out["nameserver"]
-        val hasSafeNameserver = when (nameserverValue) {
-            is List<*> -> nameserverValue.isNotEmpty()
-            is String -> nameserverValue.isNotBlank()
-            else -> false
-        }
+        val hasSafeNameserver =
+            when (nameserverValue) {
+                is List<*> -> nameserverValue.isNotEmpty()
+                is String -> nameserverValue.isNotBlank()
+                else -> false
+            }
         val requiresDefaultFallback = !dnsExplicitlyDisabled && !hasSafeNameserver
 
         return DnsSanitizeResult(
             sanitizedMap = out,
             modified = modified,
-            requiresDefaultFallback = requiresDefaultFallback
+            requiresDefaultFallback = requiresDefaultFallback,
         )
     }
 
@@ -183,20 +186,22 @@ internal object DnsSecuritySanitizer {
         }
         if (base.startsWith("rcode://", ignoreCase = true)) {
             val code = base.substring("rcode://".length).trim()
-            return code.isNotEmpty() && code.all {
-                it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
-            }
+            return code.isNotEmpty() &&
+                code.all {
+                    it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
+                }
         }
 
         val schemeSepIdx = base.indexOf("://")
         if (schemeSepIdx >= 0) {
             val scheme = base.substring(0, schemeSepIdx).lowercase(Locale.ROOT)
             if (scheme !in allowedDnsSchemes) return false
-            val uri = try {
-                URI(base)
-            } catch (_: Exception) {
-                return false
-            }
+            val uri =
+                try {
+                    URI(base)
+                } catch (_: Exception) {
+                    return false
+                }
             if (uri.userInfo != null || uri.rawUserInfo != null) return false
             val host = uri.host ?: return false
             return ProviderSecuritySanitizer.isPublicHost(host)

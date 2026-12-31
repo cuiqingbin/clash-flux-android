@@ -56,21 +56,31 @@
 - **网络与配置**：OkHttp 4 · SnakeYAML · kotlinx.serialization · Jetpack DataStore
 - **内核与桥接**：Mihomo Native Core (`libclash.so` / `libbridge.so`，`com.github.kr328.clash.core.bridge`)，内置 `geoip.metadb` 与 `geosite.dat`
 - **系统支持**：Android 8.0+（`minSdk = 26`，`targetSdk = 36`，当前 ABI 仅打包 `arm64-v8a`）
-- **构建环境**：JDK 21 · Android SDK 36 · Gradle 9.1（AGP 9.0.1）
+- **构建环境**：JDK 21 · Android SDK 36 · Gradle 9.9.4（AGP 9.0.1）
 
 ---
 
 ## 🚀 本地构建与测试
 
 1. 克隆仓库并准备 Android SDK（可通过 `ANDROID_HOME` 或根目录 `local.properties` 配置 `sdk.dir`）与 **JDK 21**（配置 `JAVA_HOME` 或 `JAVA21_HOME` 指向 JDK 21 路径）。
-2. 运行单元测试与 Lint 检查：
+2. 运行与 CI 一致的格式检查、单元测试、AndroidTest 编译与 Lint 检查：
 
 ```bash
 # Windows (PowerShell / CMD)
-.\gradlew.bat testDebugUnitTest lintDebug
+.\gradlew.bat spotlessCheck testDebugUnitTest compileDebugAndroidTestKotlin lintDebug
 
 # Linux / macOS
-./gradlew testDebugUnitTest lintDebug
+./gradlew spotlessCheck testDebugUnitTest compileDebugAndroidTestKotlin lintDebug
+```
+
+如需自动格式化全仓 `.kt` / `.kts` 代码，可运行：
+
+```bash
+# Windows (PowerShell / CMD)
+.\gradlew.bat spotlessApply
+
+# Linux / macOS
+./gradlew spotlessApply
 ```
 
 3. 构建 Release 安装包：
@@ -83,7 +93,7 @@
 ./gradlew assembleRelease
 ```
 
-生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.3-release.apk`。
+默认生成的安装包位于：`app/build/outputs/apk/release/ClashFlux-Android-v1.0.5-release.apk`（版本号默认读取 `app/build.gradle.kts` 中的 `defaultVersionName`，指定 `-PreleaseVersion=<version>` 时输出为 `ClashFlux-Android-v<version>-release.apk`）。
 
 ### 正式签名配置
 

@@ -50,7 +50,7 @@ internal fun shouldStackResponsiveHeader(
     availableWidth: Dp,
     stackThreshold: Dp,
     fontScale: Float,
-    fontScaleStackThreshold: Float
+    fontScaleStackThreshold: Float,
 ): Boolean = availableWidth < stackThreshold || fontScale >= fontScaleStackThreshold
 
 /**
@@ -63,14 +63,14 @@ fun ResponsiveDialogActionBar(
     modifier: Modifier = Modifier,
     horizontalSpacing: Dp = 12.dp,
     verticalSpacing: Dp = 8.dp,
-    content: @Composable FlowRowScope.() -> Unit
+    content: @Composable FlowRowScope.() -> Unit,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(horizontalSpacing, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
         itemVerticalAlignment = Alignment.CenterVertically,
-        content = content
+        content = content,
     )
 }
 
@@ -87,43 +87,47 @@ fun ScrollableDialogShell(
     paneTitle: String? = null,
     contentPadding: PaddingValues = PaddingValues(20.dp),
     bodySpacing: Dp = 12.dp,
-    body: @Composable ColumnScope.() -> Unit
+    body: @Composable ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
-    val maxDialogHeight = with(density) {
-        (LocalWindowInfo.current.containerSize.height * 0.90f).toDp()
-    }
+    val maxDialogHeight =
+        with(density) {
+            (LocalWindowInfo.current.containerSize.height * 0.90f).toDp()
+        }
 
     Surface(
-        modifier = modifier
-            .imePadding()
-            .fillMaxWidth(0.92f)
-            .heightIn(max = maxDialogHeight)
-            .then(
-                if (!paneTitle.isNullOrBlank()) {
-                    Modifier.semantics { this.paneTitle = paneTitle }
-                } else {
-                    Modifier
-                }
-            ),
+        modifier =
+            modifier
+                .imePadding()
+                .fillMaxWidth(0.92f)
+                .heightIn(max = maxDialogHeight)
+                .then(
+                    if (!paneTitle.isNullOrBlank()) {
+                        Modifier.semantics { this.paneTitle = paneTitle }
+                    } else {
+                        Modifier
+                    },
+                ),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp
+        tonalElevation = 6.dp,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding)
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
         ) {
             header()
             Spacer(modifier = Modifier.height(16.dp))
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
-                content = body
+                content = body,
             )
             Spacer(modifier = Modifier.height(20.dp))
             ResponsiveDialogActionBar(content = actions)
@@ -146,23 +150,24 @@ fun ResponsiveChipGroup(
     itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     selectableGroup: Boolean = false,
     groupLabel: String? = null,
-    content: @Composable FlowRowScope.() -> Unit
+    content: @Composable FlowRowScope.() -> Unit,
 ) {
     FlowRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (selectableGroup) Modifier.selectableGroup() else Modifier)
-            .then(
-                if (!groupLabel.isNullOrBlank()) {
-                    Modifier.semantics { contentDescription = groupLabel }
-                } else {
-                    Modifier
-                }
-            ),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(if (selectableGroup) Modifier.selectableGroup() else Modifier)
+                .then(
+                    if (!groupLabel.isNullOrBlank()) {
+                        Modifier.semantics { contentDescription = groupLabel }
+                    } else {
+                        Modifier
+                    },
+                ),
         horizontalArrangement = horizontalArrangement,
         verticalArrangement = verticalArrangement,
         itemVerticalAlignment = itemVerticalAlignment,
-        content = content
+        content = content,
     )
 }
 
@@ -188,7 +193,7 @@ fun ResponsiveHeaderRow(
     stackThreshold: Dp = 300.dp,
     fontScaleStackThreshold: Float = 1.5f,
     shouldStackOverride: Boolean? = null,
-    availableWidth: Dp? = null
+    availableWidth: Dp? = null,
 ) {
     when {
         shouldStackOverride != null -> {
@@ -200,17 +205,19 @@ fun ResponsiveHeaderRow(
                 spacing = spacing,
                 verticalSpacing = verticalSpacing,
                 trailingSpacing = trailingSpacing,
-                verticalAlignment = verticalAlignment
+                verticalAlignment = verticalAlignment,
             )
         }
+
         availableWidth != null -> {
             val fontScale = LocalDensity.current.fontScale
-            val shouldStack = shouldStackResponsiveHeader(
-                availableWidth = availableWidth,
-                stackThreshold = stackThreshold,
-                fontScale = fontScale,
-                fontScaleStackThreshold = fontScaleStackThreshold
-            )
+            val shouldStack =
+                shouldStackResponsiveHeader(
+                    availableWidth = availableWidth,
+                    stackThreshold = stackThreshold,
+                    fontScale = fontScale,
+                    fontScaleStackThreshold = fontScaleStackThreshold,
+                )
             ResponsiveHeaderRowContent(
                 shouldStack = shouldStack,
                 leading = leading,
@@ -219,18 +226,20 @@ fun ResponsiveHeaderRow(
                 spacing = spacing,
                 verticalSpacing = verticalSpacing,
                 trailingSpacing = trailingSpacing,
-                verticalAlignment = verticalAlignment
+                verticalAlignment = verticalAlignment,
             )
         }
+
         else -> {
             val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-                val shouldStack = shouldStackResponsiveHeader(
-                    availableWidth = maxWidth,
-                    stackThreshold = stackThreshold,
-                    fontScale = fontScale,
-                    fontScaleStackThreshold = fontScaleStackThreshold
-                )
+                val shouldStack =
+                    shouldStackResponsiveHeader(
+                        availableWidth = maxWidth,
+                        stackThreshold = stackThreshold,
+                        fontScale = fontScale,
+                        fontScaleStackThreshold = fontScaleStackThreshold,
+                    )
                 ResponsiveHeaderRowContent(
                     shouldStack = shouldStack,
                     leading = leading,
@@ -239,7 +248,7 @@ fun ResponsiveHeaderRow(
                     spacing = spacing,
                     verticalSpacing = verticalSpacing,
                     trailingSpacing = trailingSpacing,
-                    verticalAlignment = verticalAlignment
+                    verticalAlignment = verticalAlignment,
                 )
             }
         }
@@ -256,12 +265,12 @@ private fun ResponsiveHeaderRowContent(
     spacing: Dp = 8.dp,
     verticalSpacing: Dp = 6.dp,
     trailingSpacing: Dp = 0.dp,
-    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
 ) {
     if (shouldStack) {
         Column(
             modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+            verticalArrangement = Arrangement.spacedBy(verticalSpacing),
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 leading()
@@ -271,14 +280,14 @@ private fun ResponsiveHeaderRowContent(
                 horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
                 verticalArrangement = Arrangement.spacedBy(verticalSpacing),
                 itemVerticalAlignment = Alignment.CenterVertically,
-                content = trailing
+                content = trailing,
             )
         }
     } else {
         Row(
             modifier = modifier,
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = verticalAlignment
+            verticalAlignment = verticalAlignment,
         ) {
             Box(modifier = Modifier.weight(1f)) {
                 leading()
@@ -287,7 +296,7 @@ private fun ResponsiveHeaderRowContent(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
                 verticalAlignment = Alignment.CenterVertically,
-                content = trailing
+                content = trailing,
             )
         }
     }
@@ -313,27 +322,28 @@ fun ScrollableActionSheet(
     paneTitle: String? = title,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     contentSpacing: Dp = 8.dp,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(contentPadding)
-                .then(
-                    if (!paneTitle.isNullOrBlank()) {
-                        Modifier.semantics { this.paneTitle = paneTitle }
-                    } else {
-                        Modifier
-                    }
-                ),
-            verticalArrangement = Arrangement.spacedBy(contentSpacing)
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(contentPadding)
+                    .then(
+                        if (!paneTitle.isNullOrBlank()) {
+                            Modifier.semantics { this.paneTitle = paneTitle }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            verticalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {
             if (!title.isNullOrBlank()) {
                 Text(
@@ -343,13 +353,13 @@ fun ScrollableActionSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semanticHeading()
+                    modifier = Modifier.semanticHeading(),
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = subtitleStyle,
-                        color = subtitleColor
+                        color = subtitleColor,
                     )
                 }
                 if (headerBottomSpacing > 0.dp) {
@@ -376,7 +386,7 @@ fun AdaptiveTwoColumnRow(
     verticalSpacing: Dp = 8.dp,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     stackThreshold: Dp = 360.dp,
-    fontScaleStackThreshold: Float = 1.5f
+    fontScaleStackThreshold: Float = 1.5f,
 ) {
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -384,7 +394,7 @@ fun AdaptiveTwoColumnRow(
         if (shouldStack) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing),
             ) {
                 first(Modifier.fillMaxWidth())
                 second(Modifier.fillMaxWidth())
@@ -393,7 +403,7 @@ fun AdaptiveTwoColumnRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-                verticalAlignment = verticalAlignment
+                verticalAlignment = verticalAlignment,
             ) {
                 first(Modifier.weight(firstWeight))
                 second(if (secondWeight != null) Modifier.weight(secondWeight) else Modifier)
@@ -414,13 +424,13 @@ fun ResponsiveKeyValueRow(
     modifier: Modifier = Modifier,
     horizontalSpacing: Dp = 12.dp,
     verticalSpacing: Dp = 4.dp,
-    itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically
+    itemVerticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-        itemVerticalAlignment = itemVerticalAlignment
+        itemVerticalAlignment = itemVerticalAlignment,
     ) {
         Box(modifier = Modifier.padding(end = horizontalSpacing)) {
             label()

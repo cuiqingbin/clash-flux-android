@@ -13,7 +13,7 @@ data class ConnectionMetadata(
     val destinationPort: String = "",
     val process: String = "",
     val processPath: String = "",
-    val uid: Int = 0
+    val uid: Int = 0,
 )
 
 @Serializable
@@ -25,16 +25,19 @@ data class ConnectionItem(
     val start: String = "",
     val rule: String = "",
     val rulePayload: String = "",
-    val chains: List<String> = emptyList()
+    val chains: List<String> = emptyList(),
 )
 
 @Serializable
 data class LogEntry(
-    val id: String = java.util.UUID.randomUUID().toString(),
+    val id: String =
+        java.util.UUID
+            .randomUUID()
+            .toString(),
     val type: String, // info, warning, error, debug
     val payload: String,
     val timeText: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
 )
 
 data class AppInfo(
@@ -42,5 +45,5 @@ data class AppInfo(
     val appName: String,
     val isSystemApp: Boolean = false,
     val normalizedAppName: String = appName.lowercase(),
-    val normalizedPackageName: String = packageName.lowercase()
+    val normalizedPackageName: String = packageName.lowercase(),
 )

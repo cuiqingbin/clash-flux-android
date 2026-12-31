@@ -5,7 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VpnRouteCalculatorTest {
-
     @Test
     fun `ipv4ExcludeRoutesForBypass excludes LAN ranges while preserving TUN DNS subnet`() {
         val excluded = VpnRouteCalculator.ipv4ExcludeRoutesForBypass()

@@ -16,8 +16,10 @@ import java.util.UUID
  * filesystems where atomic move is unsupported), and clean up any leftover temp file in `finally`.
  */
 object AtomicFileOps {
-
-    fun moveAtomicOrReplace(source: File, target: File) {
+    fun moveAtomicOrReplace(
+        source: File,
+        target: File,
+    ) {
         val parent = target.parentFile ?: target.absoluteFile.parentFile
         parent?.mkdirs()
         try {
@@ -25,18 +27,21 @@ object AtomicFileOps {
                 source.toPath(),
                 target.toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
+                StandardCopyOption.ATOMIC_MOVE,
             )
         } catch (_: AtomicMoveNotSupportedException) {
             Files.move(
                 source.toPath(),
                 target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING
+                StandardCopyOption.REPLACE_EXISTING,
             )
         }
     }
 
-    fun writeTextAtomic(target: File, content: String) {
+    fun writeTextAtomic(
+        target: File,
+        content: String,
+    ) {
         val parent = target.parentFile ?: target.absoluteFile.parentFile
         parent?.mkdirs()
         val tmp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
@@ -58,7 +63,7 @@ object AtomicFileOps {
     fun copyStreamAtomic(
         input: InputStream,
         target: File,
-        requireNonEmpty: Boolean = false
+        requireNonEmpty: Boolean = false,
     ): Boolean {
         val parent = target.parentFile ?: target.absoluteFile.parentFile
         parent?.mkdirs()
@@ -85,10 +90,9 @@ object AtomicFileOps {
     fun copyFileAtomic(
         source: File,
         target: File,
-        requireNonEmpty: Boolean = false
-    ): Boolean {
-        return source.inputStream().use { input ->
+        requireNonEmpty: Boolean = false,
+    ): Boolean =
+        source.inputStream().use { input ->
             copyStreamAtomic(input, target, requireNonEmpty = requireNonEmpty)
         }
-    }
 }

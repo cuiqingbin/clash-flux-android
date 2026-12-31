@@ -13,7 +13,7 @@ data class Profile(
     val downloadBytes: Long = 0,
     val totalBytes: Long = 0,
     val expireTimestamp: Long = 0,
-    val isSelected: Boolean = false
+    val isSelected: Boolean = false,
 ) {
     val usedBytes: Long get() = uploadBytes + downloadBytes
     val progress: Float

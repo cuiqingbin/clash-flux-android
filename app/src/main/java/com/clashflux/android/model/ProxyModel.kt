@@ -7,7 +7,7 @@ data class ProxyNode(
     val name: String,
     val type: String,
     val delay: Int? = null,
-    val isTesting: Boolean = false
+    val isTesting: Boolean = false,
 )
 
 @Serializable
@@ -15,5 +15,5 @@ data class ProxyGroup(
     val name: String,
     val type: String,
     val now: String,
-    val all: List<ProxyNode> = emptyList()
+    val all: List<ProxyNode> = emptyList(),
 )

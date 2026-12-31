@@ -30,7 +30,7 @@ fun TrafficProportionBar(
     downloadBytes: Long,
     uploadBytes: Long,
     modifier: Modifier = Modifier,
-    height: Dp = 7.dp
+    height: Dp = 7.dp,
 ) {
     val total = (downloadBytes + uploadBytes).coerceAtLeast(0L)
     val downRatio = if (total > 0L) (downloadBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.5f
@@ -45,13 +45,14 @@ fun TrafficProportionBar(
     val summary = stringResource(R.string.cd_traffic_proportion_summary, downPercent, upPercent)
 
     Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(RoundedCornerShape(50))
-            .semantics {
-                contentDescription = summary
-            }
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(RoundedCornerShape(50))
+                .semantics {
+                    contentDescription = summary
+                },
     ) {
         val dividerWidth = 2.dp.toPx()
         val availableWidth = (size.width - dividerWidth).coerceAtLeast(0f)
@@ -63,14 +64,14 @@ fun TrafficProportionBar(
         drawRect(
             color = downloadColor,
             topLeft = Offset.Zero,
-            size = Size(downWidth, size.height)
+            size = Size(downWidth, size.height),
         )
 
         // High-contrast divider
         drawRect(
             color = dividerColor,
             topLeft = Offset(downWidth, 0f),
-            size = Size(dividerWidth, size.height)
+            size = Size(dividerWidth, size.height),
         )
 
         // Upload segment with diagonal hatch pattern (WCAG 1.4.1 / G111)
@@ -78,13 +79,13 @@ fun TrafficProportionBar(
             drawRect(
                 color = uploadColor,
                 topLeft = Offset(uploadStartX, 0f),
-                size = Size(uploadWidth, size.height)
+                size = Size(uploadWidth, size.height),
             )
             clipRect(
                 left = uploadStartX,
                 top = 0f,
                 right = size.width,
-                bottom = size.height
+                bottom = size.height,
             ) {
                 val step = 5.dp.toPx()
                 val strokeWidth = 1.25.dp.toPx()
@@ -94,7 +95,7 @@ fun TrafficProportionBar(
                         color = hatchColor,
                         start = Offset(x, size.height),
                         end = Offset(x + size.height, 0f),
-                        strokeWidth = strokeWidth
+                        strokeWidth = strokeWidth,
                     )
                     x += step
                 }

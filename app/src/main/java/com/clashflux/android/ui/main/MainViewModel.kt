@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 internal class MainViewModelDelegate(
     private val coordinator: MainCoordinator,
-    autoStart: Boolean = true
+    autoStart: Boolean = true,
 ) : MainCoordinatorApi by coordinator {
     init {
         if (autoStart) {
@@ -30,26 +30,26 @@ internal class MainViewModelDelegate(
 class MainViewModel private constructor(
     application: Application,
     private val coordinatorScope: CoroutineScope,
-    delegate: MainViewModelDelegate
-) : AndroidViewModel(application), MainCoordinatorApi by delegate {
-
+    delegate: MainViewModelDelegate,
+) : AndroidViewModel(application),
+    MainCoordinatorApi by delegate {
     private class RuntimeBundle(
         val scope: CoroutineScope,
-        val delegate: MainViewModelDelegate
+        val delegate: MainViewModelDelegate,
     )
 
     private constructor(
         application: Application,
-        bundle: RuntimeBundle
+        bundle: RuntimeBundle,
     ) : this(
         application = application,
         coordinatorScope = bundle.scope,
-        delegate = bundle.delegate
+        delegate = bundle.delegate,
     )
 
     constructor(application: Application) : this(
         application = application,
-        bundle = createRuntimeBundle(application.applicationContext)
+        bundle = createRuntimeBundle(application.applicationContext),
     )
 
     val currentSpeed = ClashVpnService.currentSpeed
@@ -69,28 +69,31 @@ class MainViewModel private constructor(
 
         private fun createRuntimeBundle(appContext: Context): RuntimeBundle {
             lateinit var scope: CoroutineScope
-            val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-                if (throwable is CancellationException) return@CoroutineExceptionHandler
-                Log.e(TAG, "Uncaught coroutine exception in MainCoordinator", throwable)
-                scope.launch(Dispatchers.Main) {
-                    Toast.makeText(
-                        appContext,
-                        "操作失败: ${throwable.message ?: "未知错误"}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+            val exceptionHandler =
+                CoroutineExceptionHandler { _, throwable ->
+                    if (throwable is CancellationException) return@CoroutineExceptionHandler
+                    Log.e(TAG, "Uncaught coroutine exception in MainCoordinator", throwable)
+                    scope.launch(Dispatchers.Main) {
+                        Toast
+                            .makeText(
+                                appContext,
+                                "操作失败: ${throwable.message ?: "未知错误"}",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    }
                 }
-            }
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
-            val coordinator = MainCoordinator(
-                scope = scope,
-                ioDispatcher = Dispatchers.IO,
-                settingsStore = SettingsRepository.getInstance(appContext),
-                profileStore = ProfileRepository.getInstance(appContext),
-                env = AndroidMainRuntimeEnvironment(appContext)
-            )
+            val coordinator =
+                MainCoordinator(
+                    scope = scope,
+                    ioDispatcher = Dispatchers.IO,
+                    settingsStore = SettingsRepository.getInstance(appContext),
+                    profileStore = ProfileRepository.getInstance(appContext),
+                    env = AndroidMainRuntimeEnvironment(appContext),
+                )
             return RuntimeBundle(
                 scope = scope,
-                delegate = MainViewModelDelegate(coordinator, autoStart = true)
+                delegate = MainViewModelDelegate(coordinator, autoStart = true),
             )
         }
     }

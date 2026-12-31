@@ -1,7 +1,7 @@
 package com.clashflux.android.model
 
-import java.util.UUID
 import kotlinx.serialization.Serializable
+import java.util.UUID
 
 @Serializable
 data class ClashRule(
@@ -10,24 +10,23 @@ data class ClashRule(
     val payload: String = "", // e.g. challenges.cloudflare.com, 192.168.0.0/16, CN, ((DOMAIN,a.com),(NETWORK,tcp))
     val policy: String, // e.g. DIRECT, REJECT, 🚀 节点选择
     val noResolve: Boolean = false,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
 ) {
     fun toRuleLine(): String {
         val customMarker = if (isCustom) " # custom" else ""
-        val ruleExpr = if (type.equals("MATCH", ignoreCase = true)) {
-            "MATCH,$policy"
-        } else {
-            val suffix = if (noResolve) ",no-resolve" else ""
-            "$type,$payload,$policy$suffix"
-        }
+        val ruleExpr =
+            if (type.equals("MATCH", ignoreCase = true)) {
+                "MATCH,$policy"
+            } else {
+                val suffix = if (noResolve) ",no-resolve" else ""
+                "$type,$payload,$policy$suffix"
+            }
         val escaped = ruleExpr.replace("'", "''")
         return "  - '$escaped'$customMarker"
     }
 
     companion object {
-        private fun stripControlChars(s: String): String {
-            return s.filter { it >= ' ' || it == '\t' }
-        }
+        private fun stripControlChars(s: String): String = s.filter { it >= ' ' || it == '\t' }
 
         private fun stripInlineComment(line: String): Pair<String, Boolean> {
             var inSingle = false
@@ -35,8 +34,14 @@ data class ClashRule(
             for (i in line.indices) {
                 val c = line[i]
                 when {
-                    c == '\'' && !inDouble -> inSingle = !inSingle
-                    c == '"' && !inSingle -> inDouble = !inDouble
+                    c == '\'' && !inDouble -> {
+                        inSingle = !inSingle
+                    }
+
+                    c == '"' && !inSingle -> {
+                        inDouble = !inDouble
+                    }
+
                     c == '#' && !inSingle && !inDouble -> {
                         val comment = line.substring(i)
                         return line.substring(0, i) to comment.contains("custom", ignoreCase = true)
@@ -60,7 +65,7 @@ data class ClashRule(
         }
 
         /**
-         * Split on top-level commas only so compound rules like AND,((DOMAIN,a),(NETWORK,tcp)),PROXY keep their payload intact.
+         * Split on top-level commas only so compound rules like AND,((DOMAIN,a), (NETWORK,tcp)),PROXY keep their payload intact.
          */
         private fun splitTopLevelCommas(input: String): List<String> {
             val parts = mutableListOf<String>()
@@ -74,23 +79,30 @@ data class ClashRule(
                         inSingle = !inSingle
                         current.append(c)
                     }
+
                     c == '"' && !inSingle -> {
                         inDouble = !inDouble
                         current.append(c)
                     }
+
                     !inSingle && !inDouble && c == '(' -> {
                         parenDepth++
                         current.append(c)
                     }
+
                     !inSingle && !inDouble && c == ')' -> {
                         if (parenDepth > 0) parenDepth--
                         current.append(c)
                     }
+
                     !inSingle && !inDouble && parenDepth == 0 && c == ',' -> {
                         parts.add(stripControlChars(current.toString()).trim())
                         current.clear()
                     }
-                    else -> current.append(c)
+
+                    else -> {
+                        current.append(c)
+                    }
                 }
             }
             if (current.isNotEmpty()) {
@@ -99,7 +111,10 @@ data class ClashRule(
             return parts.map { unquoteOuter(it) }
         }
 
-        fun fromLine(rawLine: String, generateId: Boolean = true): ClashRule? {
+        fun fromLine(
+            rawLine: String,
+            generateId: Boolean = true,
+        ): ClashRule? {
             val sanitized = stripControlChars(rawLine)
             val (beforeComment, isCustom) = stripInlineComment(sanitized)
             var cleanLine = beforeComment.trim()
@@ -120,7 +135,7 @@ data class ClashRule(
                         type = "MATCH",
                         payload = "",
                         policy = parts[1],
-                        isCustom = isCustom
+                        isCustom = isCustom,
                     )
                 } else if (parts.size >= 3) {
                     val hasNoResolve = parts.drop(3).any { it.equals("no-resolve", ignoreCase = true) }
@@ -130,7 +145,7 @@ data class ClashRule(
                         payload = parts[1],
                         policy = parts[2],
                         noResolve = hasNoResolve,
-                        isCustom = isCustom
+                        isCustom = isCustom,
                     )
                 }
             }

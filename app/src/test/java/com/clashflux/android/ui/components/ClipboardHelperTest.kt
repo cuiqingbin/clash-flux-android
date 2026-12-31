@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ClipboardHelperTest {
-
     @Test
     fun sensitiveClipExtraKey_returnsExpectedKeyAcrossSdkLevels() {
         assertEquals(EXTRA_IS_SENSITIVE_COMPAT, sensitiveClipExtraKey(sdkInt = 26))

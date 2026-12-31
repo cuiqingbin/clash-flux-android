@@ -18,21 +18,22 @@ import androidx.compose.ui.semantics.stateDescription
  */
 fun Modifier.accessibleCardLongPressAction(
     actionLabel: String,
-    onAction: () -> Unit
-): Modifier = this
-    .pointerInput(onAction) {
-        detectTapGestures(
-            onLongPress = { onAction() }
-        )
-    }
-    .semantics {
-        customActions = listOf(
-            CustomAccessibilityAction(label = actionLabel) {
-                onAction()
-                true
-            }
-        )
-    }
+    onAction: () -> Unit,
+): Modifier =
+    this
+        .pointerInput(onAction) {
+            detectTapGestures(
+                onLongPress = { onAction() },
+            )
+        }.semantics {
+            customActions =
+                listOf(
+                    CustomAccessibilityAction(label = actionLabel) {
+                        onAction()
+                        true
+                    },
+                )
+        }
 
 /**
  * Attaches primary click and secondary long-press actions with explicit TalkBack labels,
@@ -47,26 +48,27 @@ fun Modifier.accessibleCardClickAndLongPress(
     onLongClick: () -> Unit,
     role: Role? = Role.Button,
     selected: Boolean? = null,
-    stateDescription: String? = null
-): Modifier = this
-    .combinedClickable(
-        role = role,
-        onClick = onClick,
-        onClickLabel = onClickLabel,
-        onLongClick = onLongClick,
-        onLongClickLabel = onLongClickLabel
-    )
-    .semantics {
-        if (selected != null) {
-            this.selected = selected
-        }
-        if (stateDescription != null) {
-            this.stateDescription = stateDescription
-        }
-        customActions = listOf(
-            CustomAccessibilityAction(label = onLongClickLabel) {
-                onLongClick()
-                true
+    stateDescription: String? = null,
+): Modifier =
+    this
+        .combinedClickable(
+            role = role,
+            onClick = onClick,
+            onClickLabel = onClickLabel,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        ).semantics {
+            if (selected != null) {
+                this.selected = selected
             }
-        )
-    }
+            if (stateDescription != null) {
+                this.stateDescription = stateDescription
+            }
+            customActions =
+                listOf(
+                    CustomAccessibilityAction(label = onLongClickLabel) {
+                        onLongClick()
+                        true
+                    },
+                )
+        }

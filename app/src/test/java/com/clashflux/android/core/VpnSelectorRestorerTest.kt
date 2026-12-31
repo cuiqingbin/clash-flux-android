@@ -1,6 +1,5 @@
 package com.clashflux.android.core
 
-import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,9 +8,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class VpnSelectorRestorerTest {
-
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
@@ -41,8 +40,8 @@ class VpnSelectorRestorerTest {
                 nativePatch = { g, n ->
                     patchedCalls.add(g to n)
                     true
-                }
-            )
+                },
+            ),
         )
         assertTrue(patchedCalls.isEmpty())
 
@@ -55,8 +54,8 @@ class VpnSelectorRestorerTest {
                 nativePatch = { g, n ->
                     patchedCalls.add(g to n)
                     true
-                }
-            )
+                },
+            ),
         )
         assertFalse(
             MihomoCoreManager.patchSelectorInternal(
@@ -66,8 +65,8 @@ class VpnSelectorRestorerTest {
                 nativePatch = { g, n ->
                     patchedCalls.add(g to n)
                     true
-                }
-            )
+                },
+            ),
         )
         assertTrue(patchedCalls.isEmpty())
 
@@ -80,8 +79,8 @@ class VpnSelectorRestorerTest {
                 nativePatch = { g, n ->
                     patchedCalls.add(g to n)
                     true
-                }
-            )
+                },
+            ),
         )
         assertFalse(
             MihomoCoreManager.patchSelectorInternal(
@@ -91,8 +90,8 @@ class VpnSelectorRestorerTest {
                 nativePatch = { g, n ->
                     patchedCalls.add(g to n)
                     false
-                }
-            )
+                },
+            ),
         )
         assertEquals(listOf("Proxy" to "HK-01", "Proxy" to "Missing"), patchedCalls)
 
@@ -102,14 +101,15 @@ class VpnSelectorRestorerTest {
                 group = "Proxy",
                 name = "JP-01",
                 initialized = true,
-                nativePatch = { _, _ -> throw UnsatisfiedLinkError("simulated jni failure") }
-            )
+                nativePatch = { _, _ -> throw UnsatisfiedLinkError("simulated jni failure") },
+            ),
         )
     }
 
     @Test
     fun `restoreSavedSelectors patches manual groups with scoped preference and ignores legacy DIRECT fallback`() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: HK-01
                 type: ss
@@ -143,13 +143,14 @@ class VpnSelectorRestorerTest {
                   - DIRECT
             rules:
               - MATCH,节点选择
-        """.trimIndent()
+            """.trimIndent()
         val configFile = tempFolder.newFile("selectors.yaml").apply { writeText(yaml) }
-        val prefs = mapOf(
-            "profile:p1:节点选择" to "JP-01",
-            // Legacy unscoped DIRECT must be ignored when profileId is present
-            "流媒体" to "DIRECT"
-        )
+        val prefs =
+            mapOf(
+                "profile:p1:节点选择" to "JP-01",
+                // Legacy unscoped DIRECT must be ignored when profileId is present
+                "流媒体" to "DIRECT",
+            )
         val calls = mutableListOf<Pair<String, String>>()
 
         VpnSelectorRestorer.restoreSavedSelectors(
@@ -160,7 +161,7 @@ class VpnSelectorRestorerTest {
             patchSelector = { group, target ->
                 calls.add(group to target)
                 true
-            }
+            },
         )
 
         // Manual groups patched (url-test skipped); 节点选择 uses scoped JP-01, 流媒体 keeps default HK-01
@@ -168,15 +169,16 @@ class VpnSelectorRestorerTest {
             listOf(
                 "节点选择" to "JP-01",
                 "流媒体" to "HK-01",
-                YamlProxyGroupParser.GLOBAL_GROUP_NAME to "JP-01"
+                YamlProxyGroupParser.GLOBAL_GROUP_NAME to "JP-01",
             ),
-            calls
+            calls,
         )
     }
 
     @Test
     fun `restoreSavedSelectors falls back to primary group name when GLOBAL target patch returns false`() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: SG-01
                 type: ss
@@ -191,7 +193,7 @@ class VpnSelectorRestorerTest {
                   - SG-01
             rules:
               - MATCH,节点选择
-        """.trimIndent()
+            """.trimIndent()
         val configFile = tempFolder.newFile("global_fallback.yaml").apply { writeText(yaml) }
         val calls = mutableListOf<Pair<String, String>>()
 
@@ -204,31 +206,33 @@ class VpnSelectorRestorerTest {
                 calls.add(group to target)
                 // Simulate GLOBAL -> SG-01 failing so restorer falls back to GLOBAL -> 节点选择
                 !(group == YamlProxyGroupParser.GLOBAL_GROUP_NAME && target == "SG-01")
-            }
+            },
         )
 
         assertEquals(
             listOf(
                 "节点选择" to "SG-01",
                 YamlProxyGroupParser.GLOBAL_GROUP_NAME to "SG-01",
-                YamlProxyGroupParser.GLOBAL_GROUP_NAME to "节点选择"
+                YamlProxyGroupParser.GLOBAL_GROUP_NAME to "节点选择",
             ),
-            calls
+            calls,
         )
     }
 
     @Test
     fun `restoreSavedSelectors falls back to saved preferences when config has no parseable groups`() {
-        val configFile = tempFolder.newFile("providers_only.yaml").apply {
-            writeText("proxy-providers:\n  airport:\n    type: http\n")
-        }
-        val prefs = linkedMapOf<String, Any>(
-            "profile:p1:Proxy" to "US-01",
-            "profile:p2:Proxy" to "ShouldSkipOtherProfile",
-            "LegacyGroup" to "TW-01",
-            "BlankTarget" to "   ",
-            "NonString" to 123
-        )
+        val configFile =
+            tempFolder.newFile("providers_only.yaml").apply {
+                writeText("proxy-providers:\n  airport:\n    type: http\n")
+            }
+        val prefs =
+            linkedMapOf<String, Any>(
+                "profile:p1:Proxy" to "US-01",
+                "profile:p2:Proxy" to "ShouldSkipOtherProfile",
+                "LegacyGroup" to "TW-01",
+                "BlankTarget" to "   ",
+                "NonString" to 123,
+            )
         val calls = mutableListOf<Pair<String, String>>()
 
         VpnSelectorRestorer.restoreSavedSelectors(
@@ -239,15 +243,15 @@ class VpnSelectorRestorerTest {
             patchSelector = { group, target ->
                 calls.add(group to target)
                 true
-            }
+            },
         )
 
         assertEquals(
             listOf(
                 "Proxy" to "US-01",
-                "LegacyGroup" to "TW-01"
+                "LegacyGroup" to "TW-01",
             ),
-            calls
+            calls,
         )
     }
 
@@ -265,7 +269,7 @@ class VpnSelectorRestorerTest {
             patchSelector = { group, target ->
                 calls.add(group to target)
                 true
-            }
+            },
         )
 
         assertTrue(calls.isEmpty())

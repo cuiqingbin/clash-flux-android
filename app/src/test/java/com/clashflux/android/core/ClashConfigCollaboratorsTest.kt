@@ -13,7 +13,6 @@ import org.junit.Test
  * 针对 [ClashConfigEditor] 拆分出的同包 `internal` 协作对象的纯 JVM 单元测试。
  */
 class ClashConfigCollaboratorsTest {
-
     @Before
     fun setUp() {
         ClashConfigEditor.resetParseCountersForTesting()
@@ -60,21 +59,24 @@ class ClashConfigCollaboratorsTest {
         assertTrue(path.endsWith(".yaml"))
         assertFalse(path.contains(".."))
 
-        val sanitized = ProviderSecuritySanitizer.sanitizeProvidersMap(
-            "proxy-providers",
-            mapOf(
-                "good" to mapOf(
-                    "type" to "http",
-                    "url" to "https://sub.example.com/nodes.yaml",
-                    "path" to "/etc/passwd",
-                    "health-check" to mapOf("enable" to true, "url" to "http://127.0.0.1/check")
+        val sanitized =
+            ProviderSecuritySanitizer.sanitizeProvidersMap(
+                "proxy-providers",
+                mapOf(
+                    "good" to
+                        mapOf(
+                            "type" to "http",
+                            "url" to "https://sub.example.com/nodes.yaml",
+                            "path" to "/etc/passwd",
+                            "health-check" to mapOf("enable" to true, "url" to "http://127.0.0.1/check"),
+                        ),
+                    "badFile" to
+                        mapOf(
+                            "type" to "file",
+                            "path" to "/data/local/tmp/a.yaml",
+                        ),
                 ),
-                "badFile" to mapOf(
-                    "type" to "file",
-                    "path" to "/data/local/tmp/a.yaml"
-                )
             )
-        )
         assertNotNull(sanitized)
         assertEquals(setOf("good"), sanitized!!.keys)
         val goodMap = sanitized["good"] as Map<*, *>
@@ -84,19 +86,21 @@ class ClashConfigCollaboratorsTest {
 
     @Test
     fun mobileDnsSnifferMigrator_detectsLegacyDnsAndStripsListen() {
-        val legacyDns = mapOf(
-            "enable" to true,
-            "enhanced-mode" to "fake-ip",
-            "nameserver" to listOf("https://dns.alidns.com/dns-query", "223.5.5.5")
-        )
+        val legacyDns =
+            mapOf(
+                "enable" to true,
+                "enhanced-mode" to "fake-ip",
+                "nameserver" to listOf("https://dns.alidns.com/dns-query", "223.5.5.5"),
+            )
         assertTrue(MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(legacyDns))
 
-        val customDns = mapOf(
-            "enable" to true,
-            "listen" to "0.0.0.0:1053",
-            "enhanced-mode" to "fake-ip",
-            "nameserver" to listOf("https://dns.quad9.net/dns-query")
-        )
+        val customDns =
+            mapOf(
+                "enable" to true,
+                "listen" to "0.0.0.0:1053",
+                "enhanced-mode" to "fake-ip",
+                "nameserver" to listOf("https://dns.quad9.net/dns-query"),
+            )
         assertFalse(MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(customDns))
         val stripped = MobileDnsSnifferMigrator.stripDnsListen(customDns)
         assertFalse(stripped.containsKey("listen"))
@@ -105,14 +109,15 @@ class ClashConfigCollaboratorsTest {
 
     @Test
     fun clashRulesEditor_deduplicatesGoogleAndInjectsLanRules() {
-        val yaml = """
+        val yaml =
+            """
             mode: rule
             rules:
               - GEOSITE,google,Proxy
               - DOMAIN-SUFFIX,googleapis.com,Proxy
               - DOMAIN-SUFFIX,google.com,Proxy # custom
               - MATCH,Proxy
-        """.trimIndent()
+            """.trimIndent()
 
         val prepared = ClashRulesEditor.prepareRuntimeRules(yaml, bypassLan = true)
         val parsed = ClashRulesEditor.parseRules(prepared, generateIds = false)
@@ -125,7 +130,8 @@ class ClashConfigCollaboratorsTest {
 
     @Test
     fun clashProxyGroupEditor_reconcilesRenamedAndRemovedProxies() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: OldA
                 type: ss
@@ -146,11 +152,12 @@ class ClashConfigCollaboratorsTest {
                   - OldA
                   - OldB
                   - DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val updatedProxies = listOf(
-            mapOf("name" to "NewA", "type" to "ss", "server" to "198.51.100.1", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd")
-        )
+        val updatedProxies =
+            listOf(
+                mapOf("name" to "NewA", "type" to "ss", "server" to "198.51.100.1", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+            )
         val (saved, sections) = ClashProxyGroupEditor.saveProxiesWithSections(yaml, updatedProxies)
         assertEquals(2, sections.size)
         val policies = ClashProxyGroupEditor.extractAvailablePolicies(saved)
@@ -169,10 +176,11 @@ class ClashConfigCollaboratorsTest {
         assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\nrules:\n  - MATCH,DIRECT"))
         assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\nrules:\n- MATCH,DIRECT"))
 
-        val prepared = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
-            rawProfileYaml = "external-controller: 0.0.0.0:9090\nmode: rule\nrules:\n  - MATCH,DIRECT",
-            bypassLan = false
-        )
+        val prepared =
+            MobileRuntimeConfigPreparer.prepareRuntimeYaml(
+                rawProfileYaml = "external-controller: 0.0.0.0:9090\nmode: rule\nrules:\n  - MATCH,DIRECT",
+                bypassLan = false,
+            )
         assertFalse(prepared.contains("external-controller"))
         assertTrue(prepared.contains("allow-lan: false"))
         assertTrue(prepared.contains("dns:"))

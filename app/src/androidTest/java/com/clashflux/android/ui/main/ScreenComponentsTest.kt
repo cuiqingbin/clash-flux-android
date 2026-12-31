@@ -58,7 +58,6 @@ import org.junit.Rule
 import org.junit.Test
 
 class ScreenComponentsTest {
-
     @get:Rule
     val composeTestRule = createComposeRule()
 
@@ -77,7 +76,7 @@ class ScreenComponentsTest {
                     onToggleConnection = { toggleCount++ },
                     onModeSelected = {},
                     onNavigateToProxies = {},
-                    onNavigateToProfiles = {}
+                    onNavigateToProfiles = {},
                 )
             }
         }
@@ -98,15 +97,16 @@ class ScreenComponentsTest {
     fun profilesScreen_addDialogStaysOpenWithErrorOnFailureAndClosesOnSuccess() {
         var shouldFail = true
         var updateAllClicks = 0
-        val profiles = listOf(
-            Profile(
-                id = "p1",
-                name = "Airport",
-                url = "https://example.com/sub",
-                filePath = "/tmp/p1.yaml",
-                isSelected = true
+        val profiles =
+            listOf(
+                Profile(
+                    id = "p1",
+                    name = "Airport",
+                    url = "https://example.com/sub",
+                    filePath = "/tmp/p1.yaml",
+                    isSelected = true,
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -122,7 +122,7 @@ class ScreenComponentsTest {
                         } else {
                             Result.success(Unit)
                         }
-                    }
+                    },
                 )
             }
         }
@@ -132,7 +132,8 @@ class ScreenComponentsTest {
 
         composeTestRule.onNodeWithContentDescription("添加订阅配置").performClick()
         composeTestRule.onNodeWithText("添加订阅配置").assertIsDisplayed()
-        composeTestRule.onNodeWithText("订阅 URL / 节点链接 / Base64 *")
+        composeTestRule
+            .onNodeWithText("订阅 URL / 节点链接 / Base64 *")
             .performTextInput("https://example.com/bad")
 
         composeTestRule.onNodeWithText("添加并导入").performClick()
@@ -149,17 +150,19 @@ class ScreenComponentsTest {
     @Test
     fun proxiesScreen_displaysGroupAndNodeAndHandlesSelection() {
         var selectedPair: Pair<String, String>? = null
-        val groups = listOf(
-            ProxyGroup(
-                name = "Proxy",
-                type = "select",
-                now = "HK-01",
-                all = listOf(
-                    ProxyNode(name = "HK-01", type = "vless", delay = 35),
-                    ProxyNode(name = "JP-02", type = "trojan", delay = 80)
-                )
+        val groups =
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all =
+                        listOf(
+                            ProxyNode(name = "HK-01", type = "vless", delay = 35),
+                            ProxyNode(name = "JP-02", type = "trojan", delay = 80),
+                        ),
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -167,7 +170,7 @@ class ScreenComponentsTest {
                     groups = groups,
                     activeProfileId = "p1",
                     onSelectNode = { g, n -> selectedPair = g to n },
-                    onTestGroupDelay = {}
+                    onTestGroupDelay = {},
                 )
             }
         }
@@ -184,17 +187,19 @@ class ScreenComponentsTest {
     fun proxiesScreen_supportsCollapseExpandSearchSortLongPressAndDelayCallbacks() {
         var testedGroup: String? = null
         var testedNode: Pair<String, String>? = null
-        val groups = listOf(
-            ProxyGroup(
-                name = "Proxy",
-                type = "select",
-                now = "HK-01",
-                all = listOf(
-                    ProxyNode(name = "JP-02", type = "trojan", delay = 80),
-                    ProxyNode(name = "HK-01", type = "vless", delay = 35)
-                )
+        val groups =
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all =
+                        listOf(
+                            ProxyNode(name = "JP-02", type = "trojan", delay = 80),
+                            ProxyNode(name = "HK-01", type = "vless", delay = 35),
+                        ),
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -203,7 +208,7 @@ class ScreenComponentsTest {
                     activeProfileId = "p1",
                     onSelectNode = { _, _ -> },
                     onTestGroupDelay = { testedGroup = it },
-                    onTestNodeDelay = { g, n -> testedNode = g to n }
+                    onTestNodeDelay = { g, n -> testedNode = g to n },
                 )
             }
         }
@@ -248,17 +253,19 @@ class ScreenComponentsTest {
 
     @Test
     fun proxiesScreen_virtualizesLargeNodeListUntilScrolledIntoView() {
-        val largeNodes = (0 until 1_000).map { idx ->
-            ProxyNode(name = "Node-$idx", type = "vless", delay = 20 + (idx % 100))
-        }
-        val groups = listOf(
-            ProxyGroup(
-                name = "MegaGroup",
-                type = "select",
-                now = "Node-0",
-                all = largeNodes
+        val largeNodes =
+            (0 until 1_000).map { idx ->
+                ProxyNode(name = "Node-$idx", type = "vless", delay = 20 + (idx % 100))
+            }
+        val groups =
+            listOf(
+                ProxyGroup(
+                    name = "MegaGroup",
+                    type = "select",
+                    now = "Node-0",
+                    all = largeNodes,
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -266,7 +273,7 @@ class ScreenComponentsTest {
                     groups = groups,
                     activeProfileId = "p1",
                     onSelectNode = { _, _ -> },
-                    onTestGroupDelay = {}
+                    onTestGroupDelay = {},
                 )
             }
         }
@@ -285,13 +292,14 @@ class ScreenComponentsTest {
     fun settingsScreen_displaysPortsOpensDialogAndTriggersGeoUpdate() {
         var geoClicks = 0
         var selectedLogLevel = ""
-        val settings = AppSettings(
-            mixedPort = 9992,
-            httpPort = 9990,
-            socksPort = 9991,
-            autoUpdateProfiles = true,
-            logLevel = "info"
-        )
+        val settings =
+            AppSettings(
+                mixedPort = 9992,
+                httpPort = 9990,
+                socksPort = 9991,
+                autoUpdateProfiles = true,
+                logLevel = "info",
+            )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -299,7 +307,7 @@ class ScreenComponentsTest {
                     settings = settings,
                     onNavigateToPerAppProxy = {},
                     onUpdateGeoDatabase = { geoClicks++ },
-                    onLogLevelChange = { selectedLogLevel = it }
+                    onLogLevelChange = { selectedLogLevel = it },
                 )
             }
         }
@@ -329,7 +337,7 @@ class ScreenComponentsTest {
                     connections = emptyList(),
                     onCloseAll = {},
                     onCloseConnection = {},
-                    logs = emptyList()
+                    logs = emptyList(),
                 )
             }
         }
@@ -349,16 +357,18 @@ class ScreenComponentsTest {
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
-                connectedPulse = rememberHeroPulse(
-                    isConnected = true,
-                    isConnecting = false,
-                    reducedMotion = true
-                )
-                connectingPulse = rememberHeroPulse(
-                    isConnected = false,
-                    isConnecting = true,
-                    reducedMotion = true
-                )
+                connectedPulse =
+                    rememberHeroPulse(
+                        isConnected = true,
+                        isConnecting = false,
+                        reducedMotion = true,
+                    )
+                connectingPulse =
+                    rememberHeroPulse(
+                        isConnected = false,
+                        isConnecting = true,
+                        reducedMotion = true,
+                    )
                 HeroConnectionCard(
                     status = ConnectionStatus.Connected,
                     isConnected = true,
@@ -368,7 +378,7 @@ class ScreenComponentsTest {
                     connectedDurationSeconds = 42L,
                     onToggleConnection = { toggleCount++ },
                     onNavigateToProxies = {},
-                    reducedMotion = true
+                    reducedMotion = true,
                 )
             }
         }
@@ -393,11 +403,12 @@ class ScreenComponentsTest {
         composeTestRule.mainClock.autoAdvance = false
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
-                latestPulse = rememberHeroPulse(
-                    isConnected = true,
-                    isConnecting = false,
-                    reducedMotion = false
-                )
+                latestPulse =
+                    rememberHeroPulse(
+                        isConnected = true,
+                        isConnecting = false,
+                        reducedMotion = false,
+                    )
                 HeroConnectionCard(
                     status = ConnectionStatus.Connected,
                     isConnected = true,
@@ -407,7 +418,7 @@ class ScreenComponentsTest {
                     connectedDurationSeconds = 12L,
                     onToggleConnection = { toggleCount++ },
                     onNavigateToProxies = {},
-                    reducedMotion = false
+                    reducedMotion = false,
                 )
             }
         }
@@ -430,11 +441,12 @@ class ScreenComponentsTest {
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 SideEffect { compositionCount++ }
-                latestPulse = rememberHeroPulse(
-                    isConnected = true,
-                    isConnecting = false,
-                    reducedMotion = false
-                )
+                latestPulse =
+                    rememberHeroPulse(
+                        isConnected = true,
+                        isConnecting = false,
+                        reducedMotion = false,
+                    )
                 HeroConnectionCard(
                     status = ConnectionStatus.Connected,
                     isConnected = true,
@@ -444,7 +456,7 @@ class ScreenComponentsTest {
                     connectedDurationSeconds = 12L,
                     onToggleConnection = {},
                     onNavigateToProxies = {},
-                    reducedMotion = false
+                    reducedMotion = false,
                 )
             }
         }
@@ -473,7 +485,7 @@ class ScreenComponentsTest {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 SegmentedModeSelector(
                     selectedMode = selectedMode,
-                    onModeSelected = { selectedMode = it }
+                    onModeSelected = { selectedMode = it },
                 )
             }
         }
@@ -503,37 +515,42 @@ class ScreenComponentsTest {
                     onToggleConnection = {},
                     onModeSelected = {},
                     onNavigateToProxies = {},
-                    onNavigateToProfiles = {}
+                    onNavigateToProfiles = {},
                 )
             }
         }
 
-        composeTestRule.onNodeWithContentDescription("断开 VPN 连接")
+        composeTestRule
+            .onNodeWithContentDescription("断开 VPN 连接")
             .assertIsToggleable()
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
 
-        composeTestRule.onNodeWithText("代理转发模式")
+        composeTestRule
+            .onNodeWithText("代理转发模式")
             .performScrollTo()
             .assert(isHeading())
-        composeTestRule.onNodeWithText("实时速率与流量监控")
+        composeTestRule
+            .onNodeWithText("实时速率与流量监控")
             .performScrollTo()
             .assert(isHeading())
     }
 
     @Test
     fun proxiesScreen_exposesHeadingToggleSortExpansionSelectionAnd48dpTargets() {
-        val groups = listOf(
-            ProxyGroup(
-                name = "Proxy",
-                type = "select",
-                now = "HK-01",
-                all = listOf(
-                    ProxyNode(name = "HK-01", type = "vless", delay = 35),
-                    ProxyNode(name = "JP-02", type = "trojan", delay = 80)
-                )
+        val groups =
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all =
+                        listOf(
+                            ProxyNode(name = "HK-01", type = "vless", delay = 35),
+                            ProxyNode(name = "JP-02", type = "trojan", delay = 80),
+                        ),
+                ),
             )
-        )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
@@ -541,7 +558,7 @@ class ScreenComponentsTest {
                     groups = groups,
                     activeProfileId = "p1",
                     onSelectNode = { _, _ -> },
-                    onTestGroupDelay = {}
+                    onTestGroupDelay = {},
                 )
             }
         }
@@ -551,43 +568,49 @@ class ScreenComponentsTest {
         }
         composeTestRule.onNodeWithText("代理节点").assert(isHeading())
 
-        composeTestRule.onNodeWithText("按延迟排序")
+        composeTestRule
+            .onNodeWithText("按延迟排序")
             .assertIsNotSelected()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithContentDescription("测试策略组 Proxy 延迟")
+        composeTestRule
+            .onNodeWithContentDescription("测试策略组 Proxy 延迟")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithText("HK-01", useUnmergedTree = false)
+        composeTestRule
+            .onNodeWithText("HK-01", useUnmergedTree = false)
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithText("JP-02", useUnmergedTree = false)
+        composeTestRule
+            .onNodeWithText("JP-02", useUnmergedTree = false)
             .assertIsNotSelected()
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithContentDescription("延迟 35 毫秒")
+        composeTestRule
+            .onNodeWithContentDescription("延迟 35 毫秒")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
 
     @Test
     fun settingsScreen_exposesHeadingsMergedSwitchesAnd48dpRows() {
-        val settings = AppSettings(
-            mixedPort = 7890,
-            httpPort = 7891,
-            socksPort = 7892,
-            startOnBoot = true,
-            logLevel = "info"
-        )
+        val settings =
+            AppSettings(
+                mixedPort = 7890,
+                httpPort = 7891,
+                socksPort = 7892,
+                startOnBoot = true,
+                logLevel = "info",
+            )
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 SettingsScreen(
                     settings = settings,
-                    onNavigateToPerAppProxy = {}
+                    onNavigateToPerAppProxy = {},
                 )
             }
         }
@@ -595,14 +618,16 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithText("系统设置").assert(isHeading())
         composeTestRule.onNodeWithText("移动端特化功能").assert(isHeading())
 
-        composeTestRule.onNodeWithText("开机自启连接")
+        composeTestRule
+            .onNodeWithText("开机自启连接")
             .performScrollTo()
             .assertIsToggleable()
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithText("混合端口 (Mixed Port)")
+        composeTestRule
+            .onNodeWithText("混合端口 (Mixed Port)")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
     }
@@ -615,13 +640,14 @@ class ScreenComponentsTest {
                     initialName = "Test",
                     initialUrl = "https://example.com",
                     onDismiss = {},
-                    onSave = { _, _ -> }
+                    onSave = { _, _ -> },
                 )
             }
         }
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑配置信息")
-        ).assertIsDisplayed()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑配置信息"),
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -632,24 +658,26 @@ class ScreenComponentsTest {
                     profileName = "Test",
                     initialContent = "port: 7890",
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑文件")
-        ).assertIsDisplayed()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑文件"),
+            ).assertIsDisplayed()
     }
 
     @Test
     fun editFileDialog_readOnlyPreviewShowsCloseButtonAndSaveErrorWithoutSaveButton() {
         val largeYaml = "port: 7890\n" + "# ".padEnd(64, 'a') + "\n".repeat(1)
-        val oversizedContent = buildString(260_000) {
-            append(largeYaml)
-            while (length <= 250_500) {
-                append("# padding line for read-only large file preview mode\n")
+        val oversizedContent =
+            buildString(260_000) {
+                append(largeYaml)
+                while (length <= 250_500) {
+                    append("# padding line for read-only large file preview mode\n")
+                }
             }
-        }
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 EditProfileFileDialog(
@@ -657,13 +685,14 @@ class ScreenComponentsTest {
                     initialContent = oversizedContent,
                     saveError = "只读预览错误提示",
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "查看文件（只读预览）")
-        ).assertIsDisplayed()
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "查看文件（只读预览）"),
+            ).assertIsDisplayed()
         composeTestRule.onNodeWithText("关闭").assertIsDisplayed()
         composeTestRule.onNodeWithText("只读预览错误提示").assertIsDisplayed()
         composeTestRule.onNodeWithText("保存").assertDoesNotExist()
@@ -675,21 +704,25 @@ class ScreenComponentsTest {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 EditProxiesDialog(
                     profileName = "Test",
-                    initialProxies = listOf(
-                        mapOf("name" to "HK-01", "type" to "vless", "server" to "1.1.1.1", "port" to 443)
-                    ),
+                    initialProxies =
+                        listOf(
+                            mapOf("name" to "HK-01", "type" to "vless", "server" to "1.1.1.1", "port" to 443),
+                        ),
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑节点")
-        ).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("编辑节点 HK-01")
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑节点"),
+            ).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithContentDescription("编辑节点 HK-01")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
-        composeTestRule.onNodeWithContentDescription("删除节点 HK-01")
+        composeTestRule
+            .onNodeWithContentDescription("删除节点 HK-01")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -700,19 +733,22 @@ class ScreenComponentsTest {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
                 EditRulesDialog(
                     profileName = "Test",
-                    initialRules = listOf(
-                        ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT")
-                    ),
+                    initialRules =
+                        listOf(
+                            ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"),
+                        ),
                     availablePolicies = listOf("DIRECT", "PROXY"),
                     onDismiss = {},
-                    onSave = {}
+                    onSave = {},
                 )
             }
         }
-        composeTestRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑规则")
-        ).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("删除规则 example.com")
+        composeTestRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "编辑规则"),
+            ).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithContentDescription("删除规则 example.com")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -742,7 +778,7 @@ class ScreenComponentsTest {
                     onNavigateToProfiles = {},
                     sessionTrafficFlow = sessionTrafficFlow,
                     totalTrafficFlow = totalTrafficFlow,
-                    connectedDurationSecondsFlow = durationFlow
+                    connectedDurationSecondsFlow = durationFlow,
                 )
             }
         }
@@ -761,23 +797,24 @@ class ScreenComponentsTest {
         assertEquals(
             "Streaming telemetry ticks must not recompose DashboardScreen parent",
             initialParentCompositions,
-            parentCompositions
+            parentCompositions,
         )
     }
 
     @Test
     fun connectionsScreen_streamingOverloadIsolatesParentFromFlowUpdates() {
-        val connectionsFlow = kotlinx.coroutines.flow.MutableStateFlow(
-            listOf(
-                com.clashflux.android.model.ConnectionItem(
-                    id = "c1",
-                    download = 1024L,
-                    upload = 512L,
-                    rule = "MATCH",
-                    chains = listOf("DIRECT")
-                )
+        val connectionsFlow =
+            kotlinx.coroutines.flow.MutableStateFlow(
+                listOf(
+                    com.clashflux.android.model.ConnectionItem(
+                        id = "c1",
+                        download = 1024L,
+                        upload = 512L,
+                        rule = "MATCH",
+                        chains = listOf("DIRECT"),
+                    ),
+                ),
             )
-        )
         val logsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.clashflux.android.model.LogEntry>>(emptyList())
         var parentCompositions = 0
 
@@ -788,31 +825,34 @@ class ScreenComponentsTest {
                     connectionsFlow = connectionsFlow,
                     logsFlow = logsFlow,
                     onCloseAll = {},
-                    onCloseConnection = {}
+                    onCloseConnection = {},
                 )
             }
         }
         composeTestRule.waitForIdle()
         val initialParentCompositions = parentCompositions
 
-        connectionsFlow.value = listOf(
-            com.clashflux.android.model.ConnectionItem(
-                id = "c1",
-                download = 4096L,
-                upload = 2048L,
-                rule = "MATCH",
-                chains = listOf("DIRECT")
+        connectionsFlow.value =
+            listOf(
+                com.clashflux.android.model.ConnectionItem(
+                    id = "c1",
+                    download = 4096L,
+                    upload = 2048L,
+                    rule = "MATCH",
+                    chains = listOf("DIRECT"),
+                ),
             )
-        )
-        logsFlow.value = listOf(
-            com.clashflux.android.model.LogEntry(type = "INFO", payload = "test-log", timeText = "12:00:00")
-        )
+        logsFlow.value =
+            listOf(
+                com.clashflux.android.model
+                    .LogEntry(type = "INFO", payload = "test-log", timeText = "12:00:00"),
+            )
         composeTestRule.waitForIdle()
 
         assertEquals(
             "Streaming connections/logs updates must not recompose ConnectionsScreen parent",
             initialParentCompositions,
-            parentCompositions
+            parentCompositions,
         )
     }
 }

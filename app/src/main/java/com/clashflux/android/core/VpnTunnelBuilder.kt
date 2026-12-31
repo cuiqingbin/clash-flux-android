@@ -18,21 +18,44 @@ import java.net.InetAddress
 
 internal interface VpnBuilderAdapter {
     fun setSession(session: String)
+
     fun setBlocking(blocking: Boolean)
+
     fun setMtu(mtu: Int)
-    fun addAddress(address: String, prefixLength: Int)
+
+    fun addAddress(
+        address: String,
+        prefixLength: Int,
+    )
+
     fun addDnsServer(address: String)
+
     fun allowBypass()
+
     fun setMetered(isMetered: Boolean)
-    fun addRoute(address: String, prefixLength: Int)
-    fun addRoute(address: InetAddress, prefixLength: Int)
-    fun excludeRoute(address: InetAddress, prefixLength: Int)
+
+    fun addRoute(
+        address: String,
+        prefixLength: Int,
+    )
+
+    fun addRoute(
+        address: InetAddress,
+        prefixLength: Int,
+    )
+
+    fun excludeRoute(
+        address: InetAddress,
+        prefixLength: Int,
+    )
+
     fun addDisallowedApplication(packageName: String)
+
     fun addAllowedApplication(packageName: String)
 }
 
 private class AndroidVpnBuilderAdapter(
-    private val builder: VpnService.Builder
+    private val builder: VpnService.Builder,
 ) : VpnBuilderAdapter {
     override fun setSession(session: String) {
         builder.setSession(session)
@@ -46,7 +69,10 @@ private class AndroidVpnBuilderAdapter(
         builder.setMtu(mtu)
     }
 
-    override fun addAddress(address: String, prefixLength: Int) {
+    override fun addAddress(
+        address: String,
+        prefixLength: Int,
+    ) {
         builder.addAddress(address, prefixLength)
     }
 
@@ -64,15 +90,24 @@ private class AndroidVpnBuilderAdapter(
         }
     }
 
-    override fun addRoute(address: String, prefixLength: Int) {
+    override fun addRoute(
+        address: String,
+        prefixLength: Int,
+    ) {
         builder.addRoute(address, prefixLength)
     }
 
-    override fun addRoute(address: InetAddress, prefixLength: Int) {
+    override fun addRoute(
+        address: InetAddress,
+        prefixLength: Int,
+    ) {
         builder.addRoute(address, prefixLength)
     }
 
-    override fun excludeRoute(address: InetAddress, prefixLength: Int) {
+    override fun excludeRoute(
+        address: InetAddress,
+        prefixLength: Int,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             builder.excludeRoute(IpPrefix(address, prefixLength))
         }
@@ -91,18 +126,17 @@ private class AndroidVpnBuilderAdapter(
  * TUN 隧道路由与分应用规则构建器，负责根据 [AppSettings] 装配 [VpnService.Builder]。
  */
 internal object VpnTunnelBuilder {
-
     private const val TAG = "ClashVpnService"
 
     fun configureBuilder(
         builder: VpnService.Builder,
         packageName: String,
-        settings: AppSettings
+        settings: AppSettings,
     ): VpnService.Builder {
         configureBuilder(
             builder = AndroidVpnBuilderAdapter(builder),
             packageName = packageName,
-            settings = settings
+            settings = settings,
         )
         return builder
     }
@@ -112,7 +146,7 @@ internal object VpnTunnelBuilder {
         packageName: String,
         settings: AppSettings,
         sdkInt: Int = Build.VERSION.SDK_INT,
-        logWarning: (String) -> Unit = { message -> Log.w(TAG, message) }
+        logWarning: (String) -> Unit = { message -> Log.w(TAG, message) },
     ) {
         builder.setSession("ClashFlux")
         builder.setBlocking(false)
@@ -174,17 +208,18 @@ internal object VpnTunnelBuilder {
     private fun applyPerAppProxyRules(
         builder: VpnBuilderAdapter,
         packageName: String,
-        settings: AppSettings
+        settings: AppSettings,
     ) {
-        val plan = resolvePerAppProxyPlan(
-            mode = settings.perAppMode,
-            selectedPackages = settings.perAppPackages,
-            selfPackageName = packageName
-        )
+        val plan =
+            resolvePerAppProxyPlan(
+                mode = settings.perAppMode,
+                selectedPackages = settings.perAppPackages,
+                selfPackageName = packageName,
+            )
         applyPerAppProxyPlan(
             plan = plan,
             addDisallowed = { pkg -> runCatching { builder.addDisallowedApplication(pkg) }.isSuccess },
-            addAllowed = { pkg -> runCatching { builder.addAllowedApplication(pkg) }.isSuccess }
+            addAllowed = { pkg -> runCatching { builder.addAllowedApplication(pkg) }.isSuccess },
         )
     }
 }
@@ -193,42 +228,53 @@ internal object VpnTunnelBuilder {
  * VPN 前台服务通知渠道与通知构造辅助组件。
  */
 internal object VpnNotificationHelper {
-
     fun createNotificationChannel(context: Context) {
-        val channel = NotificationChannel(
-            ClashVpnService.CHANNEL_ID,
-            "ClashFlux VPN 服务",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "显示当前代理连接状态与流量"
-        }
+        val channel =
+            NotificationChannel(
+                ClashVpnService.CHANNEL_ID,
+                "ClashFlux VPN 服务",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "显示当前代理连接状态与流量"
+            }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
     }
 
-    fun updateForegroundNotification(context: Context, title: String, content: String) {
+    fun updateForegroundNotification(
+        context: Context,
+        title: String,
+        content: String,
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         runCatching {
             manager.notify(ClashVpnService.NOTIFICATION_ID, buildNotification(context, title, content))
         }
     }
 
-    fun buildNotification(context: Context, title: String, content: String): Notification {
-        val openAppIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+    fun buildNotification(
+        context: Context,
+        title: String,
+        content: String,
+    ): Notification {
+        val openAppIntent =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
 
-        val stopIntent = PendingIntent.getService(
-            context,
-            1,
-            Intent(context, ClashVpnService::class.java).apply { action = ClashVpnService.ACTION_STOP },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val stopIntent =
+            PendingIntent.getService(
+                context,
+                1,
+                Intent(context, ClashVpnService::class.java).apply { action = ClashVpnService.ACTION_STOP },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
 
-        return NotificationCompat.Builder(context, ClashVpnService.CHANNEL_ID)
+        return NotificationCompat
+            .Builder(context, ClashVpnService.CHANNEL_ID)
             .setContentTitle("ClashFlux: $title")
             .setContentText(content)
             .setSmallIcon(R.drawable.ic_qs_tile)

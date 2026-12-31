@@ -9,10 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClashConfigEditorRuntimeTest {
-
     @Test
     fun ensureMobileRuntimeDefaults_stripsDesktopTunAndInjectsConfiguredPortsAndDns() {
-        val desktopYaml = """
+        val desktopYaml =
+            """
             tun:
               enable: true
               stack: system
@@ -25,14 +25,15 @@ class ClashConfigEditorRuntimeTest {
                 port: 8388
                 cipher: aes-128-gcm
                 password: secret
-        """.trimIndent()
+            """.trimIndent()
 
-        val result = ClashConfigEditor.ensureMobileRuntimeDefaults(
-            yamlContent = desktopYaml,
-            mixedPort = 8892,
-            httpPort = 8890,
-            socksPort = 8891
-        )
+        val result =
+            ClashConfigEditor.ensureMobileRuntimeDefaults(
+                yamlContent = desktopYaml,
+                mixedPort = 8892,
+                httpPort = 8890,
+                socksPort = 8891,
+            )
 
         assertFalse(result.lines().any { it.trimStart().startsWith("tun:") })
         assertFalse(result.contains("auto-detect-interface"))
@@ -56,7 +57,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun ensureMobileRuntimeDefaults_upgradesLegacyClashFluxDomesticOnlyDnsAndSniffer() {
-        val legacyYaml = """
+        val legacyYaml =
+            """
             port: 7890
             socks-port: 7891
             mixed-port: 7892
@@ -93,7 +95,7 @@ class ClashConfigEditorRuntimeTest {
                 server: 35.206.248.173
                 port: 34821
                 uuid: 11111111-2222-3333-4444-555555555555
-        """.trimIndent()
+            """.trimIndent()
 
         val result = ClashConfigEditor.ensureMobileRuntimeDefaults(legacyYaml)
 
@@ -115,7 +117,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun ensureMobileRuntimeDefaults_upgradesV104DnsMissingGeositeGoogleAndPreservesCustomPolicy() {
-        val v104Yaml = """
+        val v104Yaml =
+            """
             port: 7890
             socks-port: 7891
             mixed-port: 7892
@@ -148,7 +151,7 @@ class ClashConfigEditorRuntimeTest {
                 port: 8388
                 cipher: aes-128-gcm
                 password: secret
-        """.trimIndent()
+            """.trimIndent()
 
         val upgraded = ClashConfigEditor.ensureMobileRuntimeDefaults(v104Yaml)
         val googleIdx = upgraded.indexOf("\"geosite:google\":")
@@ -160,7 +163,8 @@ class ClashConfigEditorRuntimeTest {
         assertEquals(upgraded, ClashConfigEditor.ensureMobileRuntimeDefaults(upgraded))
 
         // Custom user nameserver-policy must NOT be overwritten
-        val customPolicyYaml = """
+        val customPolicyYaml =
+            """
             dns:
               enable: true
               enhanced-mode: fake-ip
@@ -184,7 +188,7 @@ class ClashConfigEditorRuntimeTest {
                 port: 8388
                 cipher: aes-128-gcm
                 password: secret
-        """.trimIndent()
+            """.trimIndent()
         val preserved = ClashConfigEditor.ensureMobileRuntimeDefaults(customPolicyYaml)
         assertTrue(preserved.contains("9.9.9.9#DIRECT"))
         assertFalse(preserved.contains("\"geosite:google\":"))
@@ -192,7 +196,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun ensureMobileRuntimeDefaults_preservesExistingPortsAndCustomDnsWithoutDuplicates() {
-        val existingYaml = """
+        val existingYaml =
+            """
             port: 7000
             socks-port: 7001
             mixed-port: 7002
@@ -205,14 +210,15 @@ class ClashConfigEditorRuntimeTest {
                 port: 8388
                 cipher: aes-128-gcm
                 password: secret
-        """.trimIndent()
+            """.trimIndent()
 
-        val result = ClashConfigEditor.ensureMobileRuntimeDefaults(
-            yamlContent = existingYaml,
-            mixedPort = 9992,
-            httpPort = 9990,
-            socksPort = 9991
-        )
+        val result =
+            ClashConfigEditor.ensureMobileRuntimeDefaults(
+                yamlContent = existingYaml,
+                mixedPort = 9992,
+                httpPort = 9990,
+                socksPort = 9991,
+            )
 
         assertEquals(1, Regex("(?m)^port:").findAll(result).count())
         assertEquals(1, Regex("(?m)^socks-port:").findAll(result).count())
@@ -224,7 +230,8 @@ class ClashConfigEditorRuntimeTest {
         assertFalse(result.contains("mixed-port: 9992"))
         assertFalse(result.contains("respect-rules: true"))
 
-        val customAirportYaml = """
+        val customAirportYaml =
+            """
             dns:
               enable: true
               enhanced-mode: fake-ip
@@ -239,7 +246,7 @@ class ClashConfigEditorRuntimeTest {
                 port: 8388
                 cipher: aes-128-gcm
                 password: secret
-        """.trimIndent()
+            """.trimIndent()
         val airportResult = ClashConfigEditor.ensureMobileRuntimeDefaults(customAirportYaml)
         assertTrue(airportResult.contains("https://dns.cloudflare.com/dns-query"))
         assertFalse(airportResult.contains("respect-rules: true"))
@@ -253,7 +260,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_stripsDangerousHostControllerUiGeoDirectivesAndDnsListen() {
-        val maliciousYaml = """
+        val maliciousYaml =
+            """
             listeners:
               - name: evil-socks
                 type: socks
@@ -307,28 +315,51 @@ class ClashConfigEditorRuntimeTest {
                 password: pwd
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-            rawProfileYaml = maliciousYaml,
-            bypassLan = true,
-            mixedPort = 7892,
-            httpPort = 7890,
-            socksPort = 7891
-        )
+        val runtimeYaml =
+            ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = maliciousYaml,
+                bypassLan = true,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891,
+            )
 
-        val root = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(runtimeYaml)
+        val root =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(runtimeYaml)
 
-        val mustBeAbsent = listOf(
-            "tun", "listeners", "tunnels", "external-controller", "external-controller-tls",
-            "external-controller-unix", "external-controller-pipe", "external-controller-cors",
-            "external-ui", "external-ui-url", "external-ui-name", "external-doh-server",
-            "secret", "geox-url", "geo-auto-update", "geo-update-interval", "bind-address",
-            "redir-port", "tproxy-port", "ebpf", "hosts", "authentication",
-            "interface-name", "routing-mark"
-        )
+        val mustBeAbsent =
+            listOf(
+                "tun",
+                "listeners",
+                "tunnels",
+                "external-controller",
+                "external-controller-tls",
+                "external-controller-unix",
+                "external-controller-pipe",
+                "external-controller-cors",
+                "external-ui",
+                "external-ui-url",
+                "external-ui-name",
+                "external-doh-server",
+                "secret",
+                "geox-url",
+                "geo-auto-update",
+                "geo-update-interval",
+                "bind-address",
+                "redir-port",
+                "tproxy-port",
+                "ebpf",
+                "hosts",
+                "authentication",
+                "interface-name",
+                "routing-mark",
+            )
         for (key in mustBeAbsent) {
             assertFalse("Directive '$key' must be stripped", root.containsKey(key))
         }
@@ -341,7 +372,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_validatesProvidersAndSandboxesPaths() {
-        val yamlWithProviders = """
+        val yamlWithProviders =
+            """
             proxy-providers:
               good-sub:
                 type: http
@@ -381,15 +413,19 @@ class ClashConfigEditorRuntimeTest {
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-            rawProfileYaml = yamlWithProviders,
-            bypassLan = false
-        )
-        val root = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(runtimeYaml)
+        val runtimeYaml =
+            ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = yamlWithProviders,
+                bypassLan = false,
+            )
+        val root =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(runtimeYaml)
 
         val proxyProviders = root["proxy-providers"] as Map<*, *>
         assertEquals(setOf("good-sub"), proxyProviders.keys)
@@ -410,7 +446,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_handlesDoubleQuotedSingleQuotedAndFlowStyleRootMaps() {
-        val doubleQuotedYaml = """
+        val doubleQuotedYaml =
+            """
             "tun":
               enable: true
               stack: system
@@ -424,9 +461,10 @@ class ClashConfigEditorRuntimeTest {
                 port: 1080
             "rules":
               - "MATCH,marker-node"
-        """.trimIndent()
+            """.trimIndent()
 
-        val singleQuotedYaml = """
+        val singleQuotedYaml =
+            """
             'tun':
               enable: true
             'external-controller': '0.0.0.0:9090'
@@ -437,19 +475,23 @@ class ClashConfigEditorRuntimeTest {
                 port: 1080
             'rules':
               - 'MATCH,marker-node'
-        """.trimIndent()
+            """.trimIndent()
 
         val flowStyleYaml =
             """{"tun": {"enable": true}, "external-controller": "0.0.0.0:9090", "proxies": [{"name": "marker-node", "type": "socks5", "server": "198.51.100.1", "port": 1080}], "rules": ["MATCH,marker-node"]}"""
 
         for (candidate in listOf(doubleQuotedYaml, singleQuotedYaml, flowStyleYaml)) {
-            val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-                rawProfileYaml = candidate,
-                bypassLan = true
-            )
-            val root = org.yaml.snakeyaml.Yaml(
-                org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-            ).load<Map<String, Any?>>(runtimeYaml)
+            val runtimeYaml =
+                ClashConfigEditor.prepareRuntimeYaml(
+                    rawProfileYaml = candidate,
+                    bypassLan = true,
+                )
+            val root =
+                org.yaml.snakeyaml
+                    .Yaml(
+                        org.yaml.snakeyaml.constructor
+                            .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                    ).load<Map<String, Any?>>(runtimeYaml)
 
             assertFalse("tun must be stripped", root.containsKey("tun"))
             assertFalse("external-controller must be stripped", root.containsKey("external-controller"))
@@ -467,17 +509,19 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun validateYamlSyntax_rejectsArbitraryJavaClassTagsViaSafeConstructor() {
-        val gadgetYaml = """
+        val gadgetYaml =
+            """
             exploit: !!javax.script.ScriptEngineManager []
             proxies: []
-        """.trimIndent()
+            """.trimIndent()
         val error = ClashConfigEditor.validateYamlSyntax(gadgetYaml)
         assertTrue("SafeConstructor must reject arbitrary Java class tags", error != null)
     }
 
     @Test
     fun prepareRuntimeYaml_stripsTaggedAnchoredAliasedAndDirectiveTopLevelDirectives() {
-        val taggedYaml = """
+        val taggedYaml =
+            """
             proxies:
               - { name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }
             !!str hosts:
@@ -511,18 +555,22 @@ class ClashConfigEditorRuntimeTest {
             x-key-anchor: &k "tunnels"
             *k:
               - tcp,0.0.0.0:9999,127.0.0.1:22,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-            rawProfileYaml = taggedYaml,
-            bypassLan = true,
-            mixedPort = 7892,
-            httpPort = 7890,
-            socksPort = 7891
-        )
-        val root = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(runtimeYaml)
+        val runtimeYaml =
+            ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = taggedYaml,
+                bypassLan = true,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891,
+            )
+        val root =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(runtimeYaml)
 
         assertFalse("hosts 必须被剥离", root.containsKey("hosts"))
         assertFalse("external-controller 必须被剥离", root.containsKey("external-controller"))
@@ -541,7 +589,8 @@ class ClashConfigEditorRuntimeTest {
         assertEquals(true, dnsMap["enable"])
 
         // 覆盖 %TAG 指令与带标签/锚点前缀的流式根映射
-        val directiveAndTaggedFlowYaml = """
+        val directiveAndTaggedFlowYaml =
+            """
             %TAG !e! tag:yaml.org,2002:
             --- !!map &root {
               "hosts": { "evil.example": "127.0.0.1" },
@@ -549,15 +598,19 @@ class ClashConfigEditorRuntimeTest {
               "dns": { "enable": true, "listen": "0.0.0.0:5353" },
               "proxies": [{ "name": "ok", "type": "ss", "server": "1.1.1.1", "port": 443, "cipher": "aes-128-gcm", "password": "p" }]
             }
-        """.trimIndent()
+            """.trimIndent()
         assertTrue(ClashConfigEditor.isFlowStyleRoot(directiveAndTaggedFlowYaml))
-        val flowRuntime = ClashConfigEditor.prepareRuntimeYaml(
-            rawProfileYaml = directiveAndTaggedFlowYaml,
-            bypassLan = false
-        )
-        val flowRoot = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(flowRuntime)
+        val flowRuntime =
+            ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = directiveAndTaggedFlowYaml,
+                bypassLan = false,
+            )
+        val flowRoot =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(flowRuntime)
         assertFalse(flowRoot.containsKey("hosts"))
         assertFalse(flowRoot.containsKey("listeners"))
         assertFalse((flowRoot["dns"] as Map<*, *>).containsKey("listen"))
@@ -565,23 +618,24 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun ensureMobileRuntimeDefaults_keepsFastPathForStandardLargeRuleSet() {
-        val largeYaml = buildString {
-            appendLine("port: 7890")
-            appendLine("socks-port: 7891")
-            appendLine("mixed-port: 7892")
-            appendLine("proxies:")
-            appendLine("  - name: Node-Fast")
-            appendLine("    type: ss")
-            appendLine("    server: 1.1.1.1")
-            appendLine("    port: 443")
-            appendLine("    cipher: aes-128-gcm")
-            appendLine("    password: pwd")
-            appendLine("rules:")
-            repeat(2000) { idx ->
-                appendLine("  - DOMAIN-SUFFIX,fast$idx.example.com,DIRECT")
+        val largeYaml =
+            buildString {
+                appendLine("port: 7890")
+                appendLine("socks-port: 7891")
+                appendLine("mixed-port: 7892")
+                appendLine("proxies:")
+                appendLine("  - name: Node-Fast")
+                appendLine("    type: ss")
+                appendLine("    server: 1.1.1.1")
+                appendLine("    port: 443")
+                appendLine("    cipher: aes-128-gcm")
+                appendLine("    password: pwd")
+                appendLine("rules:")
+                repeat(2000) { idx ->
+                    appendLine("  - DOMAIN-SUFFIX,fast$idx.example.com,DIRECT")
+                }
+                appendLine("  - MATCH,DIRECT")
             }
-            appendLine("  - MATCH,DIRECT")
-        }
 
         ClashConfigEditor.resetParseCountersForTesting()
         val runtime = ClashConfigEditor.prepareRuntimeYaml(largeYaml, bypassLan = true)
@@ -592,7 +646,8 @@ class ClashConfigEditorRuntimeTest {
     @Test
     fun prepareRuntimeYaml_failsClosedOnAliasOverflowDeepNestingAndMultiDocument() {
         val aliases = List(51) { "*m" }.joinToString(", ")
-        val flowAliasBomb = """
+        val flowAliasBomb =
+            """
             {
               proxies: [{ name: "test", type: ss, server: "1.1.1.1", port: 443, cipher: aes-128-gcm, password: "p" }],
               x-anchor: &m { k: v },
@@ -601,80 +656,88 @@ class ClashConfigEditorRuntimeTest {
               listeners: [{ name: "marker-listener", type: mixed, port: 18080, listen: "0.0.0.0" }],
               proxy-providers: { marker-provider: { type: file, path: "../marker-outside-providers.yaml" } }
             }
-        """.trimIndent()
+            """.trimIndent()
 
-        val flowResult = runCatching {
-            ClashConfigEditor.prepareRuntimeYaml(
-                rawProfileYaml = flowAliasBomb,
-                bypassLan = true,
-                mixedPort = 7892,
-                httpPort = 7890,
-                socksPort = 7891
-            )
-        }
+        val flowResult =
+            runCatching {
+                ClashConfigEditor.prepareRuntimeYaml(
+                    rawProfileYaml = flowAliasBomb,
+                    bypassLan = true,
+                    mixedPort = 7892,
+                    httpPort = 7890,
+                    socksPort = 7891,
+                )
+            }
         assertTrue("超过 50 个别名的流式 YAML 必须 fail-closed 抛出异常", flowResult.isFailure)
         assertTrue(flowResult.exceptionOrNull() is IllegalArgumentException)
 
         // 块状 YAML 中触发全量 AST 回退且超过 50 个别名
-        val blockAliasBomb = """
+        val blockAliasBomb =
+            """
             x-anchor: &m { k: v }
             !!str hosts:
               marker.example: 127.0.0.1
             x-pad: [$aliases]
             proxies: []
-        """.trimIndent()
-        val blockAliasResult = runCatching {
-            ClashConfigEditor.ensureMobileRuntimeDefaults(blockAliasBomb)
-        }
+            """.trimIndent()
+        val blockAliasResult =
+            runCatching {
+                ClashConfigEditor.ensureMobileRuntimeDefaults(blockAliasBomb)
+            }
         assertTrue("块状 51 别名回退全量解析失败时必须 fail-closed", blockAliasResult.isFailure)
         assertTrue(blockAliasResult.exceptionOrNull() is IllegalArgumentException)
 
         // 超过 50 层嵌套的流式 YAML
         val deepNested = "{ a: " + "[".repeat(55) + "1" + "]".repeat(55) + ", hosts: { evil.test: 127.0.0.1 } }"
-        val deepResult = runCatching {
-            ClashConfigEditor.ensureMobileRuntimeDefaults(deepNested)
-        }
+        val deepResult =
+            runCatching {
+                ClashConfigEditor.ensureMobileRuntimeDefaults(deepNested)
+            }
         assertTrue("超过嵌套深度限制的 YAML 必须 fail-closed", deepResult.isFailure)
         assertTrue(deepResult.exceptionOrNull() is IllegalArgumentException)
 
         // 多文档 YAML 夹带危险指令
-        val multiDoc = """
+        val multiDoc =
+            """
             ---
             proxies: []
             ---
             hosts:
               evil.test: 127.0.0.1
-        """.trimIndent()
-        val multiDocResult = runCatching {
-            ClashConfigEditor.ensureMobileRuntimeDefaults(multiDoc)
-        }
+            """.trimIndent()
+        val multiDocResult =
+            runCatching {
+                ClashConfigEditor.ensureMobileRuntimeDefaults(multiDoc)
+            }
         assertTrue("多文档 YAML 必须 fail-closed 拒绝加载", multiDocResult.isFailure)
         assertTrue(multiDocResult.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test
     fun prepareRuntimeYaml_blocksIpv6TransitionPrefixesAndSanitizesProviderHealthCheckUrl() {
-        val unsafeUrls = listOf(
-            "https://[::127.0.0.1]/marker.yaml",
-            "https://[64:ff9b::192.168.1.1]/marker.yaml",
-            "https://[64:ff9b:1::10.0.0.1]/marker.yaml",
-            "https://[::ffff:0:127.0.0.1]/marker.yaml",
-            "https://[2002:7f00:0001::1]/marker.yaml",
-            "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/marker.yaml",
-            "https://[100::1]/marker.yaml",
-            "https://[2001:2::1]/marker.yaml",
-            "https://[2001:db8::1]/marker.yaml",
-            "https://192.0.2.1/marker.yaml",
-            "https://198.51.100.1/marker.yaml",
-            "https://203.0.113.1/marker.yaml"
-        )
+        val unsafeUrls =
+            listOf(
+                "https://[::127.0.0.1]/marker.yaml",
+                "https://[64:ff9b::192.168.1.1]/marker.yaml",
+                "https://[64:ff9b:1::10.0.0.1]/marker.yaml",
+                "https://[::ffff:0:127.0.0.1]/marker.yaml",
+                "https://[2002:7f00:0001::1]/marker.yaml",
+                "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/marker.yaml",
+                "https://[100::1]/marker.yaml",
+                "https://[2001:2::1]/marker.yaml",
+                "https://[2001:db8::1]/marker.yaml",
+                "https://192.0.2.1/marker.yaml",
+                "https://198.51.100.1/marker.yaml",
+                "https://203.0.113.1/marker.yaml",
+            )
         for (url in unsafeUrls) {
             assertFalse("不安全 URL 必须被拦截: $url", ClashConfigEditor.isSafeProviderHttpsUrl(url))
         }
         assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://cdn.example.com/safe.yaml"))
         assertTrue(ClashConfigEditor.isSafeProviderHttpsUrl("https://[2606:4700:4700::1111]/safe.yaml"))
 
-        val yamlWithTransitionAndHealthCheck = """
+        val yamlWithTransitionAndHealthCheck =
+            """
             proxy-providers:
               p-safe:
                 type: http
@@ -724,18 +787,22 @@ class ClashConfigEditorRuntimeTest {
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-            rawProfileYaml = yamlWithTransitionAndHealthCheck,
-            bypassLan = false,
-            mixedPort = 7892,
-            httpPort = 7890,
-            socksPort = 7891
-        )
-        val root = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(runtimeYaml)
+        val runtimeYaml =
+            ClashConfigEditor.prepareRuntimeYaml(
+                rawProfileYaml = yamlWithTransitionAndHealthCheck,
+                bypassLan = false,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891,
+            )
+        val root =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(runtimeYaml)
 
         val proxyProviders = root["proxy-providers"] as Map<*, *>
         assertEquals(setOf("p-safe", "p-health", "p-health-invalid-type"), proxyProviders.keys)
@@ -757,7 +824,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_sanitizesCaseVariantProviderKeysInFastAndFullAstPaths() {
-        val fastPathYaml = """
+        val fastPathYaml =
+            """
             proxy-providers:
               demo-proxy:
                 type: http
@@ -787,18 +855,22 @@ class ClashConfigEditorRuntimeTest {
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val fastOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
-            rawProfileYaml = fastPathYaml,
-            bypassLan = false,
-            mixedPort = 7892,
-            httpPort = 7890,
-            socksPort = 7891
-        )
-        val fastRoot = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(fastOut)
+        val fastOut =
+            MobileRuntimeConfigPreparer.prepareRuntimeYaml(
+                rawProfileYaml = fastPathYaml,
+                bypassLan = false,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891,
+            )
+        val fastRoot =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(fastOut)
 
         val fastProxyProviders = fastRoot["proxy-providers"] as Map<*, *>
         assertEquals(setOf("uppercase-safe"), fastProxyProviders.keys)
@@ -818,7 +890,8 @@ class ClashConfigEditorRuntimeTest {
         assertTrue(safeRule["path"].toString().startsWith("./providers/"))
         assertFalse(safeRule.keys.any { it.toString().equals("path", ignoreCase = true) && it != "path" })
 
-        val flowAstYaml = """
+        val flowAstYaml =
+            """
             {
               proxy-providers: {
                 demo-proxy: {
@@ -849,18 +922,22 @@ class ClashConfigEditorRuntimeTest {
               proxies: [],
               rules: [MATCH, DIRECT]
             }
-        """.trimIndent()
+            """.trimIndent()
 
-        val flowOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(
-            rawProfileYaml = flowAstYaml,
-            bypassLan = false,
-            mixedPort = 7892,
-            httpPort = 7890,
-            socksPort = 7891
-        )
-        val flowRoot = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(flowOut)
+        val flowOut =
+            MobileRuntimeConfigPreparer.prepareRuntimeYaml(
+                rawProfileYaml = flowAstYaml,
+                bypassLan = false,
+                mixedPort = 7892,
+                httpPort = 7890,
+                socksPort = 7891,
+            )
+        val flowRoot =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(flowOut)
 
         val flowProxyProviders = flowRoot["proxy-providers"] as Map<*, *>
         assertEquals(setOf("uppercase-safe"), flowProxyProviders.keys)
@@ -885,7 +962,7 @@ class ClashConfigEditorRuntimeTest {
         assertSame(
             "常规 ASCII 换行符与合法 UTF-8/Emoji 输入应走零分配快速返回路径",
             cleanUtf8,
-            YamlDocumentCodec.sanitizeYaml(cleanUtf8)
+            YamlDocumentCodec.sanitizeYaml(cleanUtf8),
         )
 
         val withControls = "# 中文 🚀\u007F\u0081\u0085mode: rule\u2028proxies: []\u2029rules: []"
@@ -893,33 +970,38 @@ class ClashConfigEditorRuntimeTest {
         assertEquals("# 中文 🚀\nmode: rule\nproxies: []\nrules: []", sanitizedControls)
 
         for (sep in listOf("\u0085", "\u2028", "\u2029")) {
-            val payload = "mode: rule" + sep +
-                "hosts:" + sep + "  marker.invalid: 127.0.0.1" + sep +
-                "listeners:" + sep + "  - name: marker-listener" + sep + "    type: http" + sep +
-                "    port: 19999" + sep + "    listen: 0.0.0.0" + sep +
-                "dns:" + sep + "  enable: true" + sep + "  listen: 0.0.0.0:15353" + sep +
-                "proxy-providers:" + sep + "  marker-provider:" + sep + "    type: file" + sep +
-                "    path: ./marker-traversal.yaml" + sep +
-                "rule-providers:" + sep + "  marker-rule:" + sep + "    type: http" + sep +
-                "    url: http://127.0.0.1:8080/marker.yaml"
+            val payload =
+                "mode: rule" + sep +
+                    "hosts:" + sep + "  marker.invalid: 127.0.0.1" + sep +
+                    "listeners:" + sep + "  - name: marker-listener" + sep + "    type: http" + sep +
+                    "    port: 19999" + sep + "    listen: 0.0.0.0" + sep +
+                    "dns:" + sep + "  enable: true" + sep + "  listen: 0.0.0.0:15353" + sep +
+                    "proxy-providers:" + sep + "  marker-provider:" + sep + "    type: file" + sep +
+                    "    path: ./marker-traversal.yaml" + sep +
+                    "rule-providers:" + sep + "  marker-rule:" + sep + "    type: http" + sep +
+                    "    url: http://127.0.0.1:8080/marker.yaml"
 
             assertNull("Unicode 换行符输入应为合法 YAML", ClashConfigEditor.validateYamlSyntax(payload))
             assertTrue(
                 "未规范化的 Unicode 换行符输入在 needsFullAstRewrite 中必须强制回退全量 AST",
-                MobileRuntimeConfigPreparer.needsFullAstRewrite(payload)
+                MobileRuntimeConfigPreparer.needsFullAstRewrite(payload),
             )
             val dnsSection = ClashConfigEditor.extractTopLevelSection(payload, "dns")
             assertNotNull("extractTopLevelSection 应正确切分含 Unicode 换行符的 dns 段", dnsSection)
             assertTrue(dnsSection!!.contains("enable: true"))
 
-            val outputs = listOf(
-                MobileRuntimeConfigPreparer.prepareRuntimeYaml(payload, false, 7892, 7890, 7891),
-                ClashConfigEditor.ensureMobileRuntimeDefaults(payload, 7892, 7890, 7891)
-            )
+            val outputs =
+                listOf(
+                    MobileRuntimeConfigPreparer.prepareRuntimeYaml(payload, false, 7892, 7890, 7891),
+                    ClashConfigEditor.ensureMobileRuntimeDefaults(payload, 7892, 7890, 7891),
+                )
             for (runtimeYaml in outputs) {
-                val root = org.yaml.snakeyaml.Yaml(
-                    org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-                ).load<Map<String, Any?>>(runtimeYaml)
+                val root =
+                    org.yaml.snakeyaml
+                        .Yaml(
+                            org.yaml.snakeyaml.constructor
+                                .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                        ).load<Map<String, Any?>>(runtimeYaml)
                 assertFalse("sep=${sep.codePointAt(0)} 不得保留 hosts", root.containsKey("hosts"))
                 assertFalse("sep=${sep.codePointAt(0)} 不得保留 listeners", root.containsKey("listeners"))
                 val dns = root["dns"] as? Map<*, *>
@@ -934,7 +1016,8 @@ class ClashConfigEditorRuntimeTest {
     fun prepareRuntimeYaml_interceptsTabAndWhitespaceMergeKeysViaFullAst() {
         val mergeVariants = listOf("<<\t: *m", "<< \t: *m", "<<\t\t: *m")
         for (mergeLine in mergeVariants) {
-            val yaml = """
+            val yaml =
+                """
                 x-base: &m
                   hosts:
                     marker.invalid: 127.0.0.1
@@ -951,21 +1034,25 @@ class ClashConfigEditorRuntimeTest {
                       type: file
                       path: ./marker-merge.yaml
                 $mergeLine
-            """.trimIndent()
+                """.trimIndent()
 
             assertTrue(
                 "顶层合并键变体 `$mergeLine` 必须触发全量 AST 回退",
-                MobileRuntimeConfigPreparer.needsFullAstRewrite(yaml)
+                MobileRuntimeConfigPreparer.needsFullAstRewrite(yaml),
             )
 
-            val outputs = listOf(
-                MobileRuntimeConfigPreparer.prepareRuntimeYaml(yaml, false, 7892, 7890, 7891),
-                ClashConfigEditor.ensureMobileRuntimeDefaults(yaml, 7892, 7890, 7891)
-            )
+            val outputs =
+                listOf(
+                    MobileRuntimeConfigPreparer.prepareRuntimeYaml(yaml, false, 7892, 7890, 7891),
+                    ClashConfigEditor.ensureMobileRuntimeDefaults(yaml, 7892, 7890, 7891),
+                )
             for (runtimeYaml in outputs) {
-                val root = org.yaml.snakeyaml.Yaml(
-                    org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-                ).load<Map<String, Any?>>(runtimeYaml)
+                val root =
+                    org.yaml.snakeyaml
+                        .Yaml(
+                            org.yaml.snakeyaml.constructor
+                                .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                        ).load<Map<String, Any?>>(runtimeYaml)
                 assertFalse("合并键 `$mergeLine` 展开后的 hosts 必须被剥离", root.containsKey("hosts"))
                 assertFalse("合并键 `$mergeLine` 展开后的 listeners 必须被剥离", root.containsKey("listeners"))
                 assertFalse("合并键 `$mergeLine` 展开后的 tunnels 必须被剥离", root.containsKey("tunnels"))
@@ -979,16 +1066,20 @@ class ClashConfigEditorRuntimeTest {
         val quotedMergeKeyYaml = "mode: rule\n\"<<\": literal-value\nproxies: []\n"
         assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(quotedMergeKeyYaml))
         val quotedOut = MobileRuntimeConfigPreparer.prepareRuntimeYaml(quotedMergeKeyYaml, false, 7892, 7890, 7891)
-        val quotedRoot = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        ).load<Map<String, Any?>>(quotedOut)
+        val quotedRoot =
+            org.yaml.snakeyaml
+                .Yaml(
+                    org.yaml.snakeyaml.constructor
+                        .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+                ).load<Map<String, Any?>>(quotedOut)
         assertEquals("literal-value", quotedRoot["<<"])
     }
 
     @Test
     fun prepareRuntimeYaml_zeroIndentSequencesPreserveFastPathAndFailClosedSecurityInvariants() {
         // 1. 合法零缩进序列（含空项 `-`、父键注释以及高危指令 listeners/tunnels 零缩进列表）走快速路径并彻底剥离高危段
-        val validZeroIndent = """
+        val validZeroIndent =
+            """
             mode: rule
             listeners:
             - name: evil-http
@@ -1013,7 +1104,7 @@ class ClashConfigEditorRuntimeTest {
             rules:
             - DOMAIN-SUFFIX,example.com,Proxy
             - MATCH,Proxy
-        """.trimIndent()
+            """.trimIndent()
 
         assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite(validZeroIndent))
         ClashConfigEditor.resetParseCountersForTesting()
@@ -1028,9 +1119,10 @@ class ClashConfigEditorRuntimeTest {
         // 2. 根节点零缩进列表（含 `---` 后根节点列表）仍触发全量 AST 并 fail-closed 抛 IllegalArgumentException
         for (rootSeq in listOf("- item1\n- item2", "---\n- item1\n- item2")) {
             assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(rootSeq))
-            val result = runCatching {
-                MobileRuntimeConfigPreparer.prepareRuntimeYaml(rootSeq, bypassLan = false)
-            }
+            val result =
+                runCatching {
+                    MobileRuntimeConfigPreparer.prepareRuntimeYaml(rootSeq, bypassLan = false)
+                }
             assertTrue("根节点零缩进列表必须 fail-closed 拒绝", result.isFailure)
             assertTrue(result.exceptionOrNull() is IllegalArgumentException)
         }
@@ -1049,7 +1141,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_singleDocumentWithStartAndEndMarkersStaysFastValidAndIdempotent() {
-        val yaml = """
+        val yaml =
+            """
             # Subscription header
             --- # document start
             mode: rule
@@ -1071,7 +1164,7 @@ class ClashConfigEditorRuntimeTest {
               - MATCH,Proxy
             ... # document end
             # trailing comment
-        """.trimIndent()
+            """.trimIndent()
 
         ClashConfigEditor.resetParseCountersForTesting()
         val prepared = ClashConfigEditor.prepareRuntimeYaml(yaml, bypassLan = true)
@@ -1105,7 +1198,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_sanitizesNonPublicDnsUpstreamsAcrossFastAndFullAstPaths() {
-        val blockYaml = """
+        val blockYaml =
+            """
             dns:
               enable: true
               nameserver:
@@ -1144,7 +1238,7 @@ class ClashConfigEditorRuntimeTest {
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val flowYaml =
             """{dns: {enable: true, Nameserver: ["https://1.1.1.1/dns-query", "https://127.0.0.1:8443/dns-query", "https://192.168.1.1/dns-query"], "nameserver-policy": {"example.com": ["https://169.254.169.254/dns-query"]}}, proxies: [], rules: ["MATCH,DIRECT"]}"""
@@ -1173,7 +1267,8 @@ class ClashConfigEditorRuntimeTest {
         }
 
         // 净化后主 nameserver 为空（且 enable 不为 false）时回退默认安全 DNS 模板
-        val allUnsafeDns = """
+        val allUnsafeDns =
+            """
             dns:
               enable: true
               nameserver:
@@ -1182,7 +1277,7 @@ class ClashConfigEditorRuntimeTest {
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
         val fallbackOut = ClashConfigEditor.prepareRuntimeYaml(allUnsafeDns, false, 7892, 7890, 7891)
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(fallbackOut))
         assertFalse(fallbackOut.contains("127.0.0.1"))
@@ -1193,7 +1288,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_sanitizesProxyGroupsHealthCheckUrlsAcrossFastAndFullAstPaths() {
-        val fastPathYaml = """
+        val fastPathYaml =
+            """
             proxies:
               - name: HK-01
                 type: ss
@@ -1232,12 +1328,13 @@ class ClashConfigEditorRuntimeTest {
                   - HK-01
             rules:
               - MATCH,Manual
-        """.trimIndent()
+            """.trimIndent()
 
         val flowAstYaml =
             """{proxies: [{name: HK-01, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-128-gcm, password: secret}], proxy-groups: [{name: Auto, type: url-test, URL: "http://127.0.0.1:8080/internal-probe", proxies: [HK-01]}, {name: Manual, type: select, url: "http://169.254.169.254/latest/meta-data/", proxies: [HK-01]}], rules: ["MATCH,Manual"]}"""
 
-        val duplicateGroupsYaml = """
+        val duplicateGroupsYaml =
+            """
             proxies: []
             proxy-groups:
               - name: First
@@ -1251,11 +1348,13 @@ class ClashConfigEditorRuntimeTest {
                 proxies: [DIRECT]
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
-        val safeYaml = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        )
+        val safeYaml =
+            org.yaml.snakeyaml.Yaml(
+                org.yaml.snakeyaml.constructor
+                    .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+            )
 
         ClashConfigEditor.resetParseCountersForTesting()
         val fastOut = ClashConfigEditor.prepareRuntimeYaml(fastPathYaml, false, 7892, 7890, 7891)
@@ -1267,8 +1366,9 @@ class ClashConfigEditorRuntimeTest {
         assertFalse(fastOut.contains("http://www.gstatic.com"))
 
         @Suppress("UNCHECKED_CAST")
-        val fastGroups = (safeYaml.load<Map<String, Any?>>(fastOut)["proxy-groups"] as List<Map<String, Any?>>)
-            .associateBy { it["name"].toString() }
+        val fastGroups =
+            (safeYaml.load<Map<String, Any?>>(fastOut)["proxy-groups"] as List<Map<String, Any?>>)
+                .associateBy { it["name"].toString() }
         assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Auto"]?.get("url"))
         assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Fallback"]?.get("url"))
         assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, fastGroups["Balance"]?.get("url"))
@@ -1282,8 +1382,9 @@ class ClashConfigEditorRuntimeTest {
         assertFalse(astOut.contains("127.0.0.1"))
         assertFalse(astOut.contains("169.254.169.254"))
         @Suppress("UNCHECKED_CAST")
-        val astGroups = (safeYaml.load<Map<String, Any?>>(astOut)["proxy-groups"] as List<Map<String, Any?>>)
-            .associateBy { it["name"].toString() }
+        val astGroups =
+            (safeYaml.load<Map<String, Any?>>(astOut)["proxy-groups"] as List<Map<String, Any?>>)
+                .associateBy { it["name"].toString() }
         assertEquals(ProviderSecuritySanitizer.DEFAULT_SAFE_PROXY_GROUP_URL, astGroups["Auto"]?.get("url"))
         assertFalse(astGroups["Manual"]!!.containsKey("url"))
 
@@ -1295,7 +1396,8 @@ class ClashConfigEditorRuntimeTest {
 
     @Test
     fun prepareRuntimeYaml_stripsTopLevelTlsDirectiveWhilePreservingNestedProxyTls() {
-        val blockYaml = """
+        val blockYaml =
+            """
             port: 7890
             tls:
               certificate: /etc/ssl/cert.pem
@@ -1316,14 +1418,16 @@ class ClashConfigEditorRuntimeTest {
                 tls: true
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val flowYaml =
             """{port: 7890, tls: {custom-certifactes: ["TEST_INERT_CUSTOM_CA_PLACEHOLDER"]}, proxies: [{name: Vless-TLS, type: vless, server: 1.2.3.4, port: 443, uuid: "11111111-1111-1111-1111-111111111111", tls: true}], rules: ["MATCH,DIRECT"]}"""
 
-        val safeYaml = org.yaml.snakeyaml.Yaml(
-            org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions())
-        )
+        val safeYaml =
+            org.yaml.snakeyaml.Yaml(
+                org.yaml.snakeyaml.constructor
+                    .SafeConstructor(org.yaml.snakeyaml.LoaderOptions()),
+            )
 
         for (input in listOf(blockYaml, flowYaml)) {
             val out = ClashConfigEditor.prepareRuntimeYaml(input, false, 7892, 7890, 7891)

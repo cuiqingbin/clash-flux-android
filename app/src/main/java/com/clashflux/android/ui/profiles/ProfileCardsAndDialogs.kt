@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -70,14 +71,13 @@ import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.readClipboardText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import androidx.compose.ui.res.painterResource
 
 private val PROFILE_UPDATED_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
@@ -87,12 +87,12 @@ private val PROFILE_EXPIRE_FORMATTER: DateTimeFormatter =
 
 internal fun formatProfileUpdatedAt(
     epochMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault()
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(PROFILE_UPDATED_FORMATTER)
 
 internal fun formatProfileExpireDate(
     epochMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault()
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(PROFILE_EXPIRE_FORMATTER)
 
 @Composable
@@ -102,30 +102,32 @@ internal fun ProfileCardItem(
     onSelect: () -> Unit,
     onUpdate: () -> Unit,
     onDelete: () -> Unit,
-    onShowMenu: () -> Unit
+    onShowMenu: () -> Unit,
 ) {
     val extendedColors = ClashFluxTheme.colors
-    val borderColor = if (profile.isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
+    val borderColor =
+        if (profile.isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        }
     val selectProfileLabel = stringResource(R.string.cd_profile_select, profile.name)
     val moreOptionsDesc = stringResource(R.string.cd_profile_more_options, profile.name)
 
     VergeCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .accessibleCardClickAndLongPress(
-                onClickLabel = selectProfileLabel,
-                onLongClickLabel = moreOptionsDesc,
-                role = Role.RadioButton,
-                selected = profile.isSelected,
-                stateDescription = if (profile.isSelected) "已选中" else "未选中",
-                onClick = onSelect,
-                onLongClick = onShowMenu
-            ),
-        borderColor = borderColor
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .accessibleCardClickAndLongPress(
+                    onClickLabel = selectProfileLabel,
+                    onLongClickLabel = moreOptionsDesc,
+                    role = Role.RadioButton,
+                    selected = profile.isSelected,
+                    stateDescription = if (profile.isSelected) "已选中" else "未选中",
+                    onClick = onSelect,
+                    onLongClick = onShowMenu,
+                ),
+        borderColor = borderColor,
     ) {
         ResponsiveHeaderRow(
             modifier = Modifier.fillMaxWidth(),
@@ -133,14 +135,14 @@ internal fun ProfileCardItem(
             leading = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (profile.isSelected) {
                         Icon(
                             painter = painterResource(R.drawable.ic_check_circle),
                             contentDescription = null,
                             tint = extendedColors.success,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
@@ -150,20 +152,21 @@ internal fun ProfileCardItem(
                             text = profile.name,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         val dateStr = formatProfileUpdatedAt(profile.updatedAt)
-                        val expireText = if (profile.expireTimestamp > 0L) {
-                            val expStr = formatProfileExpireDate(profile.expireTimestamp)
-                            "  ·  到期: $expStr"
-                        } else {
-                            ""
-                        }
+                        val expireText =
+                            if (profile.expireTimestamp > 0L) {
+                                val expStr = formatProfileExpireDate(profile.expireTimestamp)
+                                "  ·  到期: $expStr"
+                            } else {
+                                ""
+                            }
                         Text(
                             text = "更新时间: $dateStr$expireText",
                             fontSize = 11.sp,
-                            color = ClashFluxTheme.colors.mutedText
+                            color = ClashFluxTheme.colors.mutedText,
                         )
                     }
                 }
@@ -175,14 +178,14 @@ internal fun ProfileCardItem(
                             stateDescriptionText = stringResource(R.string.cd_profile_update, profile.name),
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     } else {
                         Icon(
                             painter = painterResource(R.drawable.ic_refresh),
                             contentDescription = stringResource(R.string.cd_profile_update, profile.name),
                             tint = extendedColors.mutedIcon,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -192,7 +195,7 @@ internal fun ProfileCardItem(
                         painter = painterResource(R.drawable.ic_more_vert),
                         contentDescription = moreOptionsDesc,
                         tint = extendedColors.mutedIcon,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
@@ -201,20 +204,21 @@ internal fun ProfileCardItem(
                         painter = painterResource(R.drawable.ic_delete_outline),
                         contentDescription = stringResource(R.string.cd_profile_delete, profile.name),
                         tint = extendedColors.mutedIcon,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-            }
+            },
         )
 
         if (profile.totalBytes > 0) {
             val isHighUsage = profile.progress > 0.85f
             val usagePercent = (profile.progress * 100f).toInt().coerceIn(0, 100)
-            val quotaDescription = if (isHighUsage) {
-                stringResource(R.string.cd_profile_quota_high, usagePercent)
-            } else {
-                stringResource(R.string.cd_profile_quota_normal, usagePercent)
-            }
+            val quotaDescription =
+                if (isHighUsage) {
+                    stringResource(R.string.cd_profile_quota_high, usagePercent)
+                } else {
+                    stringResource(R.string.cd_profile_quota_normal, usagePercent)
+                }
             Spacer(modifier = Modifier.height(12.dp))
             Column {
                 ResponsiveKeyValueRow(
@@ -222,33 +226,34 @@ internal fun ProfileCardItem(
                     label = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 text = "已用: ${TrafficStats.formatBytes(profile.usedBytes)}",
                                 fontSize = 12.sp,
-                                color = extendedColors.mutedText
+                                color = extendedColors.mutedText,
                             )
                             if (isHighUsage) {
                                 Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(extendedColors.danger.copy(alpha = 0.14f))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    modifier =
+                                        Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(extendedColors.danger.copy(alpha = 0.14f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_warning_amber),
                                         contentDescription = null,
                                         tint = extendedColors.danger,
-                                        modifier = Modifier.size(12.dp)
+                                        modifier = Modifier.size(12.dp),
                                     )
                                     Text(
                                         text = stringResource(R.string.label_high_usage),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = extendedColors.danger
+                                        color = extendedColors.danger,
                                     )
                                 }
                             }
@@ -258,20 +263,21 @@ internal fun ProfileCardItem(
                         Text(
                             text = "总量: ${TrafficStats.formatBytes(profile.totalBytes)}",
                             fontSize = 12.sp,
-                            color = ClashFluxTheme.colors.mutedText
+                            color = ClashFluxTheme.colors.mutedText,
                         )
-                    }
+                    },
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { profile.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .semantics { contentDescription = quotaDescription },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .semantics { contentDescription = quotaDescription },
                     color = if (isHighUsage) extendedColors.danger else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
             }
         }
@@ -280,19 +286,20 @@ internal fun ProfileCardItem(
 
         if (!profile.isSelected) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .clearAndSetSemantics {},
-                contentAlignment = Alignment.Center
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clearAndSetSemantics {},
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "使用此配置",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -304,7 +311,7 @@ internal fun AddProfileDialog(
     isAdding: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: suspend (name: String, url: String) -> Result<Unit>,
-    onImportLocalFile: suspend (name: String, yamlText: String) -> Result<Unit>
+    onImportLocalFile: suspend (name: String, yamlText: String) -> Result<Unit>,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -315,44 +322,48 @@ internal fun AddProfileDialog(
     val isBusy = isAdding || isReadingLocalFile
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null || isBusy) return@rememberLauncherForActivityResult
-        isReadingLocalFile = true
-        scope.launch {
-            try {
-                dialogError = null
-                readPickedConfigFile(context, uri).onSuccess { (fileName, yamlText) ->
-                    val resolvedName = name.filter { it >= ' ' }.trim().ifBlank { fileName }
-                    val res = onImportLocalFile(resolvedName, yamlText)
-                    if (res.isFailure) {
-                        dialogError = res.exceptionOrNull()?.message ?: "本地配置导入失败"
-                    }
-                }.onFailure { err ->
-                    dialogError = err.message ?: "读取本地配置文件失败"
+    val filePickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri == null || isBusy) return@rememberLauncherForActivityResult
+            isReadingLocalFile = true
+            scope.launch {
+                try {
+                    dialogError = null
+                    readPickedConfigFile(context, uri)
+                        .onSuccess { (fileName, yamlText) ->
+                            val resolvedName = name.filter { it >= ' ' }.trim().ifBlank { fileName }
+                            val res = onImportLocalFile(resolvedName, yamlText)
+                            if (res.isFailure) {
+                                dialogError = res.exceptionOrNull()?.message ?: "本地配置导入失败"
+                            }
+                        }.onFailure { err ->
+                            dialogError = err.message ?: "读取本地配置文件失败"
+                        }
+                } finally {
+                    isReadingLocalFile = false
                 }
-            } finally {
-                isReadingLocalFile = false
             }
         }
-    }
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
         modifier = Modifier.imePadding(),
-        properties = DialogProperties(
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = !isBusy,
-            dismissOnClickOutside = !isBusy
-        ),
+        properties =
+            DialogProperties(
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = !isBusy,
+                dismissOnClickOutside = !isBusy,
+            ),
         title = { Text(text = "添加订阅配置", fontWeight = FontWeight.Bold) },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 RequiredFieldLegend()
 
@@ -366,14 +377,15 @@ internal fun AddProfileDialog(
                     label = { Text("配置名称 (可选)") },
                     placeholder = { Text("留空将自动根据链接或文件名命名") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
-                val urlError = if (isInsecureHttpUrl) {
-                    "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
-                } else {
-                    dialogError
-                }
+                val urlError =
+                    if (isInsecureHttpUrl) {
+                        "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
+                    } else {
+                        dialogError
+                    }
 
                 ValidatedTextField(
                     value = url,
@@ -397,11 +409,11 @@ internal fun AddProfileDialog(
                             }) {
                                 Icon(
                                     painterResource(R.drawable.ic_clear),
-                                    contentDescription = stringResource(R.string.cd_clear_input)
+                                    contentDescription = stringResource(R.string.cd_clear_input),
                                 )
                             }
                         }
-                    }
+                    },
                 )
 
                 AdaptiveTwoColumnRow(
@@ -422,12 +434,12 @@ internal fun AddProfileDialog(
                             },
                             enabled = !isBusy,
                             modifier = buttonModifier,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_content_paste),
                                 contentDescription = null,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(15.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("剪贴板", fontSize = 12.sp)
@@ -438,17 +450,17 @@ internal fun AddProfileDialog(
                             onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                             enabled = !isBusy,
                             modifier = buttonModifier,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_description),
                                 contentDescription = null,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(15.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("本地 YAML", fontSize = 12.sp)
                         }
-                    }
+                    },
                 )
             }
         },
@@ -458,8 +470,11 @@ internal fun AddProfileDialog(
                     if (isBusy) return@Button
                     val cleanUrl = ClashConfigEditor.sanitizeYaml(url).trim()
                     if (cleanUrl.isNotBlank()) {
-                        val finalName = name.filter { it >= ' ' }.trim()
-                            .ifBlank { ProfileRepository.deriveNameFromInput(cleanUrl) }
+                        val finalName =
+                            name
+                                .filter { it >= ' ' }
+                                .trim()
+                                .ifBlank { ProfileRepository.deriveNameFromInput(cleanUrl) }
                         dialogError = null
                         scope.launch {
                             val res = onConfirm(finalName, cleanUrl)
@@ -469,14 +484,14 @@ internal fun AddProfileDialog(
                         }
                     }
                 },
-                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isBusy
+                enabled = url.isNotBlank() && !isInsecureHttpUrl && !isBusy,
             ) {
                 if (isBusy) {
                     LiveProgressIndicator(
                         stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("导入中...")
@@ -489,7 +504,7 @@ internal fun AddProfileDialog(
             TextButton(onClick = onDismiss, enabled = !isBusy) {
                 Text("取消")
             }
-        }
+        },
     )
 }
 
@@ -498,14 +513,21 @@ internal suspend fun <T> runProfileFileIo(block: () -> T): Result<T> =
         runSuspendCatching(block)
     }
 
-internal suspend fun writeExportedYaml(context: Context, uri: Uri, content: String): Result<Unit> =
+internal suspend fun writeExportedYaml(
+    context: Context,
+    uri: Uri,
+    content: String,
+): Result<Unit> =
     runProfileFileIo {
         context.contentResolver.openOutputStream(uri)?.use { stream ->
             stream.write(content.toByteArray(Charsets.UTF_8))
         } ?: throw IllegalStateException("无法写入目标文件")
     }
 
-private suspend fun readPickedConfigFile(context: Context, uri: Uri): Result<Pair<String, String>> =
+private suspend fun readPickedConfigFile(
+    context: Context,
+    uri: Uri,
+): Result<Pair<String, String>> =
     runProfileFileIo {
         var displayName = "本地导入配置"
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -518,28 +540,29 @@ private suspend fun readPickedConfigFile(context: Context, uri: Uri): Result<Pai
                 }
             }
         }
-        val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-            ProfileRepository.readBoundedUtf8Stream(
-                stream = stream,
-                maxBytes = ProfileRepository.MAX_SUBSCRIPTION_BYTES,
-                errorLabel = "配置文件"
-            )
-        } ?: throw IllegalStateException("无法打开所选文件")
+        val text =
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ProfileRepository.readBoundedUtf8Stream(
+                    stream = stream,
+                    maxBytes = ProfileRepository.MAX_SUBSCRIPTION_BYTES,
+                    errorLabel = "配置文件",
+                )
+            } ?: throw IllegalStateException("无法打开所选文件")
         displayName to text
     }
 
-internal suspend fun <T> loadProfileEditorData(loadData: suspend () -> T): Result<T> =
-    runSuspendCatching { loadData() }
+internal suspend fun <T> loadProfileEditorData(loadData: suspend () -> T): Result<T> = runSuspendCatching { loadData() }
 
 internal suspend fun <R> saveProfileEditorData(
     onSave: suspend (R) -> Boolean,
     updatedData: R,
-    onFinally: () -> Unit
-): Boolean = try {
-    runSuspendCatching { onSave(updatedData) }.getOrDefault(false)
-} finally {
-    onFinally()
-}
+    onFinally: () -> Unit,
+): Boolean =
+    try {
+        runSuspendCatching { onSave(updatedData) }.getOrDefault(false)
+    } finally {
+        onFinally()
+    }
 
 @Composable
 internal fun <T, R> ProfileAsyncEditorHost(
@@ -555,8 +578,8 @@ internal fun <T, R> ProfileAsyncEditorHost(
         isSaving: Boolean,
         saveError: String?,
         onDismiss: () -> Unit,
-        onSave: (R) -> Unit
-    ) -> Unit
+        onSave: (R) -> Unit,
+    ) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -584,14 +607,14 @@ internal fun <T, R> ProfileAsyncEditorHost(
                         text = loadError.orEmpty(),
                         mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
                     )
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LiveProgressIndicator(
                             stateDescriptionText = loadingMessage,
                             modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
+                            strokeWidth = 2.dp,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(loadingMessage, fontSize = 14.sp)
@@ -602,7 +625,7 @@ internal fun <T, R> ProfileAsyncEditorHost(
                 TextButton(onClick = onDismiss) {
                     Text(if (loadError != null) "关闭" else "取消")
                 }
-            }
+            },
         )
         return
     }
@@ -611,22 +634,24 @@ internal fun <T, R> ProfileAsyncEditorHost(
         currentData,
         isSaving,
         saveError,
-        { if (!isSaving) onDismiss() }
+        { if (!isSaving) onDismiss() },
     ) { updatedData ->
         if (isSaving) return@content
         isSaving = true
         saveError = null
         scope.launch {
-            val ok = saveProfileEditorData(
-                onSave = onSave,
-                updatedData = updatedData,
-                onFinally = { isSaving = false }
-            )
-            Toast.makeText(
-                context,
-                if (ok) successMessage else failureMessage,
-                Toast.LENGTH_SHORT
-            ).show()
+            val ok =
+                saveProfileEditorData(
+                    onSave = onSave,
+                    updatedData = updatedData,
+                    onFinally = { isSaving = false },
+                )
+            Toast
+                .makeText(
+                    context,
+                    if (ok) successMessage else failureMessage,
+                    Toast.LENGTH_SHORT,
+                ).show()
             if (ok) {
                 onDismiss()
             } else {

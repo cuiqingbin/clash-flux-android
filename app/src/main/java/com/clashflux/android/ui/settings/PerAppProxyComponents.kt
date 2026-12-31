@@ -61,7 +61,7 @@ internal fun PerAppProxyTopHeader(
     visibleCount: Int,
     isVpnRunning: Boolean,
     onNavigateBack: () -> Unit,
-    onTriggerVpnRestart: () -> Unit
+    onTriggerVpnRestart: () -> Unit,
 ) {
     ResponsiveHeaderRow(
         modifier = Modifier.fillMaxWidth(),
@@ -69,12 +69,12 @@ internal fun PerAppProxyTopHeader(
         leading = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onNavigateBack) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.cd_navigate_back)
+                        contentDescription = stringResource(R.string.cd_navigate_back),
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -84,17 +84,18 @@ internal fun PerAppProxyTopHeader(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.semanticHeading()
+                        modifier = Modifier.semanticHeading(),
                     )
                     LiveStatusText(
-                        text = when {
-                            isLoading -> "正在扫描已安装应用..."
-                            isLoadingSystemApps -> "正在加载系统应用..."
-                            else -> "已选 $selectedCount 个应用 · 显示 $visibleCount 个"
-                        },
+                        text =
+                            when {
+                                isLoading -> "正在扫描已安装应用..."
+                                isLoadingSystemApps -> "正在加载系统应用..."
+                                else -> "已选 $selectedCount 个应用 · 显示 $visibleCount 个"
+                            },
                         mode = LiveRegionMode.Polite,
                         fontSize = 11.sp,
-                        color = ClashFluxTheme.colors.mutedText
+                        color = ClashFluxTheme.colors.mutedText,
                     )
                 }
             }
@@ -106,36 +107,36 @@ internal fun PerAppProxyTopHeader(
                         "重连生效",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
-        }
+        },
     )
 }
 
 @Composable
 internal fun PerAppProxyModeSelector(
     currentMode: PerAppMode,
-    onModeChange: (PerAppMode) -> Unit
+    onModeChange: (PerAppMode) -> Unit,
 ) {
     // Mode selector: All / Blacklist / Whitelist
     ResponsiveChipGroup(
         modifier = Modifier.fillMaxWidth(),
         horizontalSpacing = 6.dp,
         verticalSpacing = 6.dp,
-        selectableGroup = true
+        selectableGroup = true,
     ) {
         listOf(
             PerAppMode.ALL to "全部代理",
             PerAppMode.BYPASS_SELECTED to "黑名单直连",
-            PerAppMode.PROXY_SELECTED to "白名单代理"
+            PerAppMode.PROXY_SELECTED to "白名单代理",
         ).forEach { (mode, label) ->
             val selected = currentMode == mode
             AccessibleFilterChip(
                 selected = selected,
                 onClick = { onModeChange(mode) },
-                label = { Text(label, fontSize = 12.sp) }
+                label = { Text(label, fontSize = 12.sp) },
             )
         }
     }
@@ -147,19 +148,19 @@ internal fun PerAppProxyFilterControls(
     showBatchActions: Boolean,
     onHideSystemAppsChange: (Boolean) -> Unit,
     onSelectAllVisible: () -> Unit,
-    onClearSelection: () -> Unit
+    onClearSelection: () -> Unit,
 ) {
     ResponsiveHeaderRow(
         modifier = Modifier.fillMaxWidth(),
         leading = {
             AccessibleSwitchRow(
                 checked = hideSystemApps,
-                onCheckedChange = onHideSystemAppsChange
+                onCheckedChange = onHideSystemAppsChange,
             ) {
                 Text(
                     text = "隐藏系统应用",
                     fontSize = 12.sp,
-                    color = ClashFluxTheme.colors.mutedText
+                    color = ClashFluxTheme.colors.mutedText,
                 )
             }
         },
@@ -172,11 +173,11 @@ internal fun PerAppProxyFilterControls(
                     Text(
                         "清空已选",
                         fontSize = 12.sp,
-                        color = ClashFluxTheme.colors.mutedText
+                        color = ClashFluxTheme.colors.mutedText,
                     )
                 }
             }
-        }
+        },
     )
 }
 
@@ -186,19 +187,19 @@ internal fun PerAppProxyAppCard(
     isChecked: Boolean,
     enabled: Boolean,
     iconCache: LruCache<String, ImageBitmap>,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
 ) {
     VergeCard(modifier = Modifier.fillMaxWidth()) {
         AccessibleCheckboxRow(
             checked = isChecked,
             onCheckedChange = { onToggle() },
             modifier = Modifier.fillMaxWidth(),
-            enabled = enabled
+            enabled = enabled,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AppIconThumbnail(
                     packageName = app.packageName,
-                    iconCache = iconCache
+                    iconCache = iconCache,
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -210,15 +211,16 @@ internal fun PerAppProxyAppCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (app.isSystemApp) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                             ) {
                                 Text(text = "系统", fontSize = 9.sp)
                             }
@@ -230,7 +232,7 @@ internal fun PerAppProxyAppCard(
                         fontSize = 11.sp,
                         color = ClashFluxTheme.colors.mutedText,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -242,7 +244,7 @@ internal fun PerAppProxyAppCard(
 internal fun PerAppProxyReconnectDialog(
     onDismiss: () -> Unit,
     onReconnectAndExit: () -> Unit,
-    onExitWithoutReconnect: () -> Unit
+    onExitWithoutReconnect: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -251,10 +253,11 @@ internal fun PerAppProxyReconnectDialog(
         confirmButton = {
             Button(
                 onClick = onReconnectAndExit,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
             ) {
                 Text("重连并退出")
             }
@@ -263,26 +266,27 @@ internal fun PerAppProxyReconnectDialog(
             TextButton(onClick = onExitWithoutReconnect) {
                 Text("稍后手动重连")
             }
-        }
+        },
     )
 }
 
 @Composable
 private fun AppIconThumbnail(
     packageName: String,
-    iconCache: LruCache<String, ImageBitmap>
+    iconCache: LruCache<String, ImageBitmap>,
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = iconCache.get(packageName), key1 = packageName) {
         if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                loadAppIconSafely {
-                    val drawable = context.packageManager.getApplicationIcon(packageName)
-                    drawable.toBitmap(width = 72, height = 72).asImageBitmap()
-                }?.also { loaded ->
-                    iconCache.put(packageName, loaded)
+            value =
+                withContext(Dispatchers.IO) {
+                    loadAppIconSafely {
+                        val drawable = context.packageManager.getApplicationIcon(packageName)
+                        drawable.toBitmap(width = 72, height = 72).asImageBitmap()
+                    }?.also { loaded ->
+                        iconCache.put(packageName, loaded)
+                    }
                 }
-            }
         }
     }
 
@@ -291,23 +295,25 @@ private fun AppIconThumbnail(
         Image(
             bitmap = loaded,
             contentDescription = null,
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
+            modifier =
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp)),
         )
     } else {
         Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
+            modifier =
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_android),
                 contentDescription = null,
                 tint = ClashFluxTheme.colors.mutedIcon,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp),
             )
         }
     }

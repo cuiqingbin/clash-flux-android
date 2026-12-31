@@ -4,11 +4,11 @@ import android.content.Context
 import com.clashflux.android.core.AtomicFileOps
 import com.clashflux.android.core.resolveActiveProfileConfig
 import com.clashflux.android.model.Profile
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Convenience [Context] overload that binds [ProfileRepository.loadProfiles] into the pure
@@ -18,7 +18,7 @@ internal suspend fun resolveActiveProfileConfig(context: Context): Pair<String?,
     val appContext = context.applicationContext
     return resolveActiveProfileConfig(
         filesDir = appContext.filesDir,
-        loadProfiles = { ProfileRepository.getInstance(appContext).loadProfiles() }
+        loadProfiles = { ProfileRepository.getInstance(appContext).loadProfiles() },
     )
 }
 
@@ -28,13 +28,12 @@ internal suspend fun resolveActiveProfileConfig(context: Context): Pair<String?,
  */
 internal class ProfileIndexStore(
     private val baseDir: File,
-    private val json: Json = Json { ignoreUnknownKeys = true }
+    private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-
     private data class CachedIndexSnapshot(
         val rawJson: String,
         val lastModified: Long,
-        val length: Long
+        val length: Long,
     )
 
     @Volatile
@@ -88,7 +87,7 @@ internal class ProfileIndexStore(
                 if (failOnUnrecoverableCorruption) {
                     throw IllegalStateException(
                         "配置索引 profiles.json 已损坏且无可用备份（已隔离至 $corruptName），已拒绝静默覆盖",
-                        e
+                        e,
                     )
                 }
                 emptyList()
@@ -101,22 +100,23 @@ internal class ProfileIndexStore(
         val indexFile = profilesIndexFile
         if (indexFile.exists() && indexFile.length() > 0L) {
             val cached = cachedIndexSnapshot
-            val existing = if (cached != null &&
-                cached.lastModified == indexFile.lastModified() &&
-                cached.length == indexFile.length()
-            ) {
-                cached.rawJson
-            } else {
-                indexWriteDiskReadCountForTesting.incrementAndGet()
-                val diskRaw = runCatching { indexFile.readText() }.getOrNull()
-                if (!diskRaw.isNullOrBlank() &&
-                    runCatching { json.decodeFromString<List<Profile>>(diskRaw) }.isSuccess
+            val existing =
+                if (cached != null &&
+                    cached.lastModified == indexFile.lastModified() &&
+                    cached.length == indexFile.length()
                 ) {
-                    diskRaw
+                    cached.rawJson
                 } else {
-                    null
+                    indexWriteDiskReadCountForTesting.incrementAndGet()
+                    val diskRaw = runCatching { indexFile.readText() }.getOrNull()
+                    if (!diskRaw.isNullOrBlank() &&
+                        runCatching { json.decodeFromString<List<Profile>>(diskRaw) }.isSuccess
+                    ) {
+                        diskRaw
+                    } else {
+                        null
+                    }
                 }
-            }
             if (!existing.isNullOrBlank() && existing != encoded) {
                 AtomicFileOps.writeTextAtomic(profilesIndexBackupFile, existing)
             }
@@ -126,12 +126,16 @@ internal class ProfileIndexStore(
         unrecoveredCorruptIndexName = null
     }
 
-    private fun updateIndexCache(indexFile: File, rawJson: String) {
-        cachedIndexSnapshot = CachedIndexSnapshot(
-            rawJson = rawJson,
-            lastModified = indexFile.lastModified(),
-            length = indexFile.length()
-        )
+    private fun updateIndexCache(
+        indexFile: File,
+        rawJson: String,
+    ) {
+        cachedIndexSnapshot =
+            CachedIndexSnapshot(
+                rawJson = rawJson,
+                lastModified = indexFile.lastModified(),
+                length = indexFile.length(),
+            )
     }
 
     private fun clearIndexCache() {
@@ -142,7 +146,7 @@ internal class ProfileIndexStore(
         val exists: Boolean,
         val isFile: Boolean,
         val lastModified: Long,
-        val length: Long
+        val length: Long,
     )
 
     internal fun snapshotYamlFile(file: File): YamlFileSnapshot {
@@ -152,7 +156,7 @@ internal class ProfileIndexStore(
             exists = exists,
             isFile = isFile,
             lastModified = if (exists) file.lastModified() else 0L,
-            length = if (isFile) file.length() else 0L
+            length = if (isFile) file.length() else 0L,
         )
     }
 
@@ -161,18 +165,22 @@ internal class ProfileIndexStore(
     internal fun createBackupIfPresent(
         target: File,
         nextContent: String,
-        existingContent: String? = null
+        existingContent: String? = null,
     ) {
-        val existing = existingContent ?: run {
-            if (!target.exists() || target.length() == 0L) return
-            target.readText()
-        }
+        val existing =
+            existingContent ?: run {
+                if (!target.exists() || target.length() == 0L) return
+                target.readText()
+            }
         if (existing.isNotBlank() && existing != nextContent) {
             AtomicFileOps.writeTextAtomic(backupFileFor(target), existing)
         }
     }
 
-    internal fun rollbackUpdatedYaml(yamlFile: File, previousYaml: String?) {
+    internal fun rollbackUpdatedYaml(
+        yamlFile: File,
+        previousYaml: String?,
+    ) {
         if (previousYaml != null) {
             runCatching { AtomicFileOps.writeTextAtomic(yamlFile, previousYaml) }
         } else {
@@ -182,12 +190,15 @@ internal class ProfileIndexStore(
 
     private fun findLatestQuarantinedCorruptIndexName(): String? {
         val prefix = "${profilesIndexFile.name}.corrupt."
-        val candidates = baseDir.listFiles { entry ->
-            entry.isFile && entry.name.startsWith(prefix)
-        }.orEmpty()
-        return candidates.maxWithOrNull(
-            compareBy<File> { it.lastModified() }.thenBy { it.name }
-        )?.name
+        val candidates =
+            baseDir
+                .listFiles { entry ->
+                    entry.isFile && entry.name.startsWith(prefix)
+                }.orEmpty()
+        return candidates
+            .maxWithOrNull(
+                compareBy<File> { it.lastModified() }.thenBy { it.name },
+            )?.name
     }
 
     private fun quarantineCorruptIndexFile(file: File): File? {

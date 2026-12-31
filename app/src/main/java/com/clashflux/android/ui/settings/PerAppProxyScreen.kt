@@ -51,23 +51,23 @@ internal fun hasPendingPerAppVpnChanges(
     currentMode: PerAppMode,
     currentPackages: Set<String>,
     baselineMode: PerAppMode,
-    baselinePackages: Set<String>
+    baselinePackages: Set<String>,
 ): Boolean = isVpnRunning && (currentMode != baselineMode || currentPackages != baselinePackages)
 
-internal fun sortInstalledApps(apps: List<AppInfo>): List<AppInfo> =
-    apps.sortedWith(compareBy({ it.isSystemApp }, { it.normalizedAppName }))
+internal fun sortInstalledApps(apps: List<AppInfo>): List<AppInfo> = apps.sortedWith(compareBy({ it.isSystemApp }, { it.normalizedAppName }))
 
 internal fun filterInstalledApps(
     apps: List<AppInfo>,
     searchQuery: String,
-    hideSystemApps: Boolean
+    hideSystemApps: Boolean,
 ): List<AppInfo> {
     val query = searchQuery.trim().lowercase()
     return apps.filter { app ->
         val systemOk = !hideSystemApps || !app.isSystemApp
-        val queryOk = query.isEmpty() ||
-            app.normalizedAppName.contains(query) ||
-            app.normalizedPackageName.contains(query)
+        val queryOk =
+            query.isEmpty() ||
+                app.normalizedAppName.contains(query) ||
+                app.normalizedPackageName.contains(query)
         systemOk && queryOk
     }
 }
@@ -79,30 +79,31 @@ internal fun <T> buildInstalledApps(
     selfPackageName: String,
     includeSystemApps: Boolean,
     onlySystemApps: Boolean = false,
-    resolveLabel: (T) -> String
+    resolveLabel: (T) -> String,
 ): List<AppInfo> {
-    val unsorted = candidates.mapNotNull { candidate ->
-        val pkgName = packageNameOf(candidate)
-        if (pkgName == selfPackageName) return@mapNotNull null
-        val isSystem = isSystemAppOf(candidate)
-        if (onlySystemApps) {
-            if (!isSystem) return@mapNotNull null
-        } else if (!includeSystemApps && isSystem) {
-            return@mapNotNull null
+    val unsorted =
+        candidates.mapNotNull { candidate ->
+            val pkgName = packageNameOf(candidate)
+            if (pkgName == selfPackageName) return@mapNotNull null
+            val isSystem = isSystemAppOf(candidate)
+            if (onlySystemApps) {
+                if (!isSystem) return@mapNotNull null
+            } else if (!includeSystemApps && isSystem) {
+                return@mapNotNull null
+            }
+            val name = resolveLabel(candidate)
+            AppInfo(
+                packageName = pkgName,
+                appName = name,
+                isSystemApp = isSystem,
+            )
         }
-        val name = resolveLabel(candidate)
-        AppInfo(
-            packageName = pkgName,
-            appName = name,
-            isSystemApp = isSystem
-        )
-    }
     return sortInstalledApps(unsorted)
 }
 
 internal fun mergeInstalledApps(
     existing: List<AppInfo>,
-    additional: List<AppInfo>
+    additional: List<AppInfo>,
 ): List<AppInfo> {
     if (additional.isEmpty()) return existing
     if (existing.isEmpty()) return sortInstalledApps(additional)
@@ -124,7 +125,7 @@ fun PerAppProxyScreen(
     modifier: Modifier = Modifier,
     isVpnRunning: Boolean = false,
     appliedPerAppMode: PerAppMode? = null,
-    appliedPerAppPackages: Set<String>? = null
+    appliedPerAppPackages: Set<String>? = null,
 ) {
     val context = LocalContext.current
     var localAppliedMode by remember { mutableStateOf(appliedPerAppMode ?: settings.perAppMode) }
@@ -144,13 +145,14 @@ fun PerAppProxyScreen(
         markRulesApplied()
         onRestartVpn()
     }
-    val hasPendingVpnChanges = hasPendingPerAppVpnChanges(
-        isVpnRunning = isVpnRunning,
-        currentMode = settings.perAppMode,
-        currentPackages = settings.perAppPackages,
-        baselineMode = baselineMode,
-        baselinePackages = baselinePackages
-    )
+    val hasPendingVpnChanges =
+        hasPendingPerAppVpnChanges(
+            isVpnRunning = isVpnRunning,
+            currentMode = settings.perAppMode,
+            currentPackages = settings.perAppPackages,
+            baselineMode = baselineMode,
+            baselinePackages = baselinePackages,
+        )
     var showReconnectDialog by rememberSaveable { mutableStateOf(false) }
 
     val handleBackNavigation = {
@@ -172,25 +174,27 @@ fun PerAppProxyScreen(
 
     LaunchedEffect(Unit) {
         val includeSystemOnStart = !settings.hideSystemApps
-        val loaded = loadInstalledAppsSafely {
-            withContext(Dispatchers.IO) {
-                val pm = context.packageManager
-                val selfPkg = context.packageName
-                val installed = pm.getInstalledPackagesCompat().mapNotNull { pkg ->
-                    val ai = pkg.applicationInfo ?: return@mapNotNull null
-                    pkg.packageName to ai
+        val loaded =
+            loadInstalledAppsSafely {
+                withContext(Dispatchers.IO) {
+                    val pm = context.packageManager
+                    val selfPkg = context.packageName
+                    val installed =
+                        pm.getInstalledPackagesCompat().mapNotNull { pkg ->
+                            val ai = pkg.applicationInfo ?: return@mapNotNull null
+                            pkg.packageName to ai
+                        }
+                    buildInstalledApps(
+                        candidates = installed,
+                        packageNameOf = { it.first },
+                        isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                        selfPackageName = selfPkg,
+                        includeSystemApps = includeSystemOnStart,
+                        onlySystemApps = false,
+                        resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() },
+                    )
                 }
-                buildInstalledApps(
-                    candidates = installed,
-                    packageNameOf = { it.first },
-                    isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                    selfPackageName = selfPkg,
-                    includeSystemApps = includeSystemOnStart,
-                    onlySystemApps = false,
-                    resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() }
-                )
             }
-        }
         apps = loaded
         systemAppsLoaded = includeSystemOnStart
         isLoading = false
@@ -200,25 +204,27 @@ fun PerAppProxyScreen(
         if (!isLoading && !settings.hideSystemApps && !systemAppsLoaded) {
             isLoadingSystemApps = true
             try {
-                val systemApps = loadInstalledAppsSafely {
-                    withContext(Dispatchers.IO) {
-                        val pm = context.packageManager
-                        val selfPkg = context.packageName
-                        val installed = pm.getInstalledPackagesCompat().mapNotNull { pkg ->
-                            val ai = pkg.applicationInfo ?: return@mapNotNull null
-                            pkg.packageName to ai
+                val systemApps =
+                    loadInstalledAppsSafely {
+                        withContext(Dispatchers.IO) {
+                            val pm = context.packageManager
+                            val selfPkg = context.packageName
+                            val installed =
+                                pm.getInstalledPackagesCompat().mapNotNull { pkg ->
+                                    val ai = pkg.applicationInfo ?: return@mapNotNull null
+                                    pkg.packageName to ai
+                                }
+                            buildInstalledApps(
+                                candidates = installed,
+                                packageNameOf = { it.first },
+                                isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                                selfPackageName = selfPkg,
+                                includeSystemApps = true,
+                                onlySystemApps = true,
+                                resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() },
+                            )
                         }
-                        buildInstalledApps(
-                            candidates = installed,
-                            packageNameOf = { it.first },
-                            isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                            selfPackageName = selfPkg,
-                            includeSystemApps = true,
-                            onlySystemApps = true,
-                            resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() }
-                        )
                     }
-                }
                 apps = mergeInstalledApps(apps, systemApps)
                 systemAppsLoaded = true
             } finally {
@@ -233,7 +239,7 @@ fun PerAppProxyScreen(
         initialValue = emptyList<AppInfo>(),
         key1 = apps,
         key2 = searchQuery,
-        key3 = settings.hideSystemApps
+        key3 = settings.hideSystemApps,
     ) {
         val listOrToggleChanged = lastFilteredAppsRef !== apps || lastHideSystemRef != settings.hideSystemApps
         lastFilteredAppsRef = apps
@@ -241,19 +247,20 @@ fun PerAppProxyScreen(
         if (!listOrToggleChanged && searchQuery.isNotBlank()) {
             delay(PER_APP_FILTER_DEBOUNCE_MS)
         }
-        value = withContext(Dispatchers.Default) {
-            filterInstalledApps(
-                apps = apps,
-                searchQuery = searchQuery,
-                hideSystemApps = settings.hideSystemApps
-            )
-        }
+        value =
+            withContext(Dispatchers.Default) {
+                filterInstalledApps(
+                    apps = apps,
+                    searchQuery = searchQuery,
+                    hideSystemApps = settings.hideSystemApps,
+                )
+            }
     }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "header_top") {
             PerAppProxyTopHeader(
@@ -263,7 +270,7 @@ fun PerAppProxyScreen(
                 visibleCount = filteredApps.size,
                 isVpnRunning = isVpnRunning,
                 onNavigateBack = handleBackNavigation,
-                onTriggerVpnRestart = triggerVpnRestart
+                onTriggerVpnRestart = triggerVpnRestart,
             )
         }
 
@@ -272,7 +279,7 @@ fun PerAppProxyScreen(
                 WarningBanner(
                     message = "分应用规则已修改，重连 VPN 后对隧道生效",
                     actionLabel = "立即重连",
-                    onActionClick = triggerVpnRestart
+                    onActionClick = triggerVpnRestart,
                 )
             }
         }
@@ -280,7 +287,7 @@ fun PerAppProxyScreen(
         item(key = "header_mode") {
             PerAppProxyModeSelector(
                 currentMode = settings.perAppMode,
-                onModeChange = onModeChange
+                onModeChange = onModeChange,
             )
         }
 
@@ -290,7 +297,7 @@ fun PerAppProxyScreen(
                 onValueChange = { searchQuery = it },
                 label = "搜索应用",
                 placeholder = "搜索应用名称或包名",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -303,53 +310,60 @@ fun PerAppProxyScreen(
                     val visiblePkgs = filteredApps.map { it.packageName }.toSet()
                     onSetPackages(settings.perAppPackages + visiblePkgs)
                 },
-                onClearSelection = { onSetPackages(emptySet()) }
+                onClearSelection = { onSetPackages(emptySet()) },
             )
         }
 
         if (isLoading) {
             item(key = "loading_state") {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     LiveProgressIndicator(
                         stateDescriptionText = stringResource(R.string.cd_loading_apps),
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
         } else if (filteredApps.isEmpty()) {
             item(key = "empty_state") {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     LiveStatusText(
                         text = if (searchQuery.isEmpty()) "未检测到已安装应用" else "未匹配到相关应用",
                         mode = LiveRegionMode.Polite,
                         color = ClashFluxTheme.colors.mutedText,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
                     )
                 }
             }
         } else {
             items(filteredApps, key = { it.packageName }) { app ->
-                val isChecked = when (settings.perAppMode) {
-                    PerAppMode.ALL -> true
-                    PerAppMode.BYPASS_SELECTED, PerAppMode.PROXY_SELECTED ->
-                        app.packageName in settings.perAppPackages
-                }
+                val isChecked =
+                    when (settings.perAppMode) {
+                        PerAppMode.ALL -> {
+                            true
+                        }
+
+                        PerAppMode.BYPASS_SELECTED, PerAppMode.PROXY_SELECTED -> {
+                            app.packageName in settings.perAppPackages
+                        }
+                    }
                 PerAppProxyAppCard(
                     app = app,
                     isChecked = isChecked,
                     enabled = settings.perAppMode != PerAppMode.ALL,
                     iconCache = iconCache,
-                    onToggle = { onTogglePackage(app.packageName) }
+                    onToggle = { onTogglePackage(app.packageName) },
                 )
             }
         }
@@ -367,7 +381,7 @@ fun PerAppProxyScreen(
             onExitWithoutReconnect = {
                 showReconnectDialog = false
                 onNavigateBack()
-            }
+            },
         )
     }
 }
@@ -381,9 +395,9 @@ private fun PackageManager.getInstalledPackagesCompat() =
     }
 
 internal suspend fun loadInstalledAppsSafely(
-    loader: suspend () -> List<AppInfo>
+    loader: suspend () -> List<AppInfo>,
 ): List<AppInfo> = runSuspendCatching { loader() }.getOrDefault(emptyList())
 
 internal suspend fun <T> loadAppIconSafely(
-    loader: suspend () -> T
+    loader: suspend () -> T,
 ): T? = runSuspendCatching { loader() }.getOrNull()

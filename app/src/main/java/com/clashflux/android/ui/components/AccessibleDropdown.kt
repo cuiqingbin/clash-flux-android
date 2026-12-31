@@ -44,7 +44,7 @@ fun AccessibleDropdownMenuItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    fontSize: TextUnit = 13.sp
+    fontSize: TextUnit = 13.sp,
 ) {
     DropdownMenuItem(
         text = {
@@ -52,24 +52,25 @@ fun AccessibleDropdownMenuItem(
                 text = text,
                 fontSize = fontSize,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
         },
-        trailingIcon = if (selected) {
-            {
-                Icon(
-                    painter = painterResource(R.drawable.ic_check),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        } else {
-            null
-        },
+        trailingIcon =
+            if (selected) {
+                {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                null
+            },
         onClick = onClick,
         modifier = modifier.semantics { this.selected = selected },
-        enabled = enabled
+        enabled = enabled,
     )
 }
 
@@ -91,13 +92,13 @@ fun <T> AccessibleReadOnlyDropdownField(
     enabled: Boolean = true,
     shape: Shape = OutlinedTextFieldDefaults.shape,
     textStyle: TextStyle = LocalTextStyle.current,
-    itemFontSize: TextUnit = 13.sp
+    itemFontSize: TextUnit = 13.sp,
 ) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { if (enabled) expanded = it },
-        modifier = modifier
+        modifier = modifier,
     ) {
         OutlinedTextField(
             value = selectedText,
@@ -106,15 +107,16 @@ fun <T> AccessibleReadOnlyDropdownField(
             enabled = enabled,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled)
-                .fillMaxWidth(),
+            modifier =
+                Modifier
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled)
+                    .fillMaxWidth(),
             shape = shape,
-            textStyle = textStyle
+            textStyle = textStyle,
         )
         ExposedDropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false }
+            onDismissRequest = { expanded = false },
         ) {
             options.forEach { option ->
                 AccessibleDropdownMenuItem(
@@ -124,7 +126,7 @@ fun <T> AccessibleReadOnlyDropdownField(
                     onClick = {
                         onOptionSelected(option)
                         expanded = false
-                    }
+                    },
                 )
             }
         }

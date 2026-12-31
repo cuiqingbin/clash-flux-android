@@ -5,7 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VlessParserRegressionTest {
-
     @Test
     fun percentDecodeUtf8_preservesLiteralPlusSignsAndMalformedEscapes() {
         assertEquals("Tokyo+Node +1%", VlessParser.percentDecodeUtf8("Tokyo+Node%20%2B1%25"))
@@ -15,8 +14,9 @@ class VlessParserRegressionTest {
 
     @Test
     fun parseVless_preservesLiteralPlusInRemarksAndQueryValues() {
-        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
-            "?security=tls&sni=cdn.example.com&type=ws&path=%2Fws+plus%2F1#HK+01%20BGP"
+        val uri =
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
+                "?security=tls&sni=cdn.example.com&type=ws&path=%2Fws+plus%2F1#HK+01%20BGP"
 
         val yaml = VlessParser.parseToClashYaml(uri)
         val proxies = ClashConfigEditor.extractProxies(yaml)
@@ -33,8 +33,9 @@ class VlessParserRegressionTest {
     @Test
     fun parseShadowsocks_parsesSip002PluginOptsAndPlusInBase64Password() {
         // aes-128-gcm:password+1 -> YWVzLTEyOC1nY206cGFzc3dvcmQrMQ==
-        val uri = "ss://YWVzLTEyOC1nY206cGFzc3dvcmQrMQ==@example.com:8388" +
-            "?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.com#SS+Plugin"
+        val uri =
+            "ss://YWVzLTEyOC1nY206cGFzc3dvcmQrMQ==@example.com:8388" +
+                "?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.com#SS+Plugin"
 
         val yaml = VlessParser.parseToClashYaml(uri)
         val proxies = ClashConfigEditor.extractProxies(yaml)
@@ -54,8 +55,9 @@ class VlessParserRegressionTest {
 
     @Test
     fun parseShadowsocks_parsesV2rayPluginFlagsAndPercentEncodedUserInfoFallback() {
-        val uri = "ss://chacha20-ietf-poly1305:my%2Bpass@example.com:443" +
-            "?plugin=v2ray-plugin%3Bmode%3Dwebsocket%3Btls%3Bskip-cert-verify%3D1%3Bhost%3Dws.example.com#SS+WS"
+        val uri =
+            "ss://chacha20-ietf-poly1305:my%2Bpass@example.com:443" +
+                "?plugin=v2ray-plugin%3Bmode%3Dwebsocket%3Btls%3Bskip-cert-verify%3D1%3Bhost%3Dws.example.com#SS+WS"
 
         val yaml = VlessParser.parseToClashYaml(uri)
         val proxies = ClashConfigEditor.extractProxies(yaml)
@@ -75,8 +77,9 @@ class VlessParserRegressionTest {
 
     @Test
     fun parseHysteria2_parsesPortHoppingAndNonNumericIntervalSafely() {
-        val numericUri = "hy2://secret%2Bpwd@example.com:443" +
-            "?mport=10000-20000&hop-interval=30&sni=hy.example.com&insecure=1#HY2+Hop"
+        val numericUri =
+            "hy2://secret%2Bpwd@example.com:443" +
+                "?mport=10000-20000&hop-interval=30&sni=hy.example.com&insecure=1#HY2+Hop"
         val nonNumericUri = "hy2://pwd@example.com:443?mport=5000,6000&hop-interval=abc#HY2+Raw"
 
         val yaml = VlessParser.parseToClashYaml("$numericUri\n$nonNumericUri")
@@ -103,6 +106,7 @@ class VlessParserRegressionTest {
         val passWithEncodedHashUri = "trojan://pass%23word@example.com:443#NoFragment"
 
         val singleNode = ClashConfigEditor.extractProxies(VlessParser.parseToClashYaml(singleParamUri)).single()
+
         @Suppress("UNCHECKED_CAST")
         val wsOpts = singleNode["ws-opts"] as Map<String, Any>
         assertEquals("/foo&bar", wsOpts["path"])

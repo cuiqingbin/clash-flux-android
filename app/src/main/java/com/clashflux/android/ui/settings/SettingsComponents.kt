@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.settings
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.clashflux.android.R
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.theme.clashFluxSwitchColors
@@ -54,9 +57,6 @@ import com.clashflux.android.ui.components.RequiredFieldLegend
 import com.clashflux.android.ui.components.ResponsiveKeyValueRow
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.minTouchTarget
-import androidx.annotation.DrawableRes
-import androidx.compose.ui.res.painterResource
-import com.clashflux.android.R
 
 internal data class ProxyPortsValidationResult(
     val mixedPort: Int? = null,
@@ -64,22 +64,23 @@ internal data class ProxyPortsValidationResult(
     val socksPort: Int? = null,
     val mixedError: String? = null,
     val httpError: String? = null,
-    val socksError: String? = null
+    val socksError: String? = null,
 ) {
     val isValid: Boolean
-        get() = mixedError == null &&
-            httpError == null &&
-            socksError == null &&
-            mixedPort != null &&
-            httpPort != null &&
-            socksPort != null
+        get() =
+            mixedError == null &&
+                httpError == null &&
+                socksError == null &&
+                mixedPort != null &&
+                httpPort != null &&
+                socksPort != null
 }
 
 internal fun validateProxyPortsInput(
     mixedInput: String,
     httpInput: String,
     socksInput: String,
-    controllerPort: Int = MihomoControllerClient.CONTROLLER_PORT
+    controllerPort: Int = MihomoControllerClient.CONTROLLER_PORT,
 ): ProxyPortsValidationResult {
     val m = mixedInput.toIntOrNull()
     val h = httpInput.toIntOrNull()
@@ -87,21 +88,24 @@ internal fun validateProxyPortsInput(
     val rangeError = "端口必须为 1024 到 65535 之间的数字"
     val controllerError = "端口不能与控制端口 ($controllerPort) 冲突"
 
-    val nextMixedErr = when {
-        m == null || m !in 1024..65535 -> rangeError
-        m == controllerPort -> controllerError
-        else -> null
-    }
-    var nextHttpErr = when {
-        h == null || h !in 1024..65535 -> rangeError
-        h == controllerPort -> controllerError
-        else -> null
-    }
-    var nextSocksErr = when {
-        s == null || s !in 1024..65535 -> rangeError
-        s == controllerPort -> controllerError
-        else -> null
-    }
+    val nextMixedErr =
+        when {
+            m == null || m !in 1024..65535 -> rangeError
+            m == controllerPort -> controllerError
+            else -> null
+        }
+    var nextHttpErr =
+        when {
+            h == null || h !in 1024..65535 -> rangeError
+            h == controllerPort -> controllerError
+            else -> null
+        }
+    var nextSocksErr =
+        when {
+            s == null || s !in 1024..65535 -> rangeError
+            s == controllerPort -> controllerError
+            else -> null
+        }
 
     if (nextMixedErr == null && nextHttpErr == null && m == h) {
         nextHttpErr = "不能与混合端口重复"
@@ -119,7 +123,7 @@ internal fun validateProxyPortsInput(
         socksPort = s,
         mixedError = nextMixedErr,
         httpError = nextHttpErr,
-        socksError = nextSocksErr
+        socksError = nextSocksErr,
     )
 }
 
@@ -130,7 +134,7 @@ internal fun EditProxyPortsDialog(
     initialSocks: Int,
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (mixedPort: Int, httpPort: Int, socksPort: Int) -> Unit
+    onSave: (mixedPort: Int, httpPort: Int, socksPort: Int) -> Unit,
 ) {
     var mixed by remember { mutableStateOf(initialMixed.toString()) }
     var http by remember { mutableStateOf(initialHttp.toString()) }
@@ -142,18 +146,20 @@ internal fun EditProxyPortsDialog(
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
         modifier = Modifier.imePadding(),
-        properties = DialogProperties(
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = !isSaving,
-            dismissOnClickOutside = !isSaving
-        ),
+        properties =
+            DialogProperties(
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = !isSaving,
+                dismissOnClickOutside = !isSaving,
+            ),
         title = { Text("配置本地代理端口", fontWeight = FontWeight.Bold) },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 RequiredFieldLegend()
 
@@ -169,7 +175,7 @@ internal fun EditProxyPortsDialog(
                     enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 ValidatedTextField(
                     value = http,
@@ -183,7 +189,7 @@ internal fun EditProxyPortsDialog(
                     enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 ValidatedTextField(
                     value = socks,
@@ -197,7 +203,7 @@ internal fun EditProxyPortsDialog(
                     enabled = !isSaving,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
@@ -215,17 +221,18 @@ internal fun EditProxyPortsDialog(
                     }
                 },
                 enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
             ) {
                 if (isSaving) {
                     LiveProgressIndicator(
                         stateDescriptionText = "正在保存代理端口",
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("保存中...")
@@ -238,7 +245,7 @@ internal fun EditProxyPortsDialog(
             TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text("取消")
             }
-        }
+        },
     )
 }
 
@@ -246,18 +253,19 @@ internal fun EditProxyPortsDialog(
 internal fun SettingClickableInfoItem(
     title: String,
     value: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     ResponsiveKeyValueRow(
-        modifier = Modifier
-            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-            .clickable(role = Role.Button) { onClick() }
-            .padding(vertical = 2.dp),
+        modifier =
+            Modifier
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                .clickable(role = Role.Button) { onClick() }
+                .padding(vertical = 2.dp),
         label = {
             Text(
                 text = title,
                 fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
         },
         value = {
@@ -265,9 +273,9 @@ internal fun SettingClickableInfoItem(
                 text = value,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
             )
-        }
+        },
     )
 }
 
@@ -277,27 +285,29 @@ private fun SettingItemRow(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    trailing: @Composable RowScope.() -> Unit
+    trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-            .padding(vertical = 4.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(24.dp),
             )
             Spacer(modifier = Modifier.size(12.dp))
             Column {
@@ -305,12 +315,12 @@ private fun SettingItemRow(
                     text = title,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = ClashFluxTheme.colors.mutedText
+                    color = ClashFluxTheme.colors.mutedText,
                 )
             }
         }
@@ -323,19 +333,19 @@ internal fun SettingNavigationItem(
     @DrawableRes icon: Int,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     SettingItemRow(
         icon = icon,
         title = title,
         subtitle = subtitle,
-        modifier = Modifier.clickable(role = Role.Button) { onClick() }
+        modifier = Modifier.clickable(role = Role.Button) { onClick() },
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = ClashFluxTheme.colors.mutedIcon,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -346,22 +356,23 @@ internal fun SettingSwitchItem(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
 ) {
     SettingItemRow(
         icon = icon,
         title = title,
         subtitle = subtitle,
-        modifier = Modifier.toggleable(
-            value = checked,
-            role = Role.Switch,
-            onValueChange = onCheckedChange
-        )
+        modifier =
+            Modifier.toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
     ) {
         Switch(
             checked = checked,
             onCheckedChange = null,
-            colors = clashFluxSwitchColors()
+            colors = clashFluxSwitchColors(),
         )
     }
 }
@@ -374,7 +385,7 @@ internal fun SettingDropdownItem(
     selectedValue: String,
     options: List<String>,
     onOptionSelected: (String) -> Unit,
-    formatLabel: (String) -> String = { it }
+    formatLabel: (String) -> String = { it },
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -382,41 +393,42 @@ internal fun SettingDropdownItem(
         icon = icon,
         title = title,
         subtitle = subtitle,
-        modifier = Modifier
-            .semantics { stateDescription = formatLabel(selectedValue) }
-            .clickable(role = Role.Button) { expanded = true }
+        modifier =
+            Modifier
+                .semantics { stateDescription = formatLabel(selectedValue) }
+                .clickable(role = Role.Button) { expanded = true },
     ) {
         Box {
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier =
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(10.dp),
+                        ).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = formatLabel(selectedValue),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     painter = painterResource(R.drawable.ic_keyboard_arrow_down),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp),
                 )
             }
 
             DropdownMenu(
                 expanded = expanded,
-                onDismissRequest = { expanded = false }
+                onDismissRequest = { expanded = false },
             ) {
                 options.forEach { option ->
                     val isSelected = option.equals(selectedValue, ignoreCase = true)
@@ -427,7 +439,7 @@ internal fun SettingDropdownItem(
                         onClick = {
                             expanded = false
                             onOptionSelected(option)
-                        }
+                        },
                     )
                 }
             }
@@ -436,14 +448,17 @@ internal fun SettingDropdownItem(
 }
 
 @Composable
-internal fun SettingInfoItem(title: String, value: String) {
+internal fun SettingInfoItem(
+    title: String,
+    value: String,
+) {
     ResponsiveKeyValueRow(
         modifier = Modifier.semantics(mergeDescendants = true) {},
         label = {
             Text(
                 text = title,
                 fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
         },
         value = {
@@ -451,8 +466,8 @@ internal fun SettingInfoItem(title: String, value: String) {
                 text = value,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = ClashFluxTheme.colors.mutedText
+                color = ClashFluxTheme.colors.mutedText,
             )
-        }
+        },
     )
 }

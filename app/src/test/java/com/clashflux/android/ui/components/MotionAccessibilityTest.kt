@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MotionAccessibilityTest {
-
     @Test
     fun isReducedMotionScale_treatsZeroAndNegativeAsReducedMotion() {
         assertTrue(isReducedMotionScale(0f))

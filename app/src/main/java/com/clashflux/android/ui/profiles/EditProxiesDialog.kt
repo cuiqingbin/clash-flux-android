@@ -58,22 +58,25 @@ internal data class EditableProxyItem(
     val name: String = map["name"]?.toString() ?: "",
     val server: String = map["server"]?.toString() ?: "",
     val type: String = map["type"]?.toString() ?: "",
-    val port: String = map["port"]?.toString() ?: ""
+    val port: String = map["port"]?.toString() ?: "",
 )
 
-internal fun toEditableProxyItem(rowId: Long, map: Map<String, Any>): EditableProxyItem =
+internal fun toEditableProxyItem(
+    rowId: Long,
+    map: Map<String, Any>,
+): EditableProxyItem =
     EditableProxyItem(
         rowId = rowId,
         map = map,
         name = map["name"]?.toString() ?: "",
         server = map["server"]?.toString() ?: "",
         type = map["type"]?.toString() ?: "",
-        port = map["port"]?.toString() ?: ""
+        port = map["port"]?.toString() ?: "",
     )
 
 internal fun filterProxyItems(
     items: List<EditableProxyItem>,
-    filterText: String
+    filterText: String,
 ): List<EditableProxyItem> {
     if (filterText.isBlank()) return items
     val query = filterText.trim()
@@ -91,14 +94,14 @@ fun EditProxiesDialog(
     isSaving: Boolean = false,
     saveError: String? = null,
     onDismiss: () -> Unit,
-    onSave: (List<Map<String, Any>>) -> Unit
+    onSave: (List<Map<String, Any>>) -> Unit,
 ) {
     var nextRowId by remember(initialProxies) { mutableLongStateOf(initialProxies.size.toLong()) }
     var proxyItems by remember(initialProxies) {
         mutableStateOf(
             initialProxies.mapIndexed { idx, map ->
                 toEditableProxyItem(rowId = idx.toLong(), map = map)
-            }
+            },
         )
     }
     var filterText by remember { mutableStateOf("") }
@@ -109,7 +112,7 @@ fun EditProxiesDialog(
     val filteredProxies by produceState(
         initialValue = proxyItems,
         key1 = proxyItems,
-        key2 = filterText
+        key2 = filterText,
     ) {
         val itemsChanged = lastFilteredItemsRef !== proxyItems
         lastFilteredItemsRef = proxyItems
@@ -119,9 +122,10 @@ fun EditProxiesDialog(
             if (!itemsChanged) {
                 delay(PROXY_FILTER_DEBOUNCE_MS)
             }
-            value = withContext(Dispatchers.Default) {
-                filterProxyItems(proxyItems, filterText)
-            }
+            value =
+                withContext(Dispatchers.Default) {
+                    filterProxyItems(proxyItems, filterText)
+                }
         }
     }
     val relaxTextTruncation = LocalDensity.current.fontScale >= 1.5f
@@ -135,166 +139,173 @@ fun EditProxiesDialog(
         saveLabel = "保存更改",
         isSaving = isSaving,
         saveEnabled = !isSaving,
-        onSave = { onSave(proxyItems.map { it.map }) }
+        onSave = { onSave(proxyItems.map { it.map }) },
     ) {
-                Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-                AdaptiveTwoColumnRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    firstWeight = 1f,
-                    secondWeight = null,
-                    horizontalSpacing = 8.dp,
-                    verticalSpacing = 8.dp,
-                    first = { fieldModifier ->
-                        SearchField(
-                            value = filterText,
-                            onValueChange = { filterText = it },
-                            label = "搜索节点",
-                            placeholder = "搜索节点名称或服务器",
-                            modifier = fieldModifier
-                        )
-                    },
-                    second = { buttonModifier ->
-                        Button(
-                            onClick = { isAddingNewProxy = true },
-                            enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = buttonModifier
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_add),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("添加", fontSize = 13.sp)
-                        }
-                    }
+        AdaptiveTwoColumnRow(
+            modifier = Modifier.fillMaxWidth(),
+            firstWeight = 1f,
+            secondWeight = null,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            first = { fieldModifier ->
+                SearchField(
+                    value = filterText,
+                    onValueChange = { filterText = it },
+                    label = "搜索节点",
+                    placeholder = "搜索节点名称或服务器",
+                    modifier = fieldModifier,
                 )
+            },
+            second = { buttonModifier ->
+                Button(
+                    onClick = { isAddingNewProxy = true },
+                    enabled = !isSaving,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = buttonModifier,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("添加", fontSize = 13.sp)
+                }
+            },
+        )
 
-                Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-                if (filteredProxies.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
+        if (filteredProxies.isEmpty()) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                LiveStatusText(
+                    text = if (filterText.isBlank()) "暂无代理节点" else "无匹配节点",
+                    mode = LiveRegionMode.Polite,
+                    color = ClashFluxTheme.colors.mutedText,
+                    fontSize = 14.sp,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(filteredProxies, key = { it.rowId }) { item ->
+                    val displayName = item.name.ifEmpty { "未命名" }
+                    val displayType = item.type.ifEmpty { "vless" }.uppercase()
+                    val addressText = "${item.server}:${item.port}"
+                    val textMaxLines = if (relaxTextTruncation) Int.MAX_VALUE else 2
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors =
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            ),
                     ) {
-                        LiveStatusText(
-                            text = if (filterText.isBlank()) "暂无代理节点" else "无匹配节点",
-                            mode = LiveRegionMode.Polite,
-                            color = ClashFluxTheme.colors.mutedText,
-                            fontSize = 14.sp
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredProxies, key = { it.rowId }) { item ->
-                            val displayName = item.name.ifEmpty { "未命名" }
-                            val displayType = item.type.ifEmpty { "vless" }.uppercase()
-                            val addressText = "${item.server}:${item.port}"
-                            val textMaxLines = if (relaxTextTruncation) Int.MAX_VALUE else 2
-
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                )
-                            ) {
-                                ResponsiveHeaderRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    stackThreshold = 300.dp,
-                                    leading = {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            ResponsiveChipGroup(
-                                                horizontalSpacing = 8.dp,
-                                                verticalSpacing = 4.dp
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = displayType,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                Text(
-                                                    text = displayName,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = textMaxLines,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-
-                                            Spacer(modifier = Modifier.height(4.dp))
+                        ResponsiveHeaderRow(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                            stackThreshold = 300.dp,
+                            leading = {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    ResponsiveChipGroup(
+                                        horizontalSpacing = 8.dp,
+                                        verticalSpacing = 4.dp,
+                                    ) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
                                             Text(
-                                                text = addressText,
-                                                fontSize = 12.sp,
-                                                color = ClashFluxTheme.colors.mutedText,
-                                                maxLines = textMaxLines,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = displayType,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
-                                    },
-                                    trailing = {
-                                        IconButton(
-                                            onClick = { editingRowId = item.rowId },
-                                            enabled = !isSaving
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_edit),
-                                                contentDescription = stringResource(R.string.cd_proxy_edit, displayName),
-                                                tint = ClashFluxTheme.colors.mutedIcon,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = {
-                                                proxyItems = proxyItems.filterNot { it.rowId == item.rowId }
-                                            },
-                                            enabled = !isSaving
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_delete_outline),
-                                                contentDescription = stringResource(R.string.cd_proxy_delete, displayName),
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                        Text(
+                                            text = displayName,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = textMaxLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                )
-                            }
-                        }
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = addressText,
+                                        fontSize = 12.sp,
+                                        color = ClashFluxTheme.colors.mutedText,
+                                        maxLines = textMaxLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
+                            trailing = {
+                                IconButton(
+                                    onClick = { editingRowId = item.rowId },
+                                    enabled = !isSaving,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_edit),
+                                        contentDescription = stringResource(R.string.cd_proxy_edit, displayName),
+                                        tint = ClashFluxTheme.colors.mutedIcon,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        proxyItems = proxyItems.filterNot { it.rowId == item.rowId }
+                                    },
+                                    enabled = !isSaving,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_delete_outline),
+                                        contentDescription = stringResource(R.string.cd_proxy_delete, displayName),
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            },
+                        )
                     }
                 }
+            }
+        }
     }
 
     val activeEditingRowId = editingRowId
     if (activeEditingRowId != null || isAddingNewProxy) {
-        val targetProxy = activeEditingRowId?.let { id ->
-            proxyItems.firstOrNull { it.rowId == id }?.map
-        }
+        val targetProxy =
+            activeEditingRowId?.let { id ->
+                proxyItems.firstOrNull { it.rowId == id }?.map
+            }
         ProxyDetailEditDialog(
             initialProxy = targetProxy,
             isNew = isAddingNewProxy,
@@ -316,7 +327,7 @@ fun EditProxiesDialog(
                 proxyItems = next
                 editingRowId = null
                 isAddingNewProxy = false
-            }
+            },
         )
     }
 }

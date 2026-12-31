@@ -51,24 +51,25 @@ fun AccessibleSwitchRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.SpaceBetween,
-    labelContent: @Composable RowScope.() -> Unit
+    labelContent: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = modifier
-            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-            .clip(RoundedCornerShape(8.dp))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            ),
+        modifier =
+            modifier
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                .clip(RoundedCornerShape(8.dp))
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ),
         horizontalArrangement = horizontalArrangement,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier.weight(1f, fill = false),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             labelContent()
         }
@@ -77,7 +78,7 @@ fun AccessibleSwitchRow(
             checked = checked,
             onCheckedChange = null,
             enabled = enabled,
-            colors = clashFluxSwitchColors()
+            colors = clashFluxSwitchColors(),
         )
     }
 }
@@ -94,43 +95,45 @@ fun AccessibleCheckboxRow(
     enabled: Boolean = true,
     checkboxLeading: Boolean = false,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.SpaceBetween,
-    checkboxColors: CheckboxColors = CheckboxDefaults.colors(
-        checkedColor = MaterialTheme.colorScheme.primary,
-        checkmarkColor = MaterialTheme.colorScheme.onPrimary
-    ),
-    labelContent: @Composable RowScope.() -> Unit
+    checkboxColors: CheckboxColors =
+        CheckboxDefaults.colors(
+            checkedColor = MaterialTheme.colorScheme.primary,
+            checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    labelContent: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = modifier
-            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-            .clip(RoundedCornerShape(8.dp))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange
-            ),
+        modifier =
+            modifier
+                .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                .clip(RoundedCornerShape(8.dp))
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
+                ),
         horizontalArrangement = horizontalArrangement,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         if (checkboxLeading) {
             Checkbox(
                 checked = checked,
                 onCheckedChange = null,
                 enabled = enabled,
-                colors = checkboxColors
+                colors = checkboxColors,
             )
             Spacer(modifier = Modifier.width(8.dp))
             Row(
                 modifier = Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 labelContent()
             }
         } else {
             Row(
                 modifier = Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 labelContent()
             }
@@ -139,7 +142,7 @@ fun AccessibleCheckboxRow(
                 checked = checked,
                 onCheckedChange = null,
                 enabled = enabled,
-                colors = checkboxColors
+                colors = checkboxColors,
             )
         }
     }
@@ -155,14 +158,14 @@ fun AccessibleDialogSurface(
     shape: Shape = RoundedCornerShape(16.dp),
     color: Color = MaterialTheme.colorScheme.surface,
     tonalElevation: Dp = 6.dp,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     Surface(
         modifier = modifier.semantics { this.paneTitle = paneTitle },
         shape = shape,
         color = color,
         tonalElevation = tonalElevation,
-        content = content
+        content = content,
     )
 }
 
@@ -176,12 +179,12 @@ fun AccessibleDialogHeader(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     titleFontSize: TextUnit = 20.sp,
-    trailingAction: @Composable () -> Unit = {}
+    trailingAction: @Composable () -> Unit = {},
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -191,7 +194,7 @@ fun AccessibleDialogHeader(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semanticHeading()
+                modifier = Modifier.semanticHeading(),
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -199,7 +202,7 @@ fun AccessibleDialogHeader(
                     fontSize = 12.sp,
                     color = ClashFluxTheme.colors.mutedText,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

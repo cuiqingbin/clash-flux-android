@@ -8,7 +8,6 @@ import android.util.Log
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.resolveActiveProfileConfig
 import com.clashflux.android.model.ConnectionStatus
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +16,13 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicBoolean
 
 class BootReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         if (!isSupportedBootAction(intent?.action)) {
             return
         }
@@ -43,7 +45,7 @@ class BootReceiver : BroadcastReceiver() {
                     isVpnPermissionGranted = { VpnService.prepare(appContext) == null },
                     hasUsableProfile = { resolveActiveProfileConfig(appContext) != null },
                     onStartVpn = { ClashVpnService.start(appContext) },
-                    onFinish = finishOnce
+                    onFinish = finishOnce,
                 )
             } finally {
                 finishOnce()
@@ -56,9 +58,7 @@ class BootReceiver : BroadcastReceiver() {
         private const val TAG = "BootReceiver"
         internal const val BOOT_CHECK_TIMEOUT_MS = 8_000L
 
-        internal fun isSupportedBootAction(action: String?): Boolean {
-            return action == Intent.ACTION_BOOT_COMPLETED
-        }
+        internal fun isSupportedBootAction(action: String?): Boolean = action == Intent.ACTION_BOOT_COMPLETED
 
         internal suspend fun executeBootAutoStart(
             timeoutMs: Long = BOOT_CHECK_TIMEOUT_MS,
@@ -67,7 +67,7 @@ class BootReceiver : BroadcastReceiver() {
             isVpnPermissionGranted: () -> Boolean,
             hasUsableProfile: suspend () -> Boolean,
             onStartVpn: () -> Unit,
-            onFinish: () -> Unit
+            onFinish: () -> Unit,
         ): Boolean {
             val finished = AtomicBoolean(false)
             try {
