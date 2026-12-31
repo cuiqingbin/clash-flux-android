@@ -291,6 +291,9 @@ internal class VpnTransitionStateMachine(
     var sessionBaselineDown: Long = 0L
         private set
 
+    private fun hasPendingTransitionJobLocked(): Boolean =
+        transitionJob?.isCompleted == false
+
     fun recordStartId(startId: Int) {
         synchronized(transitionLock) {
             latestStartId = startId
@@ -303,7 +306,7 @@ internal class VpnTransitionStateMachine(
             latestStartId = startId
             val stop = ClashVpnService.shouldSelfStopOnUnhandledStartCommand(
                 state = state.value,
-                hasActiveTransitionJob = transitionJob?.isActive == true
+                hasActiveTransitionJob = hasPendingTransitionJobLocked()
             )
             val promoted = if (stop) {
                 val prev = isForegroundPromoted
@@ -341,7 +344,7 @@ internal class VpnTransitionStateMachine(
                 restartExisting = restartExisting,
                 state = currentState,
                 activeTransitionKind = activeTransitionKind,
-                hasActiveTransitionJob = transitionJob?.isActive == true
+                hasActiveTransitionJob = hasPendingTransitionJobLocked()
             )
             if (isDuplicate) {
                 val dupTitle = if (currentState == ConnectionStatus.Connected) "正在运行" else "正在连接"
@@ -371,7 +374,7 @@ internal class VpnTransitionStateMachine(
                 } else {
                     val isIdle = state.value != ConnectionStatus.Connected &&
                         !hasVpnInterface &&
-                        transitionJob?.isActive != true
+                        !hasPendingTransitionJobLocked()
                     val stopId = if (latestStartId > 0) latestStartId else startId
                     isIdle to stopId
                 }
@@ -387,6 +390,8 @@ internal class VpnTransitionStateMachine(
 
         var destroyedDuringPromote = false
         var duplicateAfterPromote = false
+        var assignedToken = 0L
+        var previousJob: Job? = null
         var nextJob: Job? = null
 
         synchronized(transitionLock) {
@@ -399,20 +404,30 @@ internal class VpnTransitionStateMachine(
                         restartExisting = restartExisting,
                         state = currentState,
                         activeTransitionKind = activeTransitionKind,
-                        hasActiveTransitionJob = transitionJob?.isActive == true
+                        hasActiveTransitionJob = hasPendingTransitionJobLocked()
                     )
                 ) {
                     duplicateAfterPromote = true
                 } else {
                     val token = ++transitionToken
+                    assignedToken = token
                     activeTransitionKind = ClashVpnService.TransitionKind.START
-                    val previousJob = transitionJob
+                    val prevJob = transitionJob
+                    previousJob = prevJob
                     val createdJob = scope.launch(start = CoroutineStart.LAZY) {
-                        previousJob?.cancelAndJoin()
-                        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) return@launch
-                        stateStore.updateState(ConnectionStatus.Connecting)
+                        prevJob?.cancelAndJoin()
+                        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive() || transitionToken != token) {
+                            return@launch
+                        }
+                        synchronized(transitionLock) {
+                            if (transitionToken == token && !destroyed.get() && serviceCallbacks.isServiceInstanceActive()) {
+                                stateStore.updateState(ConnectionStatus.Connecting)
+                            }
+                        }
                         lifecycleMutex.withLock {
-                            if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) return@withLock
+                            if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive() || transitionToken != token) {
+                                return@withLock
+                            }
                             if (restartExisting || state.value == ConnectionStatus.Connected || hasVpnInterface) {
                                 teardownLocked(
                                     stopServiceAfter = false,
@@ -444,9 +459,19 @@ internal class VpnTransitionStateMachine(
             return false
         }
 
+        previousJob?.cancel()
         if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
-            stateStore.updateState(ConnectionStatus.Connecting)
-            serviceCallbacks.requestTileUpdate()
+            val shouldRequestTileUpdate = synchronized(transitionLock) {
+                if (transitionToken == assignedToken && !destroyed.get()) {
+                    stateStore.updateState(ConnectionStatus.Connecting)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRequestTileUpdate) {
+                serviceCallbacks.requestTileUpdate()
+            }
         }
         if (!destroyed.get()) {
             nextJob?.start()
@@ -458,6 +483,7 @@ internal class VpnTransitionStateMachine(
         var immediateStop = false
         var wasPromoted = false
         var shouldMarkDisconnecting = false
+        var assignedToken = 0L
         var previousJob: Job? = null
         var nextJob: Job? = null
 
@@ -468,7 +494,7 @@ internal class VpnTransitionStateMachine(
             }
             if (ClashVpnService.shouldStopImmediatelyOnStopCommand(
                     state = state.value,
-                    hasActiveTransitionJob = transitionJob?.isActive == true,
+                    hasActiveTransitionJob = hasPendingTransitionJobLocked(),
                     hasVpnInterface = hasVpnInterface
                 )
             ) {
@@ -479,8 +505,9 @@ internal class VpnTransitionStateMachine(
                 immediateStop = true
             } else {
                 val token = ++transitionToken
+                assignedToken = token
                 activeTransitionKind = ClashVpnService.TransitionKind.STOP
-                shouldMarkDisconnecting = state.value != ConnectionStatus.Disconnected || transitionJob?.isActive == true
+                shouldMarkDisconnecting = state.value != ConnectionStatus.Disconnected || hasPendingTransitionJobLocked()
                 previousJob = transitionJob
                 val createdJob = scope.launch(start = CoroutineStart.LAZY) {
                     previousJob?.join()
@@ -515,8 +542,17 @@ internal class VpnTransitionStateMachine(
 
         previousJob?.cancel()
         if (shouldMarkDisconnecting && serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
-            stateStore.updateState(ConnectionStatus.Disconnecting)
-            serviceCallbacks.requestTileUpdate()
+            val shouldRequestTileUpdate = synchronized(transitionLock) {
+                if (transitionToken == assignedToken && !destroyed.get()) {
+                    stateStore.updateState(ConnectionStatus.Disconnecting)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRequestTileUpdate) {
+                serviceCallbacks.requestTileUpdate()
+            }
         }
         if (!destroyed.get()) {
             nextJob?.start()
@@ -570,10 +606,10 @@ internal class VpnTransitionStateMachine(
         }
     }
 
-    private suspend fun ensureStartCanProceed() {
+    private suspend fun ensureStartCanProceed(ownerToken: Long) {
         currentCoroutineContext().ensureActive()
-        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) {
-            throw CancellationException("VPN service destroyed or superseded")
+        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive() || transitionToken != ownerToken) {
+            throw CancellationException("VPN service destroyed, superseded, or stale transition token")
         }
     }
 
@@ -595,7 +631,7 @@ internal class VpnTransitionStateMachine(
 
     private suspend fun startLocked(ownerToken: Long, startId: Int) {
         try {
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             monitorCallbacks.ensureTotalTrafficLoaded()
             if (!coreTunBridge.initCore()) {
                 abortStartLocked(
@@ -605,7 +641,7 @@ internal class VpnTransitionStateMachine(
                 )
                 return
             }
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             coreTunBridge.onCoreInitialized()
 
             val resolved = coreTunBridge.resolveProfile()
@@ -613,22 +649,22 @@ internal class VpnTransitionStateMachine(
                 abortStartLocked("未找到可用配置，请先导入订阅", startId, ownerToken)
                 return
             }
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             if (!coreTunBridge.loadConfig(resolved.second)) {
                 abortStartLocked("配置加载失败，请检查节点或 YAML 格式", startId, ownerToken)
                 return
             }
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             coreTunBridge.onConfigLoaded(resolved.first, resolved.second)
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             if (!coreTunBridge.establishTun()) {
                 abortStartLocked("VPN 权限未授予或系统拒绝建立隧道", startId, ownerToken)
                 return
             }
             hasVpnInterface = true
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             val tunFd = ClashVpnService.duplicateTunFdOrNull {
                 coreTunBridge.duplicateTunFd() ?: throw IllegalStateException("dup failed")
             }
@@ -639,7 +675,7 @@ internal class VpnTransitionStateMachine(
             }
 
             try {
-                ensureStartCanProceed()
+                ensureStartCanProceed(ownerToken)
             } catch (e: CancellationException) {
                 coreTunBridge.closeDetachedTunFd(tunFd)
                 throw e
@@ -660,20 +696,20 @@ internal class VpnTransitionStateMachine(
                 monitorCallbacks.resetSessionCounters(baseUp, baseDown)
             }
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             monitorCallbacks.registerNetworkMonitor(serviceCallbacks.isServiceInstanceActive())
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             monitorCallbacks.registerPowerStateReceiver()
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             monitorCallbacks.applyRouteSnapshot()
             stateStore.updateState(ConnectionStatus.Connected)
             monitorCallbacks.syncCoreSuspend()
             serviceCallbacks.updateConnectedNotification()
             serviceCallbacks.requestTileUpdate()
 
-            ensureStartCanProceed()
+            ensureStartCanProceed(ownerToken)
             monitorCallbacks.startTrafficTicker()
         } catch (e: CancellationException) {
             teardownLocked(

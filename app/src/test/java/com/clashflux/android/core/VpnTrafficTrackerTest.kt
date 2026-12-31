@@ -2,6 +2,12 @@ package com.clashflux.android.core
 
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -136,5 +142,169 @@ class VpnTrafficTrackerTest {
         assertTrue(persisted.size >= 2)
 
         tracker.stopTicker()
+    }
+
+    @Test
+    fun `syncTrafficSnapshot serializes concurrent polling and teardown forceFlush without losing or duplicating traffic`() {
+        VpnServiceStateBus.resetSessionCounters(baseUp = 0L, baseDown = 0L, connectedAtElapsedMs = 1_000L)
+        VpnServiceStateBus.updateTotalTraffic(TrafficStats(up = 10_000L, down = 20_000L))
+
+        val firstQueryEntered = CountDownLatch(1)
+        val allowFirstQueryFinish = CountDownLatch(1)
+        val queryCallIndex = AtomicInteger(0)
+        val inFlightQueries = AtomicInteger(0)
+        val maxConcurrentQueries = AtomicInteger(0)
+        val persisted = mutableListOf<TrafficStats>()
+        val workerError = AtomicReference<Throwable?>(null)
+
+        val tracker = VpnTrafficTracker(
+            elapsedRealtimeMs = { 5_000L },
+            queryTraffic = { 100L to 200L },
+            queryTotalTraffic = {
+                val active = inFlightQueries.incrementAndGet()
+                maxConcurrentQueries.accumulateAndGet(active, ::maxOf)
+                try {
+                    when (queryCallIndex.incrementAndGet()) {
+                        1 -> {
+                            firstQueryEntered.countDown()
+                            assertTrue(allowFirstQueryFinish.await(2, TimeUnit.SECONDS))
+                            500L to 1_000L
+                        }
+                        else -> 900L to 1_800L
+                    }
+                } finally {
+                    inFlightQueries.decrementAndGet()
+                }
+            },
+            persistTraffic = { snapshot ->
+                synchronized(persisted) { persisted.add(snapshot) }
+            }
+        )
+
+        val pollThread = thread {
+            runCatching {
+                tracker.syncTrafficSnapshot(
+                    includeInstantSpeed = true,
+                    forceFlush = false,
+                    lastPersistElapsedMs = 1_000L
+                )
+            }.onFailure { workerError.compareAndSet(null, it) }
+        }
+        assertTrue(firstQueryEntered.await(2, TimeUnit.SECONDS))
+
+        val teardownStarted = CountDownLatch(1)
+        val teardownThread = thread {
+            teardownStarted.countDown()
+            runCatching {
+                tracker.syncTrafficSnapshot(
+                    includeInstantSpeed = false,
+                    forceFlush = true,
+                    lastPersistElapsedMs = 0L
+                )
+            }.onFailure { workerError.compareAndSet(null, it) }
+        }
+        assertTrue(teardownStarted.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50L)
+        assertEquals("teardown query must wait for in-flight snapshotLock", 1, queryCallIndex.get())
+
+        allowFirstQueryFinish.countDown()
+        pollThread.join(2_000L)
+        teardownThread.join(2_000L)
+
+        assertEquals(null, workerError.get())
+        assertEquals(1, maxConcurrentQueries.get())
+        assertEquals(2, queryCallIndex.get())
+        assertEquals(TrafficStats(900L, 1_800L), VpnServiceStateBus.sessionTraffic.value)
+        assertEquals(TrafficStats(10_900L, 21_800L), VpnServiceStateBus.totalTraffic.value)
+        assertEquals(listOf(TrafficStats(10_900L, 21_800L)), persisted)
+    }
+
+    @Test
+    fun `persistTotalTraffic forceFlush serializes with in-flight syncTrafficSnapshot and persists latest total`() {
+        VpnServiceStateBus.resetSessionCounters(baseUp = 0L, baseDown = 0L, connectedAtElapsedMs = 1_000L)
+        VpnServiceStateBus.updateTotalTraffic(TrafficStats(up = 10_000L, down = 20_000L))
+
+        val queryEntered = CountDownLatch(1)
+        val allowQueryFinish = CountDownLatch(1)
+        val persisted = mutableListOf<TrafficStats>()
+        val workerError = AtomicReference<Throwable?>(null)
+
+        val tracker = VpnTrafficTracker(
+            elapsedRealtimeMs = { 5_000L },
+            queryTraffic = { 50L to 100L },
+            queryTotalTraffic = {
+                queryEntered.countDown()
+                assertTrue(allowQueryFinish.await(2, TimeUnit.SECONDS))
+                600L to 1_200L
+            },
+            persistTraffic = { snapshot ->
+                synchronized(persisted) { persisted.add(snapshot) }
+            }
+        )
+
+        val pollThread = thread {
+            runCatching {
+                tracker.syncTrafficSnapshot(
+                    includeInstantSpeed = true,
+                    forceFlush = false,
+                    lastPersistElapsedMs = 1_000L
+                )
+            }.onFailure { workerError.compareAndSet(null, it) }
+        }
+        assertTrue(queryEntered.await(2, TimeUnit.SECONDS))
+
+        val teardownStarted = CountDownLatch(1)
+        val teardownThread = thread {
+            teardownStarted.countDown()
+            runCatching {
+                tracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+            }.onFailure { workerError.compareAndSet(null, it) }
+        }
+        assertTrue(teardownStarted.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50L)
+        assertTrue("persistTotalTraffic must wait for snapshotLock", persisted.isEmpty())
+
+        allowQueryFinish.countDown()
+        pollThread.join(2_000L)
+        teardownThread.join(2_000L)
+
+        assertEquals(null, workerError.get())
+        assertEquals(TrafficStats(10_600L, 21_200L), VpnServiceStateBus.totalTraffic.value)
+        assertEquals(listOf(TrafficStats(10_600L, 21_200L)), persisted)
+    }
+
+    @Test
+    fun `persistTotalTraffic keeps dirty flag when persistTraffic throws so subsequent forceFlush retries`() {
+        VpnServiceStateBus.resetSessionCounters(baseUp = 0L, baseDown = 0L, connectedAtElapsedMs = 1_000L)
+        VpnServiceStateBus.updateTotalTraffic(TrafficStats(up = 10_000L, down = 20_000L))
+
+        val shouldFail = AtomicBoolean(true)
+        val persisted = mutableListOf<TrafficStats>()
+        val tracker = VpnTrafficTracker(
+            elapsedRealtimeMs = { 5_000L },
+            queryTraffic = { 0L to 0L },
+            queryTotalTraffic = { 300L to 400L },
+            persistTraffic = { snapshot ->
+                if (shouldFail.get()) {
+                    throw IllegalStateException("disk full")
+                }
+                persisted.add(snapshot)
+            }
+        )
+
+        val failed = runCatching {
+            tracker.syncTrafficSnapshot(
+                includeInstantSpeed = false,
+                forceFlush = true,
+                lastPersistElapsedMs = 0L
+            )
+        }
+        assertTrue(failed.isFailure)
+        assertTrue(persisted.isEmpty())
+
+        shouldFail.set(false)
+        val persistedAt = tracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+        assertEquals(5_000L, persistedAt)
+        assertEquals(listOf(TrafficStats(10_300L, 20_400L)), persisted)
     }
 }

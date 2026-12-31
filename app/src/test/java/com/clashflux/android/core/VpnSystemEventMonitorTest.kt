@@ -1,5 +1,8 @@
 package com.clashflux.android.core
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.PowerManager
 import com.clashflux.android.model.ConnectionStatus
@@ -10,9 +13,11 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import sun.misc.Unsafe
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VpnSystemEventMonitorTest {
@@ -268,5 +273,88 @@ class VpnSystemEventMonitorTest {
         runCurrent()
         assertEquals(1, syncCount)
         assertEquals(1, platform.packageUnregisterCount)
+    }
+
+    private class RecordingContext : ContextWrapper(null) {
+        var appContextRef: Context? = null
+        val unregisteredReceivers: MutableList<BroadcastReceiver> = mutableListOf()
+
+        override fun getApplicationContext(): Context? = appContextRef
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) {
+            if (receiver != null) {
+                unregisteredReceivers.add(receiver)
+            }
+        }
+    }
+
+    private fun allocateRecordingContext(appContext: Context? = null): RecordingContext {
+        val field = Unsafe::class.java.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        val unsafe = field.get(null) as Unsafe
+        return (unsafe.allocateInstance(RecordingContext::class.java) as RecordingContext).apply {
+            appContextRef = appContext
+            // Initialize list field because Unsafe.allocateInstance bypasses constructors
+            val listField = RecordingContext::class.java.getDeclaredField("unregisteredReceivers")
+            listField.isAccessible = true
+            listField.set(this, mutableListOf<BroadcastReceiver>())
+        }
+    }
+
+    @Test
+    fun `resolveAppContext normalizes to applicationContext and safely falls back when null`() {
+        val appContext = allocateRecordingContext()
+        val serviceContext = allocateRecordingContext(appContext = appContext)
+
+        assertSame(appContext, VpnSystemEventMonitor.resolveAppContext { serviceContext })
+
+        val nullAppContext = allocateRecordingContext(appContext = null)
+        assertSame(nullAppContext, VpnSystemEventMonitor.resolveAppContext { nullAppContext })
+    }
+
+    @Test
+    fun `default unregisterReceiver normalizes contextProvider to applicationContext and falls back when null`() = runTest {
+        val appContext = allocateRecordingContext()
+        val serviceContext = allocateRecordingContext(appContext = appContext)
+        val registeredPower = mutableListOf<BroadcastReceiver>()
+        val registeredPackage = mutableListOf<BroadcastReceiver>()
+
+        val monitor = VpnSystemEventMonitor(
+            contextProvider = { serviceContext },
+            serviceScope = this,
+            readScreenInteractive = { true },
+            readDeviceIdleMode = { false },
+            registerPowerReceiver = { registeredPower.add(it) },
+            registerPackageReceiver = { registeredPackage.add(it) }
+        )
+
+        monitor.registerPowerStateReceiver()
+        monitor.registerPackageChangeReceiver()
+        monitor.unregisterPowerStateReceiver()
+        monitor.unregisterPackageChangeReceiver()
+
+        assertEquals(1, registeredPower.size)
+        assertEquals(1, registeredPackage.size)
+        assertEquals(registeredPower + registeredPackage, appContext.unregisteredReceivers)
+        assertTrue(serviceContext.unregisteredReceivers.isEmpty())
+
+        // Fallback when applicationContext returns null
+        val fallbackContext = allocateRecordingContext(appContext = null)
+        val fallbackRegistered = mutableListOf<BroadcastReceiver>()
+        val fallbackMonitor = VpnSystemEventMonitor(
+            contextProvider = { fallbackContext },
+            serviceScope = this,
+            readScreenInteractive = { true },
+            readDeviceIdleMode = { false },
+            registerPowerReceiver = { fallbackRegistered.add(it) },
+            registerPackageReceiver = { fallbackRegistered.add(it) }
+        )
+
+        fallbackMonitor.registerPowerStateReceiver()
+        fallbackMonitor.registerPackageChangeReceiver()
+        fallbackMonitor.close()
+
+        assertEquals(2, fallbackRegistered.size)
+        assertEquals(fallbackRegistered.toSet(), fallbackContext.unregisteredReceivers.toSet())
     }
 }

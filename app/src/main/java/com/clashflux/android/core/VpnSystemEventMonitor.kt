@@ -92,10 +92,10 @@ internal class VpnSystemEventMonitor private constructor(
         contextProvider: () -> Context,
         serviceScope: CoroutineScope,
         readScreenInteractive: () -> Boolean = {
-            contextProvider().getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            resolveAppContext(contextProvider).getSystemService(PowerManager::class.java)?.isInteractive ?: true
         },
         readDeviceIdleMode: () -> Boolean = {
-            contextProvider().getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+            resolveAppContext(contextProvider).getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
         },
         suspendCore: (Boolean) -> Unit = { suspend ->
             MihomoCoreManager.suspendCore(suspend)
@@ -106,7 +106,12 @@ internal class VpnSystemEventMonitor private constructor(
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
             }
-            ContextCompat.registerReceiver(contextProvider(), receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(
+                resolveAppContext(contextProvider),
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         },
         registerPackageReceiver: (BroadcastReceiver) -> Unit = { receiver ->
             val filter = IntentFilter().apply {
@@ -114,13 +119,18 @@ internal class VpnSystemEventMonitor private constructor(
                 addAction(Intent.ACTION_PACKAGE_REMOVED)
                 addDataScheme("package")
             }
-            ContextCompat.registerReceiver(contextProvider(), receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(
+                resolveAppContext(contextProvider),
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         },
         unregisterReceiver: (BroadcastReceiver) -> Unit = { receiver ->
-            contextProvider().unregisterReceiver(receiver)
+            resolveAppContext(contextProvider).unregisterReceiver(receiver)
         },
         syncInstalledApps: () -> Unit = {
-            MihomoCoreManager.syncInstalledApps(contextProvider().applicationContext)
+            MihomoCoreManager.syncInstalledApps(resolveAppContext(contextProvider))
         },
         logWarning: (String) -> Unit = { message -> Log.w(TAG, message) }
     ) : this(
@@ -311,6 +321,11 @@ internal class VpnSystemEventMonitor private constructor(
     companion object {
         private const val TAG = "ClashVpnService"
         internal const val PACKAGE_CHANGE_SYNC_DEBOUNCE_MS = 2_000L
+
+        internal fun resolveAppContext(contextProvider: () -> Context): Context {
+            val context = contextProvider()
+            return context.applicationContext ?: context
+        }
 
         internal fun shouldSuspendCoreForPowerState(
             isVpnConnected: Boolean,

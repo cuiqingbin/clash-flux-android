@@ -54,7 +54,7 @@ class ClashVpnService : VpnService() {
         setUnderlyingNetworks = { networks -> setUnderlyingNetworks(networks) }
     )
     private val systemEventMonitor = VpnSystemEventMonitor(
-        contextProvider = { this },
+        contextProvider = { applicationContext },
         serviceScope = serviceScope
     )
     private val trafficTracker = VpnTrafficTracker(

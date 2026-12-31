@@ -3,10 +3,12 @@ package com.clashflux.android.core
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +45,8 @@ class ClashVpnServiceStateMachineTest {
         var initCoreCalls = 0
         var loadConfigCalls = 0
         var stopTunCalls = 0
-        val stoppedTunTokens = mutableListOf<Long>()
-        val closedDetachedFds = mutableListOf<Int>()
+        val stoppedTunTokens = Collections.synchronizedList(mutableListOf<Long>())
+        val closedDetachedFds = Collections.synchronizedList(mutableListOf<Int>())
         var closeInterfaceCalls = 0
         var registerNetworkCalls = 0
         var registerPowerCalls = 0
@@ -52,11 +54,11 @@ class ClashVpnServiceStateMachineTest {
         var ensureTotalTrafficLoadedCalls = 0
         var promoteForegroundCalls = 0
         var removeForegroundNotificationCalls = 0
-        val lifecycleOrder = mutableListOf<String>()
-        var closeCollaboratorsClearGlobal = mutableListOf<Boolean>()
+        val lifecycleOrder = Collections.synchronizedList(mutableListOf<String>())
+        val closeCollaboratorsClearGlobal = Collections.synchronizedList(mutableListOf<Boolean>())
         var markDestroyedCalls = 0
-        val stopSelfStartIds = mutableListOf<Int>()
-        val suspendCalls = mutableListOf<Boolean>()
+        val stopSelfStartIds = Collections.synchronizedList(mutableListOf<Int>())
+        val suspendCalls = Collections.synchronizedList(mutableListOf<Boolean>())
         var tileUpdates = 0
 
         val stateMachine = VpnTransitionStateMachine(
@@ -418,12 +420,13 @@ class ClashVpnServiceStateMachineTest {
             val startLatch = CountDownLatch(1)
             val doneLatch = CountDownLatch(4)
             val failed = AtomicBoolean(false)
+            val workerError = AtomicReference<Throwable?>(null)
 
             try {
                 repeat(4) { workerId ->
                     executor.submit {
                         try {
-                            startLatch.await(2, TimeUnit.SECONDS)
+                            startLatch.await(5, TimeUnit.SECONDS)
                             var prevToken = 0L
                             repeat(25) { i ->
                                 if ((workerId + i) % 2 == 0) {
@@ -437,15 +440,16 @@ class ClashVpnServiceStateMachineTest {
                                 }
                                 prevToken = current
                             }
-                        } catch (_: Throwable) {
-                            failed.set(true)
+                        } catch (t: Throwable) {
+                            workerError.compareAndSet(null, t)
                         } finally {
                             doneLatch.countDown()
                         }
                     }
                 }
                 startLatch.countDown()
-                assertTrue(doneLatch.await(5, TimeUnit.SECONDS))
+                assertTrue(doneLatch.await(10, TimeUnit.SECONDS))
+                assertNull("Unexpected exception in concurrent worker: ${workerError.get()}", workerError.get())
                 assertFalse("transitionToken must remain monotonic under concurrent access", failed.get())
 
                 // Final stop converges cleanly to Disconnected
@@ -743,5 +747,26 @@ class ClashVpnServiceStateMachineTest {
         assertEquals(1, loggedErrors.size)
         assertEquals("boom", loggedErrors.single().message)
         assertEquals(listOf(8), stoppedIds)
+    }
+
+    @Test
+    fun `back-to-back restart followed by stop before coroutine dispatch cancels earlier start jobs and converges to Disconnected`() = runTest {
+        val h = Harness(this)
+
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = 1))
+        val firstStartJob = h.stateMachine.transitionJob
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = 2))
+        val secondStartJob = h.stateMachine.transitionJob
+        h.stateMachine.enqueueStop(stopStartId = 3)
+
+        // Both superseded start jobs must be cancelled synchronously before any coroutine body runs
+        assertTrue(firstStartJob?.isCancelled == true)
+        assertTrue(secondStartJob?.isCancelled == true)
+
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertFalse(h.stateMachine.hasVpnInterface)
+        assertEquals(MihomoCoreManager.INVALID_TUN_SESSION_TOKEN, h.stateMachine.activeTunSessionToken)
     }
 }

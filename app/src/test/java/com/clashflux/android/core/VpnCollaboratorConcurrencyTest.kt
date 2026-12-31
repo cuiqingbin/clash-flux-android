@@ -1,6 +1,8 @@
 package com.clashflux.android.core
 
 import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.ContextWrapper
 import com.clashflux.android.model.ConnectionStatus
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -20,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import sun.misc.Unsafe
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VpnCollaboratorConcurrencyTest {
@@ -248,5 +251,76 @@ class VpnCollaboratorConcurrencyTest {
         monitor.close()
         runCurrent()
         assertEquals(listOf(false), suspendCalls)
+    }
+
+    private class RecordingContext : ContextWrapper(null) {
+        var appContextRef: Context? = null
+        val unregisteredReceivers: MutableList<BroadcastReceiver> = mutableListOf()
+
+        override fun getApplicationContext(): Context? = appContextRef
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) {
+            if (receiver != null) {
+                synchronized(unregisteredReceivers) {
+                    unregisteredReceivers.add(receiver)
+                }
+            }
+        }
+    }
+
+    private fun allocateRecordingContext(appContext: Context? = null): RecordingContext {
+        val field = Unsafe::class.java.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        val unsafe = field.get(null) as Unsafe
+        return (unsafe.allocateInstance(RecordingContext::class.java) as RecordingContext).apply {
+            appContextRef = appContext
+            val listField = RecordingContext::class.java.getDeclaredField("unregisteredReceivers")
+            listField.isAccessible = true
+            listField.set(this, mutableListOf<BroadcastReceiver>())
+        }
+    }
+
+    @Test
+    fun `VpnSystemEventMonitor immediately unregisters package receiver on applicationContext when close races with registerPackageChangeReceiver`() = runTest {
+        val registerEntered = CountDownLatch(1)
+        val allowRegisterFinish = CountDownLatch(1)
+        val registeredReceivers = mutableListOf<BroadcastReceiver>()
+        val appContext = allocateRecordingContext()
+        val serviceContext = allocateRecordingContext(appContext = appContext)
+
+        val monitor = VpnSystemEventMonitor(
+            contextProvider = { serviceContext },
+            serviceScope = this,
+            readScreenInteractive = { true },
+            readDeviceIdleMode = { false },
+            registerPowerReceiver = { receiver ->
+                synchronized(registeredReceivers) { registeredReceivers.add(receiver) }
+            },
+            registerPackageReceiver = { receiver ->
+                synchronized(registeredReceivers) { registeredReceivers.add(receiver) }
+                registerEntered.countDown()
+                allowRegisterFinish.await(2, TimeUnit.SECONDS)
+            }
+        )
+
+        val worker = thread {
+            monitor.registerPackageChangeReceiver()
+        }
+        assertTrue(registerEntered.await(2, TimeUnit.SECONDS))
+
+        // Close while registerPackageReceiver is in flight
+        monitor.close()
+        allowRegisterFinish.countDown()
+        worker.join(2_000L)
+
+        // Receiver registered during close race must be immediately unregistered on applicationContext
+        assertEquals(1, registeredReceivers.size)
+        assertEquals(registeredReceivers, appContext.unregisteredReceivers)
+        assertTrue(serviceContext.unregisteredReceivers.isEmpty())
+
+        // Subsequent register calls after close are no-ops
+        monitor.registerPackageChangeReceiver()
+        monitor.registerPowerStateReceiver()
+        assertEquals(1, registeredReceivers.size)
     }
 }

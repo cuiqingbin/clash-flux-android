@@ -39,28 +39,29 @@ internal class VpnTrafficTracker(
         }
     )
 
-    @Volatile
+    private val snapshotLock = Any()
     private var trafficPersistDirty: Boolean = false
 
     private val tickerLock = Any()
     private var closed: Boolean = false
     private var tickerJob: Job? = null
 
-    fun persistTotalTraffic(forceFlush: Boolean, lastPersistElapsedMs: Long): Long {
-        val now = elapsedRealtimeMs()
-        if (!shouldPersistTraffic(trafficPersistDirty, now - lastPersistElapsedMs, forceFlush)) {
-            return lastPersistElapsedMs
+    fun persistTotalTraffic(forceFlush: Boolean, lastPersistElapsedMs: Long): Long =
+        synchronized(snapshotLock) {
+            val now = elapsedRealtimeMs()
+            if (!shouldPersistTraffic(trafficPersistDirty, now - lastPersistElapsedMs, forceFlush)) {
+                return@synchronized lastPersistElapsedMs
+            }
+            persistTraffic(VpnServiceStateBus.totalTraffic.value)
+            trafficPersistDirty = false
+            now
         }
-        persistTraffic(VpnServiceStateBus.totalTraffic.value)
-        trafficPersistDirty = false
-        return now
-    }
 
     fun syncTrafficSnapshot(
         includeInstantSpeed: Boolean,
         forceFlush: Boolean,
         lastPersistElapsedMs: Long
-    ): Long {
+    ): Long = synchronized(snapshotLock) {
         val connectedAt = VpnServiceStateBus.connectedAtRealtime
         if (connectedAt > 0L) {
             val elapsedSec = ((elapsedRealtimeMs() - connectedAt) / 1000L).coerceAtLeast(0L)
@@ -108,7 +109,7 @@ internal class VpnTrafficTracker(
         if (includeInstantSpeed) {
             VpnServiceStateBus.updateSpeedHistory(computed.nextSpeedHistory)
         }
-        return updatedPersistElapsed
+        updatedPersistElapsed
     }
 
     fun startTicker(
