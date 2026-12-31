@@ -144,63 +144,116 @@ internal fun computeTrafficSnapshotUpdate(
 }
 
 /**
+ * VPN 连接状态与最近错误存储接口：生产环境桥接 [VpnServiceStateBus]，测试环境默认使用 [LocalVpnStateStore]。
+ */
+internal interface VpnStateStore {
+    val state: StateFlow<ConnectionStatus>
+    val lastError: StateFlow<String?>
+    fun updateState(next: ConnectionStatus)
+    fun updateError(error: String?)
+}
+
+internal class LocalVpnStateStore : VpnStateStore {
+    private val _state = MutableStateFlow(ConnectionStatus.Disconnected)
+    override val state: StateFlow<ConnectionStatus> = _state.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    override val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    override fun updateState(next: ConnectionStatus) {
+        _state.value = next
+    }
+
+    override fun updateError(error: String?) {
+        _lastError.value = error
+    }
+}
+
+/**
+ * 服务实例归属、前台通知、磁贴刷新、自停与启动失败日志回调接口。
+ */
+internal interface VpnServiceCallbacks {
+    fun isServiceInstanceActive(): Boolean = true
+    fun markInstanceDestroyedIfActive() {}
+    fun promoteForeground(title: String, body: String): Boolean = true
+    fun updateConnectedNotification() {}
+    fun removeForegroundNotification() {}
+    fun stopSelf(startId: Int) {}
+    fun requestTileUpdate() {}
+    fun logStartFailure(error: Exception) {}
+
+    companion object {
+        val NoOp: VpnServiceCallbacks = object : VpnServiceCallbacks {}
+    }
+}
+
+/**
+ * Mihomo 内核初始化、配置加载与 TUN 文件描述符生命周期桥接接口。
+ */
+internal interface VpnCoreTunBridge {
+    suspend fun initCore(): Boolean = true
+    fun lastCoreError(): String? = null
+    fun onCoreInitialized() {}
+    suspend fun resolveProfile(): Pair<String?, String>? = null
+    suspend fun loadConfig(configPath: String): Boolean = true
+    suspend fun onConfigLoaded(profileId: String?, configPath: String) {}
+    suspend fun establishTun(): Boolean = true
+    fun duplicateTunFd(): Int? = 42
+    fun onDuplicateTunFdFailed() {}
+    fun startTun(tunFd: Int): Long = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
+    fun closeDetachedTunFd(tunFd: Int) {}
+    fun stopTun(token: Long): Boolean = true
+    fun closeVpnInterface() {}
+    fun suspendCore(suspend: Boolean) {}
+
+    companion object {
+        val NoOp: VpnCoreTunBridge = object : VpnCoreTunBridge {}
+    }
+}
+
+/**
+ * 流量统计、路由快照与网络/电源等系统监控协作者回调接口。
+ */
+internal interface VpnMonitorCallbacks {
+    fun ensureTotalTrafficLoaded() {}
+    fun queryBaselineTraffic(): Pair<Long, Long> = 0L to 0L
+    fun resetSessionCounters(baseUp: Long, baseDown: Long) {}
+    fun registerNetworkMonitor(clearGlobalState: Boolean) {}
+    fun registerPowerStateReceiver() {}
+    fun applyRouteSnapshot() {}
+    fun syncCoreSuspend() {}
+    fun startTrafficTicker() {}
+    fun stopTrafficTicker() {}
+    fun syncTrafficOnTeardown() {}
+    fun persistTrafficOnTeardown() {}
+    fun unregisterMonitors(clearGlobalState: Boolean) {}
+    fun closeCollaborators(clearGlobalState: Boolean) {}
+    fun clearAppliedRouteSnapshot() {}
+    fun resetDisconnectCounters() {}
+
+    companion object {
+        val NoOp: VpnMonitorCallbacks = object : VpnMonitorCallbacks {}
+    }
+}
+
+/**
  * 生产级纯 Kotlin VPN 生命周期状态机：统一编排 [ClashVpnService] 的串行启停/重启、
  * `transitionLock` 同步、`ownerToken`/`transitionToken` 所有权守卫、多实例隔离、
  * 启动尾段协作式取消校验、失败回滚与 `onDestroy` 后置活态资源回收。
  */
 internal class VpnTransitionStateMachine(
     private val scope: CoroutineScope,
-    externalState: StateFlow<ConnectionStatus>? = null,
-    externalLastError: StateFlow<String?>? = null,
-    private val onStateChanged: ((ConnectionStatus) -> Unit)? = null,
-    private val onErrorChanged: ((String?) -> Unit)? = null,
-    private val isServiceInstanceActive: () -> Boolean = { true },
-    private val markInstanceDestroyedIfActive: () -> Unit = {},
-    private val onEnsureTotalTrafficLoaded: () -> Unit = {},
-    private val onPromoteForeground: (title: String, body: String) -> Boolean = { _, _ -> true },
-    private val onUpdateConnectedNotification: () -> Unit = {},
-    private val onRemoveForegroundNotification: () -> Unit = {},
-    private val initCore: suspend () -> Boolean,
-    private val lastCoreError: () -> String? = { null },
-    private val onCoreInitialized: () -> Unit = {},
-    private val resolveProfile: suspend () -> Pair<String?, String>?,
-    private val loadConfig: suspend (String) -> Boolean,
-    private val onConfigLoaded: suspend (profileId: String?, configPath: String) -> Unit = { _, _ -> },
-    private val establishTun: suspend () -> Boolean,
-    private val duplicateTunFd: () -> Int? = { 42 },
-    private val onDuplicateTunFdFailed: () -> Unit = {},
-    private val startTun: (Int) -> Long,
-    private val closeDetachedTunFd: (Int) -> Unit = {},
-    private val stopTun: (Long) -> Boolean = { true },
-    private val closeVpnInterface: () -> Unit = {},
-    private val queryBaselineTraffic: () -> Pair<Long, Long> = { 0L to 0L },
-    private val onSessionCountersReset: (baseUp: Long, baseDown: Long) -> Unit = { _, _ -> },
-    private val onRegisterNetworkMonitor: (clearGlobalState: Boolean) -> Unit = {},
-    private val onRegisterPowerStateReceiver: () -> Unit = {},
-    private val onApplyRouteSnapshot: () -> Unit = {},
-    private val onSyncCoreSuspend: () -> Unit = {},
-    private val onStartTrafficTicker: () -> Unit = {},
-    private val onStopTrafficTicker: () -> Unit = {},
-    private val onSyncTrafficOnTeardown: () -> Unit = {},
-    private val onPersistTrafficOnTeardown: () -> Unit = {},
-    private val onUnregisterMonitors: (clearGlobalState: Boolean) -> Unit = {},
-    private val onCloseCollaborators: (clearGlobalState: Boolean) -> Unit = {},
-    private val onClearAppliedRouteSnapshot: () -> Unit = {},
-    private val onResetDisconnectCounters: () -> Unit = {},
-    private val onSuspendCore: (Boolean) -> Unit = {},
-    private val onStopSelf: (Int) -> Unit = {},
-    private val onTileUpdate: () -> Unit = {},
-    private val onStartFailureLog: (Exception) -> Unit = {}
+    private val stateStore: VpnStateStore = LocalVpnStateStore(),
+    private val serviceCallbacks: VpnServiceCallbacks = VpnServiceCallbacks.NoOp,
+    private val coreTunBridge: VpnCoreTunBridge = VpnCoreTunBridge.NoOp,
+    private val monitorCallbacks: VpnMonitorCallbacks = VpnMonitorCallbacks.NoOp
 ) {
     private val lifecycleMutex = Mutex()
     private val transitionLock = Any()
     private val destroyed = AtomicBoolean(false)
 
-    private val localState = MutableStateFlow(ConnectionStatus.Disconnected)
-    val state: StateFlow<ConnectionStatus> = externalState ?: localState.asStateFlow()
-
-    private val localLastError = MutableStateFlow<String?>(null)
-    val lastError: StateFlow<String?> = externalLastError ?: localLastError.asStateFlow()
+    val state: StateFlow<ConnectionStatus> = stateStore.state
+    val lastError: StateFlow<String?> = stateStore.lastError
 
     @Volatile
     var transitionJob: Job? = null
@@ -238,22 +291,6 @@ internal class VpnTransitionStateMachine(
     var sessionBaselineDown: Long = 0L
         private set
 
-    private fun updateState(next: ConnectionStatus) {
-        if (onStateChanged != null) {
-            onStateChanged.invoke(next)
-        } else {
-            localState.value = next
-        }
-    }
-
-    private fun updateError(error: String?) {
-        if (onErrorChanged != null) {
-            onErrorChanged.invoke(error)
-        } else {
-            localLastError.value = error
-        }
-    }
-
     fun recordStartId(startId: Int) {
         synchronized(transitionLock) {
             latestStartId = startId
@@ -279,17 +316,17 @@ internal class VpnTransitionStateMachine(
         }
         if (shouldStop) {
             if (wasPromoted) {
-                onRemoveForegroundNotification()
+                serviceCallbacks.removeForegroundNotification()
             }
-            onStopSelf(startId)
+            serviceCallbacks.stopSelf(startId)
         }
     }
 
     private fun promoteForegroundSafely(title: String, body: String): Boolean =
         try {
-            onPromoteForeground(title, body)
+            serviceCallbacks.promoteForeground(title, body)
         } catch (e: Exception) {
-            onStartFailureLog(e)
+            serviceCallbacks.logStartFailure(e)
             false
         }
 
@@ -324,9 +361,9 @@ internal class VpnTransitionStateMachine(
             if (isDuplicateAtPhase1) {
                 return false
             }
-            if (isServiceInstanceActive() && !destroyed.get()) {
-                updateError(ClashVpnService.FOREGROUND_PROMOTION_ERROR)
-                onTileUpdate()
+            if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
+                stateStore.updateError(ClashVpnService.FOREGROUND_PROMOTION_ERROR)
+                serviceCallbacks.requestTileUpdate()
             }
             val (shouldStopSelf, effectiveStartId) = synchronized(transitionLock) {
                 if (destroyed.get()) {
@@ -340,10 +377,10 @@ internal class VpnTransitionStateMachine(
                 }
             }
             if (shouldStopSelf) {
-                if (isServiceInstanceActive() && !destroyed.get()) {
-                    updateState(ConnectionStatus.Disconnected)
+                if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
+                    stateStore.updateState(ConnectionStatus.Disconnected)
                 }
-                onStopSelf(effectiveStartId)
+                serviceCallbacks.stopSelf(effectiveStartId)
             }
             return false
         }
@@ -372,10 +409,10 @@ internal class VpnTransitionStateMachine(
                     val previousJob = transitionJob
                     val createdJob = scope.launch(start = CoroutineStart.LAZY) {
                         previousJob?.cancelAndJoin()
-                        if (destroyed.get() || !isServiceInstanceActive()) return@launch
-                        updateState(ConnectionStatus.Connecting)
+                        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) return@launch
+                        stateStore.updateState(ConnectionStatus.Connecting)
                         lifecycleMutex.withLock {
-                            if (destroyed.get() || !isServiceInstanceActive()) return@withLock
+                            if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) return@withLock
                             if (restartExisting || state.value == ConnectionStatus.Connected || hasVpnInterface) {
                                 teardownLocked(
                                     stopServiceAfter = false,
@@ -400,16 +437,16 @@ internal class VpnTransitionStateMachine(
         }
 
         if (destroyedDuringPromote) {
-            onRemoveForegroundNotification()
+            serviceCallbacks.removeForegroundNotification()
             return false
         }
         if (duplicateAfterPromote) {
             return false
         }
 
-        if (isServiceInstanceActive() && !destroyed.get()) {
-            updateState(ConnectionStatus.Connecting)
-            onTileUpdate()
+        if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
+            stateStore.updateState(ConnectionStatus.Connecting)
+            serviceCallbacks.requestTileUpdate()
         }
         if (!destroyed.get()) {
             nextJob?.start()
@@ -470,16 +507,16 @@ internal class VpnTransitionStateMachine(
 
         if (immediateStop) {
             if (wasPromoted) {
-                onRemoveForegroundNotification()
+                serviceCallbacks.removeForegroundNotification()
             }
-            onStopSelf(stopStartId)
+            serviceCallbacks.stopSelf(stopStartId)
             return
         }
 
         previousJob?.cancel()
-        if (shouldMarkDisconnecting && isServiceInstanceActive() && !destroyed.get()) {
-            updateState(ConnectionStatus.Disconnecting)
-            onTileUpdate()
+        if (shouldMarkDisconnecting && serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
+            stateStore.updateState(ConnectionStatus.Disconnecting)
+            serviceCallbacks.requestTileUpdate()
         }
         if (!destroyed.get()) {
             nextJob?.start()
@@ -491,8 +528,8 @@ internal class VpnTransitionStateMachine(
             if (destroyed.get()) return
             latestStartId
         }
-        if (isServiceInstanceActive()) {
-            updateError(ClashVpnService.REVOKED_PERMISSION_ERROR)
+        if (serviceCallbacks.isServiceInstanceActive()) {
+            stateStore.updateError(ClashVpnService.REVOKED_PERMISSION_ERROR)
         }
         enqueueStop(stopStartId = currentStartId)
     }
@@ -508,14 +545,14 @@ internal class VpnTransitionStateMachine(
             job
         }
         pendingJob?.cancel()
-        onStopTrafficTicker()
+        monitorCallbacks.stopTrafficTicker()
 
-        if (isServiceInstanceActive()) {
-            markInstanceDestroyedIfActive()
-            updateState(ConnectionStatus.Disconnected)
-            onClearAppliedRouteSnapshot()
-            onResetDisconnectCounters()
-            onTileUpdate()
+        if (serviceCallbacks.isServiceInstanceActive()) {
+            serviceCallbacks.markInstanceDestroyedIfActive()
+            stateStore.updateState(ConnectionStatus.Disconnected)
+            monitorCallbacks.clearAppliedRouteSnapshot()
+            monitorCallbacks.resetDisconnectCounters()
+            serviceCallbacks.requestTileUpdate()
         }
 
         scope.launch {
@@ -535,107 +572,109 @@ internal class VpnTransitionStateMachine(
 
     private suspend fun ensureStartCanProceed() {
         currentCoroutineContext().ensureActive()
-        if (destroyed.get() || !isServiceInstanceActive()) {
+        if (destroyed.get() || !serviceCallbacks.isServiceInstanceActive()) {
             throw CancellationException("VPN service destroyed or superseded")
         }
+    }
+
+    private fun abortStartLocked(
+        errorMessage: String,
+        startId: Int,
+        ownerToken: Long
+    ) {
+        if (serviceCallbacks.isServiceInstanceActive()) {
+            stateStore.updateError(errorMessage)
+        }
+        teardownLocked(
+            stopServiceAfter = true,
+            targetState = ConnectionStatus.Disconnected,
+            stopStartId = startId,
+            ownerToken = ownerToken
+        )
     }
 
     private suspend fun startLocked(ownerToken: Long, startId: Int) {
         try {
             ensureStartCanProceed()
-            onEnsureTotalTrafficLoaded()
-            if (!initCore()) {
-                if (isServiceInstanceActive()) {
-                    updateError(lastCoreError() ?: "内核初始化失败")
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+            monitorCallbacks.ensureTotalTrafficLoaded()
+            if (!coreTunBridge.initCore()) {
+                abortStartLocked(
+                    errorMessage = coreTunBridge.lastCoreError() ?: "内核初始化失败",
+                    startId = startId,
+                    ownerToken = ownerToken
+                )
                 return
             }
             ensureStartCanProceed()
-            onCoreInitialized()
+            coreTunBridge.onCoreInitialized()
 
-            val resolved = resolveProfile()
+            val resolved = coreTunBridge.resolveProfile()
             if (resolved == null) {
-                if (isServiceInstanceActive()) {
-                    updateError("未找到可用配置，请先导入订阅")
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+                abortStartLocked("未找到可用配置，请先导入订阅", startId, ownerToken)
                 return
             }
             ensureStartCanProceed()
-            if (!loadConfig(resolved.second)) {
-                if (isServiceInstanceActive()) {
-                    updateError("配置加载失败，请检查节点或 YAML 格式")
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+            if (!coreTunBridge.loadConfig(resolved.second)) {
+                abortStartLocked("配置加载失败，请检查节点或 YAML 格式", startId, ownerToken)
                 return
             }
             ensureStartCanProceed()
-            onConfigLoaded(resolved.first, resolved.second)
+            coreTunBridge.onConfigLoaded(resolved.first, resolved.second)
 
             ensureStartCanProceed()
-            if (!establishTun()) {
-                if (isServiceInstanceActive()) {
-                    updateError("VPN 权限未授予或系统拒绝建立隧道")
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+            if (!coreTunBridge.establishTun()) {
+                abortStartLocked("VPN 权限未授予或系统拒绝建立隧道", startId, ownerToken)
                 return
             }
             hasVpnInterface = true
 
             ensureStartCanProceed()
             val tunFd = ClashVpnService.duplicateTunFdOrNull {
-                duplicateTunFd() ?: throw IllegalStateException("dup failed")
+                coreTunBridge.duplicateTunFd() ?: throw IllegalStateException("dup failed")
             }
             if (tunFd == null) {
-                onDuplicateTunFdFailed()
-                if (isServiceInstanceActive()) {
-                    updateError(ClashVpnService.DUP_FD_ERROR)
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+                coreTunBridge.onDuplicateTunFdFailed()
+                abortStartLocked(ClashVpnService.DUP_FD_ERROR, startId, ownerToken)
                 return
             }
 
             try {
                 ensureStartCanProceed()
             } catch (e: CancellationException) {
-                closeDetachedTunFd(tunFd)
+                coreTunBridge.closeDetachedTunFd(tunFd)
                 throw e
             }
 
-            val tunToken = startTun(tunFd)
+            val tunToken = coreTunBridge.startTun(tunFd)
             if (tunToken == MihomoCoreManager.INVALID_TUN_SESSION_TOKEN) {
-                closeDetachedTunFd(tunFd)
-                if (isServiceInstanceActive()) {
-                    updateError("启动内核 TUN 隧道失败")
-                }
-                teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+                coreTunBridge.closeDetachedTunFd(tunFd)
+                abortStartLocked("启动内核 TUN 隧道失败", startId, ownerToken)
                 return
             }
             activeTunSessionToken = tunToken
 
-            val (baseUp, baseDown) = queryBaselineTraffic()
+            val (baseUp, baseDown) = monitorCallbacks.queryBaselineTraffic()
             sessionBaselineUp = baseUp
             sessionBaselineDown = baseDown
-            if (isServiceInstanceActive()) {
-                onSessionCountersReset(baseUp, baseDown)
+            if (serviceCallbacks.isServiceInstanceActive()) {
+                monitorCallbacks.resetSessionCounters(baseUp, baseDown)
             }
 
             ensureStartCanProceed()
-            onRegisterNetworkMonitor(isServiceInstanceActive())
+            monitorCallbacks.registerNetworkMonitor(serviceCallbacks.isServiceInstanceActive())
 
             ensureStartCanProceed()
-            onRegisterPowerStateReceiver()
+            monitorCallbacks.registerPowerStateReceiver()
 
             ensureStartCanProceed()
-            onApplyRouteSnapshot()
-            updateState(ConnectionStatus.Connected)
-            onSyncCoreSuspend()
-            onUpdateConnectedNotification()
-            onTileUpdate()
+            monitorCallbacks.applyRouteSnapshot()
+            stateStore.updateState(ConnectionStatus.Connected)
+            monitorCallbacks.syncCoreSuspend()
+            serviceCallbacks.updateConnectedNotification()
+            serviceCallbacks.requestTileUpdate()
 
             ensureStartCanProceed()
-            onStartTrafficTicker()
+            monitorCallbacks.startTrafficTicker()
         } catch (e: CancellationException) {
             teardownLocked(
                 stopServiceAfter = false,
@@ -644,11 +683,8 @@ internal class VpnTransitionStateMachine(
             )
             throw e
         } catch (e: Exception) {
-            onStartFailureLog(e)
-            if (isServiceInstanceActive()) {
-                updateError("启动失败: ${e.message ?: "未知错误"}")
-            }
-            teardownLocked(true, ConnectionStatus.Disconnected, startId, ownerToken)
+            serviceCallbacks.logStartFailure(e)
+            abortStartLocked("启动失败: ${e.message ?: "未知错误"}", startId, ownerToken)
         }
     }
 
@@ -685,8 +721,8 @@ internal class VpnTransitionStateMachine(
             stop to effectiveStartId
         }
         if (shouldStop) {
-            onRemoveForegroundNotification()
-            onStopSelf(effectiveStartId)
+            serviceCallbacks.removeForegroundNotification()
+            serviceCallbacks.stopSelf(effectiveStartId)
         }
     }
 
@@ -694,42 +730,42 @@ internal class VpnTransitionStateMachine(
         targetState: ConnectionStatus,
         isDestroying: Boolean
     ) {
-        val isCurrentActiveInstance = isServiceInstanceActive()
-        onStopTrafficTicker()
+        val isCurrentActiveInstance = serviceCallbacks.isServiceInstanceActive()
+        monitorCallbacks.stopTrafficTicker()
         val tokenToStop = activeTunSessionToken
         activeTunSessionToken = MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
         val hadActiveTun = tokenToStop != MihomoCoreManager.INVALID_TUN_SESSION_TOKEN
 
         if (isCurrentActiveInstance && (state.value == ConnectionStatus.Connected || hadActiveTun)) {
-            onSyncTrafficOnTeardown()
+            monitorCallbacks.syncTrafficOnTeardown()
         } else {
-            onPersistTrafficOnTeardown()
+            monitorCallbacks.persistTrafficOnTeardown()
         }
 
         if (isDestroying) {
-            onCloseCollaborators(isCurrentActiveInstance)
+            monitorCallbacks.closeCollaborators(isCurrentActiveInstance)
         } else {
-            onUnregisterMonitors(isCurrentActiveInstance)
+            monitorCallbacks.unregisterMonitors(isCurrentActiveInstance)
         }
 
         if (isCurrentActiveInstance) {
             if (isDestroying) {
-                markInstanceDestroyedIfActive()
+                serviceCallbacks.markInstanceDestroyedIfActive()
             }
-            onSuspendCore(false)
+            coreTunBridge.suspendCore(false)
             if (targetState == ConnectionStatus.Disconnected) {
-                onClearAppliedRouteSnapshot()
+                monitorCallbacks.clearAppliedRouteSnapshot()
             }
-            updateState(targetState)
-            onResetDisconnectCounters()
-            onTileUpdate()
+            stateStore.updateState(targetState)
+            monitorCallbacks.resetDisconnectCounters()
+            serviceCallbacks.requestTileUpdate()
         }
 
         if (hadActiveTun) {
-            stopTun(tokenToStop)
+            coreTunBridge.stopTun(tokenToStop)
         }
         if (hasVpnInterface) {
-            closeVpnInterface()
+            coreTunBridge.closeVpnInterface()
             hasVpnInterface = false
         }
     }

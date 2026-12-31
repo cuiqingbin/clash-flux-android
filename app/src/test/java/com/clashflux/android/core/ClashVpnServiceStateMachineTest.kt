@@ -61,56 +61,100 @@ class ClashVpnServiceStateMachineTest {
 
         val stateMachine = VpnTransitionStateMachine(
             scope = scope,
-            isServiceInstanceActive = { isActiveInstance },
-            markInstanceDestroyedIfActive = { markDestroyedCalls++ },
-            onEnsureTotalTrafficLoaded = {
-                ensureTotalTrafficLoadedCalls++
-                lifecycleOrder.add("ensureTotalTrafficLoaded")
+            serviceCallbacks = object : VpnServiceCallbacks {
+                override fun isServiceInstanceActive(): Boolean = isActiveInstance
+                override fun markInstanceDestroyedIfActive() {
+                    markDestroyedCalls++
+                }
+
+                override fun promoteForeground(title: String, body: String): Boolean {
+                    promoteForegroundCalls++
+                    return onPromoteForegroundHook?.invoke(title, body) ?: true
+                }
+
+                override fun removeForegroundNotification() {
+                    removeForegroundNotificationCalls++
+                }
+
+                override fun stopSelf(startId: Int) {
+                    stopSelfStartIds.add(startId)
+                }
+
+                override fun requestTileUpdate() {
+                    tileUpdates++
+                }
             },
-            onPromoteForeground = { title, body ->
-                promoteForegroundCalls++
-                onPromoteForegroundHook?.invoke(title, body) ?: true
+            coreTunBridge = object : VpnCoreTunBridge {
+                override suspend fun initCore(): Boolean {
+                    initCoreCalls++
+                    onInitCore?.invoke()
+                    return initCoreResult
+                }
+
+                override fun lastCoreError(): String? = lastCoreErrorValue
+                override suspend fun resolveProfile(): Pair<String?, String>? = resolvedProfile
+                override suspend fun loadConfig(configPath: String): Boolean {
+                    loadConfigCalls++
+                    return loadConfigResult
+                }
+
+                override suspend fun establishTun(): Boolean {
+                    onEstablishTun?.invoke()
+                    return establishTunResult
+                }
+
+                override fun duplicateTunFd(): Int? = dupFdResult
+                override fun startTun(tunFd: Int): Long {
+                    onStartTunHook?.invoke(tunFd)
+                    return tunTokenToReturn
+                }
+
+                override fun closeDetachedTunFd(tunFd: Int) {
+                    closedDetachedFds.add(tunFd)
+                }
+
+                override fun stopTun(token: Long): Boolean {
+                    stopTunCalls++
+                    stoppedTunTokens.add(token)
+                    return true
+                }
+
+                override fun closeVpnInterface() {
+                    closeInterfaceCalls++
+                }
+
+                override fun suspendCore(suspend: Boolean) {
+                    suspendCalls.add(suspend)
+                }
             },
-            onRemoveForegroundNotification = { removeForegroundNotificationCalls++ },
-            initCore = {
-                initCoreCalls++
-                onInitCore?.invoke()
-                initCoreResult
-            },
-            lastCoreError = { lastCoreErrorValue },
-            resolveProfile = { resolvedProfile },
-            loadConfig = {
-                loadConfigCalls++
-                loadConfigResult
-            },
-            establishTun = {
-                onEstablishTun?.invoke()
-                establishTunResult
-            },
-            duplicateTunFd = { dupFdResult },
-            startTun = { fd ->
-                onStartTunHook?.invoke(fd)
-                tunTokenToReturn
-            },
-            closeDetachedTunFd = { fd -> closedDetachedFds.add(fd) },
-            stopTun = { token ->
-                stopTunCalls++
-                stoppedTunTokens.add(token)
-                true
-            },
-            closeVpnInterface = { closeInterfaceCalls++ },
-            queryBaselineTraffic = { 10L to 20L },
-            onRegisterNetworkMonitor = { registerNetworkCalls++ },
-            onRegisterPowerStateReceiver = { registerPowerCalls++ },
-            onStartTrafficTicker = {
-                startTickerCalls++
-                lifecycleOrder.add("startTrafficTicker")
-            },
-            onUnregisterMonitors = { onTeardownUnregisterHook?.invoke() },
-            onCloseCollaborators = { clearGlobal -> closeCollaboratorsClearGlobal.add(clearGlobal) },
-            onSuspendCore = { suspendCalls.add(it) },
-            onStopSelf = { stopSelfStartIds.add(it) },
-            onTileUpdate = { tileUpdates++ }
+            monitorCallbacks = object : VpnMonitorCallbacks {
+                override fun ensureTotalTrafficLoaded() {
+                    ensureTotalTrafficLoadedCalls++
+                    lifecycleOrder.add("ensureTotalTrafficLoaded")
+                }
+
+                override fun queryBaselineTraffic(): Pair<Long, Long> = 10L to 20L
+                override fun registerNetworkMonitor(clearGlobalState: Boolean) {
+                    registerNetworkCalls++
+                }
+
+                override fun registerPowerStateReceiver() {
+                    registerPowerCalls++
+                }
+
+                override fun startTrafficTicker() {
+                    startTickerCalls++
+                    lifecycleOrder.add("startTrafficTicker")
+                }
+
+                override fun unregisterMonitors(clearGlobalState: Boolean) {
+                    onTeardownUnregisterHook?.invoke()
+                }
+
+                override fun closeCollaborators(clearGlobalState: Boolean) {
+                    closeCollaboratorsClearGlobal.add(clearGlobalState)
+                }
+            }
         )
     }
 
@@ -658,5 +702,46 @@ class ClashVpnServiceStateMachineTest {
             listOf("ensureTotalTrafficLoaded", "startTrafficTicker"),
             h.lifecycleOrder
         )
+    }
+
+    @Test
+    fun `default no-op callback groups and unexpected start exception rollback cleanly via abortStartLocked`() = runTest {
+        // Default no-op construction requires only scope
+        val minimal = VpnTransitionStateMachine(scope = this)
+        minimal.onUnhandledStartCommand(startId = 1)
+        minimal.enqueueStop(stopStartId = 2)
+        advanceUntilIdle()
+        assertEquals(ConnectionStatus.Disconnected, minimal.state.value)
+        assertNull(minimal.lastError.value)
+
+        // Unexpected exception during startLocked logs failure and aborts via abortStartLocked
+        val loggedErrors = mutableListOf<Exception>()
+        val stoppedIds = mutableListOf<Int>()
+        val sm = VpnTransitionStateMachine(
+            scope = this,
+            serviceCallbacks = object : VpnServiceCallbacks {
+                override fun stopSelf(startId: Int) {
+                    stoppedIds.add(startId)
+                }
+
+                override fun logStartFailure(error: Exception) {
+                    loggedErrors.add(error)
+                }
+            },
+            coreTunBridge = object : VpnCoreTunBridge {
+                override suspend fun initCore(): Boolean {
+                    throw IllegalStateException("boom")
+                }
+            }
+        )
+
+        assertTrue(sm.enqueueStartOrRestart(restartExisting = false, startId = 8))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, sm.state.value)
+        assertEquals("启动失败: boom", sm.lastError.value)
+        assertEquals(1, loggedErrors.size)
+        assertEquals("boom", loggedErrors.single().message)
+        assertEquals(listOf(8), stoppedIds)
     }
 }
