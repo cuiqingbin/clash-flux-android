@@ -202,4 +202,133 @@ class MainScreenLogicTest {
             )
         )
     }
+
+    @Test
+    fun dispatchVpnPermissionRequest_catchesPrepareExceptionsAndDoesNotStartVpn() {
+        var pendingAction: PendingVpnPermissionAction? = PendingVpnPermissionAction.START
+        var startCalls = 0
+        var restartCalls = 0
+        var failedAction: PendingVpnPermissionAction? = null
+        var failedError: Throwable? = null
+
+        dispatchVpnPermissionRequest<String>(
+            action = PendingVpnPermissionAction.START,
+            prepareVpnIntent = { throw SecurityException("DISALLOW_CONFIG_VPN") },
+            setPendingAction = { pendingAction = it },
+            launchPermissionIntent = { error("should not launch") },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = { restartCalls++ },
+            onPermissionRequestFailed = { action, error ->
+                failedAction = action
+                failedError = error
+            }
+        )
+
+        assertNull(pendingAction)
+        assertEquals(0, startCalls)
+        assertEquals(0, restartCalls)
+        assertEquals(PendingVpnPermissionAction.START, failedAction)
+        assertTrue(failedError is SecurityException)
+
+        // IllegalStateException during RESTART prepare
+        failedAction = null
+        failedError = null
+        dispatchVpnPermissionRequest<String>(
+            action = PendingVpnPermissionAction.RESTART,
+            prepareVpnIntent = { throw IllegalStateException("vpn dialog unavailable") },
+            setPendingAction = { pendingAction = it },
+            launchPermissionIntent = { error("should not launch") },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = { restartCalls++ },
+            onPermissionRequestFailed = { action, error ->
+                failedAction = action
+                failedError = error
+            }
+        )
+
+        assertNull(pendingAction)
+        assertEquals(0, startCalls)
+        assertEquals(0, restartCalls)
+        assertEquals(PendingVpnPermissionAction.RESTART, failedAction)
+        assertTrue(failedError is IllegalStateException)
+    }
+
+    @Test
+    fun dispatchVpnPermissionRequest_rollsBackPendingActionWhenLaunchThrows() {
+        val pendingHistory = mutableListOf<PendingVpnPermissionAction?>()
+        var pendingAction: PendingVpnPermissionAction? = null
+        var startCalls = 0
+        var failedAction: PendingVpnPermissionAction? = null
+        var failedError: Throwable? = null
+
+        dispatchVpnPermissionRequest(
+            action = PendingVpnPermissionAction.START,
+            prepareVpnIntent = { "fake-vpn-consent-intent" },
+            setPendingAction = {
+                pendingAction = it
+                pendingHistory.add(it)
+            },
+            launchPermissionIntent = { throw android.content.ActivityNotFoundException("no com.android.vpndialogs") },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = {},
+            onPermissionRequestFailed = { action, error ->
+                failedAction = action
+                failedError = error
+            }
+        )
+
+        assertEquals(listOf(PendingVpnPermissionAction.START, null), pendingHistory)
+        assertNull(pendingAction)
+        assertEquals(0, startCalls)
+        assertEquals(PendingVpnPermissionAction.START, failedAction)
+        assertTrue(failedError is android.content.ActivityNotFoundException)
+    }
+
+    @Test
+    fun dispatchVpnPermissionRequest_preservesNormalLaunchAndImmediateStartRestartPaths() {
+        var pendingAction: PendingVpnPermissionAction? = null
+        val launched = mutableListOf<String>()
+        var startCalls = 0
+        var restartCalls = 0
+        var failureCalls = 0
+
+        // Needs user consent -> records pendingAction and launches intent
+        dispatchVpnPermissionRequest(
+            action = PendingVpnPermissionAction.RESTART,
+            prepareVpnIntent = { "consent-intent" },
+            setPendingAction = { pendingAction = it },
+            launchPermissionIntent = { launched.add(it) },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = { restartCalls++ },
+            onPermissionRequestFailed = { _, _ -> failureCalls++ }
+        )
+        assertEquals(PendingVpnPermissionAction.RESTART, pendingAction)
+        assertEquals(listOf("consent-intent"), launched)
+        assertEquals(0, startCalls)
+        assertEquals(0, restartCalls)
+        assertEquals(0, failureCalls)
+
+        // Already granted -> runs START / RESTART immediately
+        dispatchVpnPermissionRequest<String>(
+            action = PendingVpnPermissionAction.START,
+            prepareVpnIntent = { null },
+            setPendingAction = { pendingAction = it },
+            launchPermissionIntent = { launched.add(it) },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = { restartCalls++ },
+            onPermissionRequestFailed = { _, _ -> failureCalls++ }
+        )
+        dispatchVpnPermissionRequest<String>(
+            action = PendingVpnPermissionAction.RESTART,
+            prepareVpnIntent = { null },
+            setPendingAction = { pendingAction = it },
+            launchPermissionIntent = { launched.add(it) },
+            onStartVpn = { startCalls++ },
+            onRestartVpn = { restartCalls++ },
+            onPermissionRequestFailed = { _, _ -> failureCalls++ }
+        )
+        assertEquals(1, startCalls)
+        assertEquals(1, restartCalls)
+        assertEquals(0, failureCalls)
+    }
 }

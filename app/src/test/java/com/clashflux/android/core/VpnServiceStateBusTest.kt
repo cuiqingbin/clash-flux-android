@@ -92,4 +92,26 @@ class VpnServiceStateBusTest {
         assertEquals(TrafficStats(0, 0), VpnServiceStateBus.currentSpeed.value)
         assertEquals(0L, VpnServiceStateBus.connectedDurationSeconds.value)
     }
+
+    @Test
+    fun `ensureTotalTrafficLoadedWith merges historical values with concurrent updates and runs once`() {
+        // Simulate traffic sampled before background SharedPreferences load finishes
+        VpnServiceStateBus.updateTotalTraffic(TrafficStats(up = 50L, down = 120L))
+
+        var loadCalls = 0
+        VpnServiceStateBus.ensureTotalTrafficLoadedWith {
+            loadCalls++
+            1_000L to 2_000L
+        }
+        assertEquals(1, loadCalls)
+        assertEquals(TrafficStats(up = 1_050L, down = 2_120L), VpnServiceStateBus.totalTraffic.value)
+
+        // Subsequent calls are no-ops and do not double-count historical traffic
+        VpnServiceStateBus.ensureTotalTrafficLoadedWith {
+            loadCalls++
+            9_999L to 9_999L
+        }
+        assertEquals(1, loadCalls)
+        assertEquals(TrafficStats(up = 1_050L, down = 2_120L), VpnServiceStateBus.totalTraffic.value)
+    }
 }

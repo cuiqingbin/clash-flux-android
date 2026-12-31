@@ -370,16 +370,59 @@ internal class VpnUnderlyingNetworkMonitor(
             }
 
             override fun onLost(network: Network) {
+                val lostHandle = platform.networkHandleOf(network)
+                val isCurrentLost = synchronized(networkCallbackLock) {
+                    if (!isDualGenerationActive(callbackToken, localToken)) {
+                        return@synchronized false
+                    }
+                    val current = VpnServiceStateBus.currentUnderlyingNetwork
+                    shouldClearUnderlyingNetwork(
+                        currentHandle = current?.let { platform.networkHandleOf(it) },
+                        lostHandle = lostHandle
+                    )
+                }
+                if (!isCurrentLost) return
+
+                val replacement = findInitialPhysicalNetwork(platform)?.takeUnless { candidate ->
+                    platform.isSameNetwork(candidate, network) ||
+                        platform.networkHandleOf(candidate) == lostHandle
+                }
+                val replacementDns = replacement?.let { candidate ->
+                    runCatching { platform.getDnsServerAddresses(candidate) }.getOrNull()
+                }
+
                 val effects = synchronized(networkCallbackLock) {
                     if (!isDualGenerationActive(callbackToken, localToken)) {
                         return@synchronized null
                     }
                     val current = VpnServiceStateBus.currentUnderlyingNetwork
-                    if (shouldClearUnderlyingNetwork(
+                    if (!shouldClearUnderlyingNetwork(
                             currentHandle = current?.let { platform.networkHandleOf(it) },
-                            lostHandle = platform.networkHandleOf(network)
+                            lostHandle = lostHandle
                         )
                     ) {
+                        return@synchronized null
+                    }
+                    if (replacement != null) {
+                        val synced = syncUnderlyingNetworkAndDnsLocked(
+                            platform = platform,
+                            network = replacement,
+                            rawDnsAddresses = replacementDns,
+                            closeStaleOnSwitch = true
+                        )
+                        val replacementHasValidDns = replacementDns != null &&
+                            sanitizeUnderlyingDnsServers(replacementDns, activeIpv6Enabled).isNotEmpty()
+                        if (!replacementHasValidDns && shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers)) {
+                            lastNotifiedDnsServers = emptyList()
+                            val dnsVer = dnsUpdateVersion.incrementAndGet()
+                            synced.copy(
+                                dnsServersToNotify = emptyList(),
+                                dnsUpdateVersion = dnsVer
+                            )
+                        } else {
+                            synced
+                        }
+                    } else {
                         val hadDns = shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers)
                         VpnServiceStateBus.setCurrentUnderlyingNetwork(null)
                         val netVer = underlyingNetworkVersion.incrementAndGet()
@@ -393,8 +436,6 @@ internal class VpnUnderlyingNetworkMonitor(
                             dnsUpdateVersion = dnsVer,
                             shouldCloseStaleConnections = true
                         )
-                    } else {
-                        null
                     }
                 }
                 if (effects != null) {

@@ -38,6 +38,7 @@ class ClashVpnServiceStateMachineTest {
         var onEstablishTun: (suspend () -> Unit)? = null
         var onStartTunHook: ((Int) -> Unit)? = null
         var onTeardownUnregisterHook: (() -> Unit)? = null
+        var onPromoteForegroundHook: ((String, String) -> Boolean)? = null
 
         var initCoreCalls = 0
         var loadConfigCalls = 0
@@ -48,6 +49,10 @@ class ClashVpnServiceStateMachineTest {
         var registerNetworkCalls = 0
         var registerPowerCalls = 0
         var startTickerCalls = 0
+        var ensureTotalTrafficLoadedCalls = 0
+        var promoteForegroundCalls = 0
+        var removeForegroundNotificationCalls = 0
+        val lifecycleOrder = mutableListOf<String>()
         var closeCollaboratorsClearGlobal = mutableListOf<Boolean>()
         var markDestroyedCalls = 0
         val stopSelfStartIds = mutableListOf<Int>()
@@ -58,6 +63,15 @@ class ClashVpnServiceStateMachineTest {
             scope = scope,
             isServiceInstanceActive = { isActiveInstance },
             markInstanceDestroyedIfActive = { markDestroyedCalls++ },
+            onEnsureTotalTrafficLoaded = {
+                ensureTotalTrafficLoadedCalls++
+                lifecycleOrder.add("ensureTotalTrafficLoaded")
+            },
+            onPromoteForeground = { title, body ->
+                promoteForegroundCalls++
+                onPromoteForegroundHook?.invoke(title, body) ?: true
+            },
+            onRemoveForegroundNotification = { removeForegroundNotificationCalls++ },
             initCore = {
                 initCoreCalls++
                 onInitCore?.invoke()
@@ -88,7 +102,10 @@ class ClashVpnServiceStateMachineTest {
             queryBaselineTraffic = { 10L to 20L },
             onRegisterNetworkMonitor = { registerNetworkCalls++ },
             onRegisterPowerStateReceiver = { registerPowerCalls++ },
-            onStartTrafficTicker = { startTickerCalls++ },
+            onStartTrafficTicker = {
+                startTickerCalls++
+                lifecycleOrder.add("startTrafficTicker")
+            },
             onUnregisterMonitors = { onTeardownUnregisterHook?.invoke() },
             onCloseCollaborators = { clearGlobal -> closeCollaboratorsClearGlobal.add(clearGlobal) },
             onSuspendCore = { suspendCalls.add(it) },
@@ -486,5 +503,160 @@ class ClashVpnServiceStateMachineTest {
         assertEquals(TrafficStats(up = 1105L, down = 2215L), step2.nextTotalTraffic)
         assertEquals(25, step2.nextSpeedHistory.size)
         assertEquals(TrafficStats(up = 5L, down = 15L), step2.nextSpeedHistory.last())
+    }
+
+    @Test
+    fun `foreground promotion failure on cold start keeps state clean stops self and allows retry`() = runTest {
+        val h = Harness(this)
+        h.onPromoteForegroundHook = { _, _ -> false }
+
+        assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 11))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertFalse(h.stateMachine.isForegroundPromoted)
+        assertEquals(ClashVpnService.FOREGROUND_PROMOTION_ERROR, h.stateMachine.lastError.value)
+        assertEquals(1, h.tileUpdates)
+        assertEquals(listOf(11), h.stopSelfStartIds)
+        assertEquals(0, h.initCoreCalls)
+        assertEquals(0L, h.stateMachine.transitionToken)
+
+        // Throwing SecurityException is also caught safely
+        h.onPromoteForegroundHook = { _, _ -> throw SecurityException("FGS restricted") }
+        assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 12))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertFalse(h.stateMachine.isForegroundPromoted)
+        assertEquals(listOf(11, 12), h.stopSelfStartIds)
+        assertEquals(0, h.initCoreCalls)
+
+        // Subsequent normal start succeeds cleanly
+        h.onPromoteForegroundHook = { _, _ -> true }
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 13))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        assertTrue(h.stateMachine.isForegroundPromoted)
+        assertEquals(1, h.initCoreCalls)
+    }
+
+    @Test
+    fun `foreground promotion failure on restart or duplicate start preserves existing connected session`() = runTest {
+        val h = Harness(this)
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+        advanceUntilIdle()
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        val connectedToken = h.stateMachine.transitionToken
+
+        // Restart fails to promote foreground -> keep Connected, do not tear down TUN or call stopSelf
+        h.onPromoteForegroundHook = { _, _ -> false }
+        assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = 2))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        assertEquals(connectedToken, h.stateMachine.transitionToken)
+        assertEquals(ClashVpnService.FOREGROUND_PROMOTION_ERROR, h.stateMachine.lastError.value)
+        assertEquals(0, h.stopTunCalls)
+        assertEquals(0, h.closeInterfaceCalls)
+        assertTrue(h.stopSelfStartIds.isEmpty())
+
+        // Duplicate start while Connected fails to promote foreground -> no crash, no stopSelf
+        h.onPromoteForegroundHook = { _, _ -> throw IllegalStateException("blocked") }
+        assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 3))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+        assertEquals(connectedToken, h.stateMachine.transitionToken)
+        assertTrue(h.stopSelfStartIds.isEmpty())
+    }
+
+    @Test
+    fun `destroy racing during foreground promotion removes notification and aborts start`() = runTest {
+        val h = Harness(this)
+        h.onPromoteForegroundHook = { _, _ ->
+            h.stateMachine.destroy()
+            true
+        }
+
+        assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+        advanceUntilIdle()
+
+        assertEquals(1, h.removeForegroundNotificationCalls)
+        assertEquals(0, h.initCoreCalls)
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+    }
+
+    @Test
+    fun `start failure uses latestStartId after duplicate start or unhandled command arrives mid-start`() = runTest {
+        // Case 1: duplicate ACTION_START advances latestStartId to 2 before start fails
+        run {
+            val gate = CompletableDeferred<Unit>()
+            val h = Harness(this).apply {
+                initCoreResult = false
+                onInitCore = { gate.await() }
+            }
+            assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+            // Advance so startLocked suspends inside onInitCore
+            testScheduler.runCurrent()
+
+            assertFalse(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 2))
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+            assertEquals(listOf(2), h.stopSelfStartIds)
+        }
+
+        // Case 2: unhandled command advances latestStartId to 3 before start fails
+        run {
+            val gate = CompletableDeferred<Unit>()
+            val h = Harness(this).apply {
+                initCoreResult = false
+                onInitCore = { gate.await() }
+            }
+            assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+            testScheduler.runCurrent()
+
+            h.stateMachine.onUnhandledStartCommand(startId = 3)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+            assertEquals(listOf(3), h.stopSelfStartIds)
+        }
+
+        // Case 3: unhandled command arrives during stop teardown -> uses latestStartId 4
+        run {
+            val h = Harness(this)
+            assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+            advanceUntilIdle()
+
+            h.onTeardownUnregisterHook = {
+                h.stateMachine.onUnhandledStartCommand(startId = 4)
+            }
+            h.stateMachine.enqueueStop(stopStartId = 2)
+            advanceUntilIdle()
+
+            assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+            assertEquals(listOf(4), h.stopSelfStartIds)
+        }
+    }
+
+    @Test
+    fun `enqueueStartOrRestart defers total traffic load to startLocked coroutine before traffic ticker`() = runTest {
+        val h = Harness(this)
+
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+        // Must NOT load SharedPreferences synchronously on the caller (main) thread
+        assertEquals(0, h.ensureTotalTrafficLoadedCalls)
+
+        advanceUntilIdle()
+        assertEquals(1, h.ensureTotalTrafficLoadedCalls)
+        assertEquals(1, h.startTickerCalls)
+        assertEquals(
+            listOf("ensureTotalTrafficLoaded", "startTrafficTicker"),
+            h.lifecycleOrder
+        )
     }
 }

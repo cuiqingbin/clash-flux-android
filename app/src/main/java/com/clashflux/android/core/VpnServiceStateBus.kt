@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 
 /**
  * 进程级 VPN 状态总线与错误通道，集中维护连接状态、路由快照、流量指标及当前活跃实例标识。
@@ -55,6 +56,8 @@ internal object VpnServiceStateBus {
 
     private val _speedHistory = MutableStateFlow<List<TrafficStats>>(List(25) { TrafficStats(0, 0) })
     val speedHistory: StateFlow<List<TrafficStats>> = _speedHistory.asStateFlow()
+
+    private val trafficLoadLock = Any()
 
     @Volatile
     private var totalTrafficLoaded = false
@@ -165,13 +168,25 @@ internal object VpnServiceStateBus {
     }.distinctUntilChanged()
 
     fun ensureTotalTrafficLoaded(context: Context) {
-        if (totalTrafficLoaded) return
-        synchronized(this) {
-            if (totalTrafficLoaded) return
+        ensureTotalTrafficLoadedWith {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_TRAFFIC, Context.MODE_PRIVATE)
-            val savedUp = prefs.getLong("total_up", 0L)
-            val savedDown = prefs.getLong("total_down", 0L)
-            _totalTraffic.value = TrafficStats(up = savedUp, down = savedDown)
+            prefs.getLong("total_up", 0L) to prefs.getLong("total_down", 0L)
+        }
+    }
+
+    internal fun ensureTotalTrafficLoadedWith(loader: () -> Pair<Long, Long>) {
+        if (totalTrafficLoaded) return
+        synchronized(trafficLoadLock) {
+            if (totalTrafficLoaded) return
+            val (rawUp, rawDown) = loader()
+            val savedUp = rawUp.coerceAtLeast(0L)
+            val savedDown = rawDown.coerceAtLeast(0L)
+            _totalTraffic.update { current ->
+                TrafficStats(
+                    up = current.up + savedUp,
+                    down = current.down + savedDown
+                )
+            }
             totalTrafficLoaded = true
         }
     }

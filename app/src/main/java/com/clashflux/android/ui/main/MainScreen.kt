@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -64,6 +66,8 @@ enum class VergeTab(val label: String, @param:DrawableRes val icon: Int) {
 
 internal const val CONNECTIONS_SUB_TAB_RECORDS = 0
 internal const val CONNECTIONS_SUB_TAB_LOGS = 1
+private const val MAIN_SCREEN_TAG = "MainScreen"
+internal const val VPN_PERMISSION_UNAVAILABLE_MESSAGE = "当前设备或系统策略不支持请求 VPN 权限"
 
 internal enum class PendingVpnPermissionAction {
     START,
@@ -91,6 +95,38 @@ internal fun resolveVpnPermissionResult(
     }
     PendingVpnPermissionAction.RESTART -> {
         if (isGranted) VpnPermissionOutcome.RESTART_VPN else VpnPermissionOutcome.NONE
+    }
+}
+
+internal fun <T> dispatchVpnPermissionRequest(
+    action: PendingVpnPermissionAction,
+    prepareVpnIntent: () -> T?,
+    setPendingAction: (PendingVpnPermissionAction?) -> Unit,
+    launchPermissionIntent: (T) -> Unit,
+    onStartVpn: () -> Unit,
+    onRestartVpn: () -> Unit,
+    onPermissionRequestFailed: (PendingVpnPermissionAction, Throwable) -> Unit
+) {
+    val intent = try {
+        prepareVpnIntent()
+    } catch (e: Throwable) {
+        setPendingAction(null)
+        onPermissionRequestFailed(action, e)
+        return
+    }
+    if (intent != null) {
+        setPendingAction(action)
+        try {
+            launchPermissionIntent(intent)
+        } catch (e: Throwable) {
+            setPendingAction(null)
+            onPermissionRequestFailed(action, e)
+        }
+    } else {
+        when (action) {
+            PendingVpnPermissionAction.START -> onStartVpn()
+            PendingVpnPermissionAction.RESTART -> onRestartVpn()
+        }
     }
 }
 
@@ -172,16 +208,23 @@ fun MainScreen(
     }
 
     val requestVpnActionWithPermissionCheck = { action: PendingVpnPermissionAction ->
-        val intent = VpnService.prepare(context)
-        if (intent != null) {
-            pendingVpnAction = action
-            vpnPermissionLauncher.launch(intent)
-        } else {
-            when (action) {
-                PendingVpnPermissionAction.START -> viewModel.startVpnService()
-                PendingVpnPermissionAction.RESTART -> viewModel.restartVpnIfRunning()
+        dispatchVpnPermissionRequest(
+            action = action,
+            prepareVpnIntent = { VpnService.prepare(context) },
+            setPendingAction = { pendingVpnAction = it },
+            launchPermissionIntent = { intent -> vpnPermissionLauncher.launch(intent) },
+            onStartVpn = { viewModel.startVpnService() },
+            onRestartVpn = { viewModel.restartVpnIfRunning() },
+            onPermissionRequestFailed = { failedAction, error ->
+                runCatching { Log.e(MAIN_SCREEN_TAG, "VPN permission request failed for $failedAction", error) }
+                if (failedAction == PendingVpnPermissionAction.START) {
+                    viewModel.cancelConnecting()
+                }
+                runCatching {
+                    Toast.makeText(context, VPN_PERMISSION_UNAVAILABLE_MESSAGE, Toast.LENGTH_LONG).show()
+                }
             }
-        }
+        )
     }
 
     val startWithVpnPermissionCheck = {
