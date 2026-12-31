@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.Process
 import com.github.kr328.clash.core.bridge.TunInterface
 import java.lang.ref.WeakReference
-import java.net.InetAddress
 import java.net.InetSocketAddress
 
 /**
@@ -49,19 +48,22 @@ internal object MihomoSocketAndTrafficCodec {
         if (trimmed.isEmpty()) return null
         val (host, portStr) = if (trimmed.startsWith("[")) {
             val closeIdx = trimmed.indexOf(']')
-            if (closeIdx == -1) return null
+            if (closeIdx <= 1) return null
+            if (trimmed.getOrNull(closeIdx + 1) != ':') return null
             val h = trimmed.substring(1, closeIdx)
-            val colonIdx = trimmed.indexOf(':', closeIdx)
-            if (colonIdx == -1) return null
-            h to trimmed.substring(colonIdx + 1)
+            if (h.isBlank() || !h.contains(':')) return null
+            h to trimmed.substring(closeIdx + 2)
         } else {
             val colonIdx = trimmed.lastIndexOf(':')
             if (colonIdx <= 0) return null
-            trimmed.substring(0, colonIdx) to trimmed.substring(colonIdx + 1)
+            val h = trimmed.substring(0, colonIdx)
+            if (h.contains(':') || h.contains('[') || h.contains(']')) return null
+            h to trimmed.substring(colonIdx + 1)
         }
         val port = portStr.toIntOrNull() ?: return null
         if (port !in 0..65535) return null
-        return InetSocketAddress(InetAddress.getByName(host), port)
+        val address = NetworkClients.parseIpLiteralOrNull(host) ?: return null
+        return InetSocketAddress(address, port)
     }
 
     internal fun decodeScaledTraffic(v: Long): Long {

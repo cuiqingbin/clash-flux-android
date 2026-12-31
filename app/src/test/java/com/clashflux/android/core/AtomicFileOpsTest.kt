@@ -140,4 +140,31 @@ class AtomicFileOpsTest {
         val leftoverTmp = dir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
         assertEquals("No leftover .tmp files after atomic restore", emptyList<File>(), leftoverTmp)
     }
+
+    @Test
+    fun restorePreviousConfig_preservesBackupFileWhenAtomicCopyFailsAndCleansEmptyBackup() {
+        val dir = tempFolder.newFolder("runtime_backup_restore_fail")
+        // 将 target 置为非空目录，使 AtomicFileOps.copyFileAtomic 替换目标时必然失败
+        val targetAsNonEmptyDir = File(dir, "config.yaml").apply {
+            assertTrue(mkdirs())
+            File(this, "blocker").writeText("block")
+        }
+        val backup = File(dir, "config.yaml.bak").apply {
+            writeText("port: 7890\nmode: rule\n")
+        }
+
+        RuntimeConfigBackupManager.restorePreviousConfig(targetAsNonEmptyDir, backup, hasBackup = true)
+
+        assertTrue("原子拷贝失败时必须保留 .bak 备份文件以便重试或诊断", backup.exists())
+        assertEquals("port: 7890\nmode: rule\n", backup.readText())
+
+        // 当 hasBackup == false 或空备份文件时仍应按原逻辑清理无效 .bak
+        val emptyBackup = File(dir, "empty.yaml.bak").apply { writeText("") }
+        RuntimeConfigBackupManager.restorePreviousConfig(File(dir, "other.yaml"), emptyBackup, hasBackup = true)
+        assertFalse("空备份文件应被清理", emptyBackup.exists())
+
+        val ignoredBackup = File(dir, "ignored.yaml.bak").apply { writeText("stale") }
+        RuntimeConfigBackupManager.restorePreviousConfig(File(dir, "other2.yaml"), ignoredBackup, hasBackup = false)
+        assertFalse("hasBackup=false 时应清理无效 .bak", ignoredBackup.exists())
+    }
 }

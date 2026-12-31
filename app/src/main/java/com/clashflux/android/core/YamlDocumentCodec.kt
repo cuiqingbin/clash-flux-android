@@ -29,6 +29,8 @@ internal object YamlDocumentCodec {
     val fullDocumentParseCount = AtomicInteger(0)
     val sectionParseCount = AtomicInteger(0)
     val sanitizeCallCount = AtomicInteger(0)
+    val sanitizeYamlCount: AtomicInteger
+        get() = sanitizeCallCount
     val topLevelScanCount = AtomicInteger(0)
 
     private val safeYamlTags = setOf(
@@ -432,8 +434,14 @@ internal object YamlDocumentCodec {
     ): String {
         val sanitized = sanitizeYaml(yamlContent)
         val sanitizedRendered = sanitizeYaml(renderedSection)
-        return replaceTopLevelSectionsSanitized(sanitized, linkedMapOf(sectionKey to sanitizedRendered))
+        return replaceTopLevelSectionSanitized(sanitized, sectionKey, sanitizedRendered)
     }
+
+    internal fun replaceTopLevelSectionSanitized(
+        sanitized: String,
+        sectionKey: String,
+        sanitizedRenderedSection: String
+    ): String = replaceTopLevelSectionsSanitized(sanitized, linkedMapOf(sectionKey to sanitizedRenderedSection))
 
     internal fun replaceTopLevelSectionsSanitized(
         sanitized: String,

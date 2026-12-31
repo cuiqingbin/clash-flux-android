@@ -17,7 +17,7 @@ internal object MihomoLogParser {
 
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val PLAIN_LOG_REGEX = Regex(
-        """^\[?(debug|info|warn|warning|error|err)\]?\s*[:\-]?\s*(.+)$""",
+        """^\[?(debug|info|warn|warning|error|err|fatal)\]?\s*[:\-]?\s*(.+)$""",
         RegexOption.IGNORE_CASE
     )
     private val json = Json { ignoreUnknownKeys = true }
