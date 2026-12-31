@@ -6,21 +6,21 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProfilesScreenStateTest {
-
     private val saverScope = SaverScope { true }
 
     @Test
     fun profileDialogStateSaver_roundTripsAllSevenModalVariantsAndNull() {
-        val states = listOf(
-            null,
-            ProfileDialogState.ActionMenu("p-1"),
-            ProfileDialogState.EditInfo("p-2"),
-            ProfileDialogState.EditFile("p-3"),
-            ProfileDialogState.EditRules("p-4"),
-            ProfileDialogState.EditProxies("p-5"),
-            ProfileDialogState.DeleteConfirm("p-6"),
-            ProfileDialogState.RestoreConfirm("p:7:with:colons")
-        )
+        val states =
+            listOf(
+                null,
+                ProfileDialogState.ActionMenu("p-1"),
+                ProfileDialogState.EditInfo("p-2"),
+                ProfileDialogState.EditFile("p-3"),
+                ProfileDialogState.EditRules("p-4"),
+                ProfileDialogState.EditProxies("p-5"),
+                ProfileDialogState.DeleteConfirm("p-6"),
+                ProfileDialogState.RestoreConfirm("p:7:with:colons"),
+            )
 
         states.forEach { state ->
             val saved = with(ProfileDialogStateSaver) { saverScope.save(state) }

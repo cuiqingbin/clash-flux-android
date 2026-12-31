@@ -7,49 +7,50 @@ import java.util.Locale
  * 补齐端口与默认 DNS/Sniffer，以及单趟内联规则预处理。
  */
 internal object MobileRuntimeConfigPreparer {
+    val disallowedRuntimeDirectives =
+        setOf(
+            "tun",
+            "listeners",
+            "tunnels",
+            "external-controller",
+            "external-controller-tls",
+            "external-controller-unix",
+            "external-controller-pipe",
+            "external-controller-cors",
+            "external-ui",
+            "external-ui-url",
+            "external-ui-name",
+            "external-doh-server",
+            "secret",
+            "allow-lan",
+            "geox-url",
+            "geo-auto-update",
+            "geo-update-interval",
+            "bind-address",
+            "redir-port",
+            "tproxy-port",
+            "ebpf",
+            "hosts",
+            "authentication",
+            "interface-name",
+            "routing-mark",
+            "tls",
+        )
 
-    val disallowedRuntimeDirectives = setOf(
-        "tun",
-        "listeners",
-        "tunnels",
-        "external-controller",
-        "external-controller-tls",
-        "external-controller-unix",
-        "external-controller-pipe",
-        "external-controller-cors",
-        "external-ui",
-        "external-ui-url",
-        "external-ui-name",
-        "external-doh-server",
-        "secret",
-        "allow-lan",
-        "geox-url",
-        "geo-auto-update",
-        "geo-update-interval",
-        "bind-address",
-        "redir-port",
-        "tproxy-port",
-        "ebpf",
-        "hosts",
-        "authentication",
-        "interface-name",
-        "routing-mark",
-        "tls"
-    )
-
-    private val specialRuntimeSections = setOf(
-        "dns",
-        "sniffer",
-        "proxy-providers",
-        "rule-providers",
-        "proxy-groups"
-    )
+    private val specialRuntimeSections =
+        setOf(
+            "dns",
+            "sniffer",
+            "proxy-providers",
+            "rule-providers",
+            "proxy-groups",
+        )
 
     fun ensureMobileRuntimeDefaults(
         yamlContent: String,
         mixedPort: Int = 7892,
         httpPort: Int = 7890,
-        socksPort: Int = 7891
+        socksPort: Int = 7891,
     ): String {
         val sanitized = YamlDocumentCodec.sanitizeYaml(yamlContent)
         if (sanitized.isBlank()) return sanitized
@@ -59,7 +60,7 @@ internal object MobileRuntimeConfigPreparer {
             applyRuntimeRules = false,
             mixedPort = mixedPort,
             httpPort = httpPort,
-            socksPort = socksPort
+            socksPort = socksPort,
         )
     }
 
@@ -68,7 +69,7 @@ internal object MobileRuntimeConfigPreparer {
         bypassLan: Boolean,
         mixedPort: Int = 7892,
         httpPort: Int = 7890,
-        socksPort: Int = 7891
+        socksPort: Int = 7891,
     ): String {
         val sanitized = YamlDocumentCodec.sanitizeYaml(rawProfileYaml)
         if (sanitized.isBlank()) return sanitized
@@ -78,7 +79,7 @@ internal object MobileRuntimeConfigPreparer {
             applyRuntimeRules = true,
             mixedPort = mixedPort,
             httpPort = httpPort,
-            socksPort = socksPort
+            socksPort = socksPort,
         )
     }
 
@@ -88,7 +89,7 @@ internal object MobileRuntimeConfigPreparer {
         applyRuntimeRules: Boolean,
         mixedPort: Int,
         httpPort: Int,
-        socksPort: Int
+        socksPort: Int,
     ): String {
         if (needsFullAstRewrite(sanitized)) {
             val rewritten = ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
@@ -167,37 +168,57 @@ internal object MobileRuntimeConfigPreparer {
             val rawSection = section.lines.joinToString("\n").trimEnd()
             when (lowerKey) {
                 "dns" -> {
-                    val parsedDns = YamlDocumentCodec.parseSingleSectionValue(rawSection, "dns")
-                        ?: return fallbackFullAstAndOptionalRules(
-                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
-                        )
+                    val parsedDns =
+                        YamlDocumentCodec.parseSingleSectionValue(rawSection, "dns")
+                            ?: return fallbackFullAstAndOptionalRules(
+                                sanitized,
+                                bypassLan,
+                                applyRuntimeRules,
+                                mixedPort,
+                                httpPort,
+                                socksPort,
+                            )
                     val dnsMap = parsedDns as? Map<*, *>
                     when {
                         MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(dnsMap) -> {
                             outputChunks.add(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
                         }
+
                         dnsMap != null -> {
                             val sanitizedDns = DnsSecuritySanitizer.sanitizeDnsMap(dnsMap)
                             when {
                                 sanitizedDns.requiresDefaultFallback -> {
                                     outputChunks.add(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
                                 }
+
                                 sanitizedDns.modified -> {
                                     outputChunks.add(YamlDocumentCodec.dumpYamlSection("dns", sanitizedDns.sanitizedMap))
                                 }
-                                else -> outputChunks.add(rawSection)
+
+                                else -> {
+                                    outputChunks.add(rawSection)
+                                }
                             }
                         }
-                        else -> outputChunks.add(rawSection)
+
+                        else -> {
+                            outputChunks.add(rawSection)
+                        }
                     }
                     presentKeys.add("dns")
                 }
 
                 "sniffer" -> {
-                    val parsedSniffer = YamlDocumentCodec.parseSingleSectionValue(rawSection, "sniffer")
-                        ?: return fallbackFullAstAndOptionalRules(
-                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
-                        )
+                    val parsedSniffer =
+                        YamlDocumentCodec.parseSingleSectionValue(rawSection, "sniffer")
+                            ?: return fallbackFullAstAndOptionalRules(
+                                sanitized,
+                                bypassLan,
+                                applyRuntimeRules,
+                                mixedPort,
+                                httpPort,
+                                socksPort,
+                            )
                     val snifferMap = parsedSniffer as? Map<*, *>
                     if (MobileDnsSnifferMigrator.isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
                         outputChunks.add(MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection())
@@ -208,10 +229,16 @@ internal object MobileRuntimeConfigPreparer {
                 }
 
                 "proxy-providers", "rule-providers" -> {
-                    val parsedProviders = YamlDocumentCodec.parseSingleSectionValue(rawSection, lowerKey)
-                        ?: return fallbackFullAstAndOptionalRules(
-                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
-                        )
+                    val parsedProviders =
+                        YamlDocumentCodec.parseSingleSectionValue(rawSection, lowerKey)
+                            ?: return fallbackFullAstAndOptionalRules(
+                                sanitized,
+                                bypassLan,
+                                applyRuntimeRules,
+                                mixedPort,
+                                httpPort,
+                                socksPort,
+                            )
                     val sanitizedProviders = ProviderSecuritySanitizer.sanitizeProvidersMap(lowerKey, parsedProviders)
                     if (!sanitizedProviders.isNullOrEmpty()) {
                         outputChunks.add(YamlDocumentCodec.dumpYamlSection(lowerKey, sanitizedProviders))
@@ -220,10 +247,16 @@ internal object MobileRuntimeConfigPreparer {
                 }
 
                 "proxy-groups" -> {
-                    val parsedGroups = YamlDocumentCodec.parseSingleSectionValue(rawSection, "proxy-groups")
-                        ?: return fallbackFullAstAndOptionalRules(
-                            sanitized, bypassLan, applyRuntimeRules, mixedPort, httpPort, socksPort
-                        )
+                    val parsedGroups =
+                        YamlDocumentCodec.parseSingleSectionValue(rawSection, "proxy-groups")
+                            ?: return fallbackFullAstAndOptionalRules(
+                                sanitized,
+                                bypassLan,
+                                applyRuntimeRules,
+                                mixedPort,
+                                httpPort,
+                                socksPort,
+                            )
                     val sanitizedGroups = ProviderSecuritySanitizer.sanitizeProxyGroupsListWithStatus(parsedGroups)
                     if (sanitizedGroups != null && sanitizedGroups.modified) {
                         outputChunks.add(YamlDocumentCodec.dumpYamlSection("proxy-groups", sanitizedGroups.groups))
@@ -241,18 +274,20 @@ internal object MobileRuntimeConfigPreparer {
         }
 
         val sectionBody = outputChunks.joinToString("\n").trim()
-        val missingHeader = buildString {
-            if ("port" !in presentKeys) appendLine("port: $httpPort")
-            if ("socks-port" !in presentKeys) appendLine("socks-port: $socksPort")
-            if ("mixed-port" !in presentKeys) appendLine("mixed-port: $mixedPort")
-            if ("allow-lan" !in presentKeys) appendLine("allow-lan: false")
-            if ("dns" !in presentKeys) appendLine(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
-            if ("sniffer" !in presentKeys) appendLine(MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection())
-        }.trimEnd()
+        val missingHeader =
+            buildString {
+                if ("port" !in presentKeys) appendLine("port: $httpPort")
+                if ("socks-port" !in presentKeys) appendLine("socks-port: $socksPort")
+                if ("mixed-port" !in presentKeys) appendLine("mixed-port: $mixedPort")
+                if ("allow-lan" !in presentKeys) appendLine("allow-lan: false")
+                if ("dns" !in presentKeys) appendLine(MobileDnsSnifferMigrator.buildDefaultMobileDnsSection())
+                if ("sniffer" !in presentKeys) appendLine(MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection())
+            }.trimEnd()
 
-        val assembled = listOf(leadingText, missingHeader, sectionBody, trailingText)
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
+        val assembled =
+            listOf(leadingText, missingHeader, sectionBody, trailingText)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
 
         return if (applyRuntimeRules && rulesSectionCount > 1) {
             ClashRulesEditor.prepareRuntimeRulesSanitized(assembled, bypassLan)
@@ -267,7 +302,7 @@ internal object MobileRuntimeConfigPreparer {
         applyRuntimeRules: Boolean,
         mixedPort: Int,
         httpPort: Int,
-        socksPort: Int
+        socksPort: Int,
     ): String {
         val rewritten = ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
         return if (applyRuntimeRules) {
@@ -281,12 +316,13 @@ internal object MobileRuntimeConfigPreparer {
         sanitized: String,
         mixedPort: Int,
         httpPort: Int,
-        socksPort: Int
+        socksPort: Int,
     ): String {
-        val loaded = YamlDocumentCodec.loadYamlMapFullDocument(sanitized)
-            ?: throw IllegalArgumentException(
-                "YAML 配置无法通过安全解析（可能存在语法错误、多文档结构、根节点非映射，或超出别名/嵌套深度限制），已拒绝加载"
-            )
+        val loaded =
+            YamlDocumentCodec.loadYamlMapFullDocument(sanitized)
+                ?: throw IllegalArgumentException(
+                    "YAML 配置无法通过安全解析（可能存在语法错误、多文档结构、根节点非映射，或超出别名/嵌套深度限制），已拒绝加载",
+                )
         val cleaned = linkedMapOf<String, Any>()
 
         for ((rawKey, value) in loaded) {
@@ -296,38 +332,45 @@ internal object MobileRuntimeConfigPreparer {
             when (lowerKey) {
                 "dns" -> {
                     val dnsMap = value as? Map<*, *>
-                    val nextDns = when {
-                        MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(dnsMap) ->
-                            YamlDocumentCodec.parseDefaultSectionMap(
-                                MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
-                                "dns"
-                            )
-                        dnsMap != null -> {
-                            val sanitizedDns = DnsSecuritySanitizer.sanitizeDnsMap(dnsMap)
-                            if (sanitizedDns.requiresDefaultFallback) {
+                    val nextDns =
+                        when {
+                            MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(dnsMap) -> {
                                 YamlDocumentCodec.parseDefaultSectionMap(
                                     MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
-                                    "dns"
+                                    "dns",
                                 )
-                            } else {
-                                sanitizedDns.sanitizedMap
+                            }
+
+                            dnsMap != null -> {
+                                val sanitizedDns = DnsSecuritySanitizer.sanitizeDnsMap(dnsMap)
+                                if (sanitizedDns.requiresDefaultFallback) {
+                                    YamlDocumentCodec.parseDefaultSectionMap(
+                                        MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
+                                        "dns",
+                                    )
+                                } else {
+                                    sanitizedDns.sanitizedMap
+                                }
+                            }
+
+                            else -> {
+                                value
                             }
                         }
-                        else -> value
-                    }
                     if (nextDns != null) cleaned["dns"] = nextDns
                 }
 
                 "sniffer" -> {
                     val snifferMap = value as? Map<*, *>
-                    val nextSniffer = if (MobileDnsSnifferMigrator.isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
-                        YamlDocumentCodec.parseDefaultSectionMap(
-                            MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection(),
-                            "sniffer"
-                        )
-                    } else {
-                        value
-                    }
+                    val nextSniffer =
+                        if (MobileDnsSnifferMigrator.isLegacyClashFluxSnifferWithoutExclusions(snifferMap)) {
+                            YamlDocumentCodec.parseDefaultSectionMap(
+                                MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection(),
+                                "sniffer",
+                            )
+                        } else {
+                            value
+                        }
                     if (nextSniffer != null) cleaned["sniffer"] = nextSniffer
                 }
 
@@ -343,7 +386,9 @@ internal object MobileRuntimeConfigPreparer {
                     cleaned["proxy-groups"] = sanitizedGroups ?: value
                 }
 
-                else -> cleaned[rawKey] = value
+                else -> {
+                    cleaned[rawKey] = value
+                }
             }
         }
 
@@ -354,27 +399,28 @@ internal object MobileRuntimeConfigPreparer {
         if ("mixed-port" !in existingLower) finalRoot["mixed-port"] = mixedPort
         if ("allow-lan" !in existingLower) finalRoot["allow-lan"] = false
         if ("dns" !in existingLower) {
-            YamlDocumentCodec.parseDefaultSectionMap(
-                MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
-                "dns"
-            )?.let { finalRoot["dns"] = it }
+            YamlDocumentCodec
+                .parseDefaultSectionMap(
+                    MobileDnsSnifferMigrator.buildDefaultMobileDnsSection(),
+                    "dns",
+                )?.let { finalRoot["dns"] = it }
         }
         if ("sniffer" !in existingLower) {
-            YamlDocumentCodec.parseDefaultSectionMap(
-                MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection(),
-                "sniffer"
-            )?.let { finalRoot["sniffer"] = it }
+            YamlDocumentCodec
+                .parseDefaultSectionMap(
+                    MobileDnsSnifferMigrator.buildDefaultMobileSnifferSection(),
+                    "sniffer",
+                )?.let { finalRoot["sniffer"] = it }
         }
         finalRoot.putAll(cleaned)
 
         return YamlDocumentCodec.dumpYamlMap(finalRoot)
     }
 
-    private fun isZeroIndentSequenceItem(line: String): Boolean {
-        return line.isNotEmpty() &&
+    private fun isZeroIndentSequenceItem(line: String): Boolean =
+        line.isNotEmpty() &&
             line[0] == '-' &&
             (line.length == 1 || line[1] == ' ' || line[1] == '\t')
-    }
 
     internal fun needsFullAstRewrite(yamlContent: String): Boolean {
         for (i in 0 until yamlContent.length) {

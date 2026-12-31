@@ -43,7 +43,7 @@ internal fun ProxyDetailEditDialog(
     initialProxy: Map<String, Any>?,
     isNew: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (MutableMap<String, Any>) -> Unit
+    onConfirm: (MutableMap<String, Any>) -> Unit,
 ) {
     val initialType = initialProxy?.get("type")?.toString()?.lowercase() ?: "vless"
     val initialWsOpts = initialProxy?.get("ws-opts") as? Map<*, *>
@@ -56,30 +56,38 @@ internal fun ProxyDetailEditDialog(
     var port by remember {
         mutableStateOf(
             initialProxy?.get("port")?.toString()
-                ?: defaultPortForType(initialType).toString()
+                ?: defaultPortForType(initialType).toString(),
         )
     }
     var credential by remember {
         mutableStateOf(
             when (initialType) {
-                "tuic" -> initialProxy?.get("uuid")?.toString() ?: ""
-                "vless", "vmess" -> initialProxy?.get("uuid")?.toString() ?: ""
-                else -> initialProxy?.get("password")?.toString()
-                    ?: initialProxy?.get("uuid")?.toString()
-                    ?: ""
-            }
+                "tuic" -> {
+                    initialProxy?.get("uuid")?.toString() ?: ""
+                }
+
+                "vless", "vmess" -> {
+                    initialProxy?.get("uuid")?.toString() ?: ""
+                }
+
+                else -> {
+                    initialProxy?.get("password")?.toString()
+                        ?: initialProxy?.get("uuid")?.toString()
+                        ?: ""
+                }
+            },
         )
     }
     var secondarySecret by remember {
         mutableStateOf(
-            if (initialType == "tuic") initialProxy?.get("password")?.toString() ?: "" else ""
+            if (initialType == "tuic") initialProxy?.get("password")?.toString() ?: "" else "",
         )
     }
     var username by remember { mutableStateOf(initialProxy?.get("username")?.toString() ?: "") }
     var cipher by remember {
         mutableStateOf(
             initialProxy?.get("cipher")?.toString()
-                ?: if (initialType == "vmess") "auto" else "aes-256-gcm"
+                ?: if (initialType == "vmess") "auto" else "aes-256-gcm",
         )
     }
     var alterId by remember { mutableStateOf(initialProxy?.get("alterId")?.toString() ?: "0") }
@@ -87,7 +95,7 @@ internal fun ProxyDetailEditDialog(
     var wsPath by remember { mutableStateOf(initialWsOpts?.get("path")?.toString() ?: "") }
     var wsHost by remember {
         mutableStateOf(
-            (initialWsHeaders?.get("Host") ?: initialWsHeaders?.get("host"))?.toString() ?: ""
+            (initialWsHeaders?.get("Host") ?: initialWsHeaders?.get("host"))?.toString() ?: "",
         )
     }
     var grpcServiceName by remember {
@@ -97,13 +105,13 @@ internal fun ProxyDetailEditDialog(
         mutableStateOf(
             initialProxy?.get("servername")?.toString()
                 ?: initialProxy?.get("sni")?.toString()
-                ?: ""
+                ?: "",
         )
     }
     var tlsEnabled by remember {
         mutableStateOf(
             (initialProxy?.get("tls") as? Boolean)
-                ?: (initialType in setOf("trojan", "hysteria2", "tuic"))
+                ?: (initialType in setOf("trojan", "hysteria2", "tuic")),
         )
     }
     var skipCertVerify by remember {
@@ -117,18 +125,20 @@ internal fun ProxyDetailEditDialog(
 
     val normalizedType = type.trim().lowercase()
     val supportedTypes = listOf("vless", "vmess", "trojan", "ss", "hysteria2", "tuic", "socks5", "http")
-    val ssPresetCiphers = listOf(
-        "aes-128-gcm",
-        "aes-256-gcm",
-        "chacha20-ietf-poly1305",
-        "2022-blake3-aes-128-gcm"
-    )
-    val transportOptions = remember(network) {
-        val base = mutableListOf("tcp", "ws", "grpc")
-        val cleanNet = network.trim().lowercase()
-        if (cleanNet.isNotEmpty() && cleanNet !in base) base.add(cleanNet)
-        base
-    }
+    val ssPresetCiphers =
+        listOf(
+            "aes-128-gcm",
+            "aes-256-gcm",
+            "chacha20-ietf-poly1305",
+            "2022-blake3-aes-128-gcm",
+        )
+    val transportOptions =
+        remember(network) {
+            val base = mutableListOf("tcp", "ws", "grpc")
+            val cleanNet = network.trim().lowercase()
+            if (cleanNet.isNotEmpty() && cleanNet !in base) base.add(cleanNet)
+            base
+        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -137,15 +147,16 @@ internal fun ProxyDetailEditDialog(
         title = {
             Text(
                 text = if (isNew) "添加代理节点" else "编辑代理节点",
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
             )
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 RequiredFieldLegend()
 
@@ -154,7 +165,7 @@ internal fun ProxyDetailEditDialog(
                     onValueChange = { name = it },
                     label = { Text("节点名称") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 AccessibleReadOnlyDropdownField(
@@ -179,7 +190,7 @@ internal fun ProxyDetailEditDialog(
                         fieldErrors = emptyMap()
                         generalError = null
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 AdaptiveTwoColumnRow(
@@ -201,7 +212,7 @@ internal fun ProxyDetailEditDialog(
                             required = true,
                             errorMessage = fieldErrors[ProxyFormField.SERVER],
                             singleLine = true,
-                            modifier = fieldModifier
+                            modifier = fieldModifier,
                         )
                     },
                     second = { fieldModifier ->
@@ -217,9 +228,9 @@ internal fun ProxyDetailEditDialog(
                             errorMessage = fieldErrors[ProxyFormField.PORT],
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = fieldModifier
+                            modifier = fieldModifier,
                         )
-                    }
+                    },
                 )
 
                 if (normalizedType in setOf("socks5", "http")) {
@@ -231,17 +242,18 @@ internal fun ProxyDetailEditDialog(
                         },
                         label = { Text("用户名 (可选)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
                 if (normalizedType != "wireguard") {
                     val credentialRequired = normalizedType !in setOf("socks5", "http")
-                    val credentialLabel = when (normalizedType) {
-                        "vless", "vmess", "tuic" -> "UUID"
-                        "socks5", "http" -> "密码 (可选)"
-                        else -> "密码"
-                    }
+                    val credentialLabel =
+                        when (normalizedType) {
+                            "vless", "vmess", "tuic" -> "UUID"
+                            "socks5", "http" -> "密码 (可选)"
+                            else -> "密码"
+                        }
                     ValidatedTextField(
                         value = credential,
                         onValueChange = {
@@ -253,7 +265,7 @@ internal fun ProxyDetailEditDialog(
                         required = credentialRequired,
                         errorMessage = fieldErrors[ProxyFormField.CREDENTIAL],
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -263,7 +275,7 @@ internal fun ProxyDetailEditDialog(
                         onValueChange = { secondarySecret = it },
                         label = { Text("密码 (TUIC v5 可选)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -279,13 +291,13 @@ internal fun ProxyDetailEditDialog(
                         required = normalizedType == "ss",
                         errorMessage = fieldErrors[ProxyFormField.CIPHER],
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (normalizedType == "ss") {
                         ResponsiveChipGroup(
                             horizontalSpacing = 6.dp,
                             verticalSpacing = 4.dp,
-                            selectableGroup = true
+                            selectableGroup = true,
                         ) {
                             ssPresetCiphers.forEach { preset ->
                                 AccessibleFilterChip(
@@ -294,7 +306,7 @@ internal fun ProxyDetailEditDialog(
                                         cipher = preset
                                         fieldErrors = fieldErrors - ProxyFormField.CIPHER
                                     },
-                                    label = { Text(preset, fontSize = 11.sp) }
+                                    label = { Text(preset, fontSize = 11.sp) },
                                 )
                             }
                         }
@@ -313,7 +325,7 @@ internal fun ProxyDetailEditDialog(
                         errorMessage = fieldErrors[ProxyFormField.ALTER_ID],
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -322,13 +334,13 @@ internal fun ProxyDetailEditDialog(
                     ResponsiveChipGroup(
                         horizontalSpacing = 6.dp,
                         verticalSpacing = 4.dp,
-                        selectableGroup = true
+                        selectableGroup = true,
                     ) {
                         transportOptions.forEach { option ->
                             AccessibleFilterChip(
                                 selected = network.equals(option, ignoreCase = true),
                                 onClick = { network = option },
-                                label = { Text(option.uppercase(), fontSize = 11.sp) }
+                                label = { Text(option.uppercase(), fontSize = 11.sp) },
                             )
                         }
                     }
@@ -339,14 +351,14 @@ internal fun ProxyDetailEditDialog(
                             onValueChange = { wsPath = it },
                             label = { Text("WebSocket Path (如 /ws)") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = wsHost,
                             onValueChange = { wsHost = it },
                             label = { Text("WebSocket Host 请求头 (可选)") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     } else if (network.equals("grpc", ignoreCase = true)) {
                         OutlinedTextField(
@@ -354,7 +366,7 @@ internal fun ProxyDetailEditDialog(
                             onValueChange = { grpcServiceName = it },
                             label = { Text("gRPC Service Name") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -364,26 +376,26 @@ internal fun ProxyDetailEditDialog(
                     onValueChange = { sni = it },
                     label = { Text("SNI / Servername (可选)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 AccessibleSwitchRow(
                     checked = tlsEnabled,
-                    onCheckedChange = { tlsEnabled = it }
+                    onCheckedChange = { tlsEnabled = it },
                 ) {
                     Text("启用 TLS", fontSize = 13.sp)
                 }
 
                 AccessibleSwitchRow(
                     checked = skipCertVerify,
-                    onCheckedChange = { skipCertVerify = it }
+                    onCheckedChange = { skipCertVerify = it },
                 ) {
                     Text("跳过证书验证 (insecure)", fontSize = 13.sp)
                 }
 
                 AccessibleSwitchRow(
                     checked = udpEnabled,
-                    onCheckedChange = { udpEnabled = it }
+                    onCheckedChange = { udpEnabled = it },
                 ) {
                     Text("启用 UDP 转发", fontSize = 13.sp)
                 }
@@ -393,7 +405,7 @@ internal fun ProxyDetailEditDialog(
                         text = generalError.orEmpty(),
                         mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
                     )
                 }
             }
@@ -401,25 +413,26 @@ internal fun ProxyDetailEditDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val formInput = ProxyFormInput(
-                        name = name,
-                        type = type,
-                        server = server,
-                        port = port,
-                        credential = credential,
-                        secondarySecret = secondarySecret,
-                        username = username,
-                        cipher = cipher,
-                        alterId = alterId,
-                        network = network,
-                        wsPath = wsPath,
-                        wsHost = wsHost,
-                        grpcServiceName = grpcServiceName,
-                        sni = sni,
-                        tlsEnabled = tlsEnabled,
-                        skipCertVerify = skipCertVerify,
-                        udpEnabled = udpEnabled
-                    )
+                    val formInput =
+                        ProxyFormInput(
+                            name = name,
+                            type = type,
+                            server = server,
+                            port = port,
+                            credential = credential,
+                            secondarySecret = secondarySecret,
+                            username = username,
+                            cipher = cipher,
+                            alterId = alterId,
+                            network = network,
+                            wsPath = wsPath,
+                            wsHost = wsHost,
+                            grpcServiceName = grpcServiceName,
+                            sni = sni,
+                            tlsEnabled = tlsEnabled,
+                            skipCertVerify = skipCertVerify,
+                            udpEnabled = udpEnabled,
+                        )
                     val errors = validateProxyFormInput(formInput)
                     if (errors.isNotEmpty()) {
                         fieldErrors = errors
@@ -431,10 +444,11 @@ internal fun ProxyDetailEditDialog(
                             .onFailure { generalError = it.message }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
             ) {
                 Text("确定")
             }
@@ -443,7 +457,6 @@ internal fun ProxyDetailEditDialog(
             TextButton(onClick = onDismiss) {
                 Text("取消")
             }
-        }
+        },
     )
 }
-

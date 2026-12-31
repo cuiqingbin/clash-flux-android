@@ -17,7 +17,7 @@ val MIN_TOUCH_TARGET_SIZE: Dp = 48.dp
  */
 fun Modifier.minTouchTarget(
     minWidth: Dp = MIN_TOUCH_TARGET_SIZE,
-    minHeight: Dp = MIN_TOUCH_TARGET_SIZE
+    minHeight: Dp = MIN_TOUCH_TARGET_SIZE,
 ): Modifier = defaultMinSize(minWidth = minWidth, minHeight = minHeight)
 
 /**
@@ -30,13 +30,14 @@ fun AccessibleTouchTargetBox(
     minWidth: Dp = MIN_TOUCH_TARGET_SIZE,
     minHeight: Dp = MIN_TOUCH_TARGET_SIZE,
     contentAlignment: Alignment = Alignment.Center,
-    content: @Composable BoxScope.() -> Unit
+    content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = Modifier
-            .minTouchTarget(minWidth = minWidth, minHeight = minHeight)
-            .then(modifier),
+        modifier =
+            Modifier
+                .minTouchTarget(minWidth = minWidth, minHeight = minHeight)
+                .then(modifier),
         contentAlignment = contentAlignment,
-        content = content
+        content = content,
     )
 }

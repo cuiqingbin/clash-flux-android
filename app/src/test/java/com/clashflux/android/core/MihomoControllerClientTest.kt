@@ -2,10 +2,6 @@ package com.clashflux.android.core
 
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
-import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,19 +20,23 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MihomoControllerClientTest {
-
     @Test
     fun `buildOverrideJson includes controller secret and settings`() {
-        val jsonStr = MihomoControllerClient.buildOverrideJson(
-            AppSettings(
-                allowLan = true,
-                ipv6Enabled = true,
-                proxyMode = ProxyMode.Global,
-                logLevel = "debug"
+        val jsonStr =
+            MihomoControllerClient.buildOverrideJson(
+                AppSettings(
+                    allowLan = true,
+                    ipv6Enabled = true,
+                    proxyMode = ProxyMode.Global,
+                    logLevel = "debug",
+                ),
             )
-        )
         val root = Json.parseToJsonElement(jsonStr).jsonObject
         assertEquals("127.0.0.1:9090", root["external-controller"]?.jsonPrimitive?.content)
         assertEquals(MihomoControllerClient.sessionSecret, root["secret"]?.jsonPrimitive?.content)
@@ -51,7 +51,8 @@ class MihomoControllerClientTest {
 
     @Test
     fun `parseConnectionsJson extracts mihomo connection fields and skips invalid entries`() {
-        val payload = """
+        val payload =
+            """
             {
               "downloadTotal": 4096,
               "uploadTotal": 1024,
@@ -82,7 +83,7 @@ class MihomoControllerClientTest {
                 }
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val items = MihomoControllerClient.parseConnectionsJson(payload, java.time.ZoneId.of("UTC"))
         assertEquals(1, items.size)
@@ -106,13 +107,14 @@ class MihomoControllerClientTest {
         assertEquals("18:15:30", shanghaiItems.single().start)
         assertEquals(
             "18:55:21",
-            MihomoControllerClient.formatStartTime("2026-12-15T10:55:21.456Z", java.time.ZoneId.of("Asia/Shanghai"))
+            MihomoControllerClient.formatStartTime("2026-12-15T10:55:21.456Z", java.time.ZoneId.of("Asia/Shanghai")),
         )
     }
 
     @Test
     fun `parseProxiesJson extracts selector groups provider nodes and latest delay`() {
-        val payload = """
+        val payload =
+            """
             {
               "proxies": {
                 "🚀 节点选择": {
@@ -138,7 +140,7 @@ class MihomoControllerClientTest {
                 }
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = MihomoControllerClient.parseProxiesJson(payload)
         assertEquals(3, parsed.size)
@@ -152,164 +154,183 @@ class MihomoControllerClientTest {
     }
 
     @Test
-    fun `executeProxyDelayRequest distinguishes Success ProbeFailed ControllerUnreachable and Cancellation`() = runBlocking {
-        val request = Request.Builder()
-            .url("${MihomoControllerClient.BASE_URL}/proxies/HK-01/delay?timeout=5000&url=https://www.gstatic.com/generate_204")
-            .get()
-            .build()
+    fun `executeProxyDelayRequest distinguishes Success ProbeFailed ControllerUnreachable and Cancellation`() =
+        runBlocking {
+            val request =
+                Request
+                    .Builder()
+                    .url("${MihomoControllerClient.BASE_URL}/proxies/HK-01/delay?timeout=5000&url=https://www.gstatic.com/generate_204")
+                    .get()
+                    .build()
 
-        fun fakeClient(handler: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()
-            .addInterceptor { chain -> handler(chain.request()) }
-            .build()
+            fun fakeClient(handler: (Request) -> Response): OkHttpClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain -> handler(chain.request()) }
+                    .build()
 
-        fun jsonResponse(req: Request, code: Int, body: String): Response = Response.Builder()
-            .request(req)
-            .protocol(Protocol.HTTP_1_1)
-            .code(code)
-            .message(if (code in 200..299) "OK" else "Error")
-            .body(body.toResponseBody("application/json".toMediaType()))
-            .build()
+            fun jsonResponse(
+                req: Request,
+                code: Int,
+                body: String,
+            ): Response =
+                Response
+                    .Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "Error")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
 
-        // Valid HTTP 200 with delay in 1..65534 -> Success
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.Success(123),
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 200, """{"delay":123}""") }
+            // Valid HTTP 200 with delay in 1..65534 -> Success
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.Success(123),
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 200, """{"delay":123}""") },
+                ),
             )
-        )
 
-        // HTTP error (e.g. 504 timeout from controller) -> ProbeFailed
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 504, """{"message":"An error occurred in the delay test"}""") }
+            // HTTP error (e.g. 504 timeout from controller) -> ProbeFailed
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 504, """{"message":"An error occurred in the delay test"}""") },
+                ),
             )
-        )
 
-        // Out-of-range delay (0 or 65535) or missing field -> ProbeFailed
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 200, """{"delay":0}""") }
+            // Out-of-range delay (0 or 65535) or missing field -> ProbeFailed
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 200, """{"delay":0}""") },
+                ),
             )
-        )
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 200, """{"delay":65535}""") }
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 200, """{"delay":65535}""") },
+                ),
             )
-        )
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 200, """{}""") }
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 200, """{}""") },
+                ),
             )
-        )
 
-        // Malformed JSON -> ProbeFailed
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ProbeFailed,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { req -> jsonResponse(req, 200, "not-json") }
+            // Malformed JSON -> ProbeFailed
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ProbeFailed,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { req -> jsonResponse(req, 200, "not-json") },
+                ),
             )
-        )
 
-        // IOException before receiving HTTP response -> ControllerUnreachable
-        assertEquals(
-            MihomoControllerClient.ProxyDelayResult.ControllerUnreachable,
-            MihomoControllerClient.executeProxyDelayRequest(
-                request,
-                fakeClient { throw IOException("Connection refused") }
+            // IOException before receiving HTTP response -> ControllerUnreachable
+            assertEquals(
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable,
+                MihomoControllerClient.executeProxyDelayRequest(
+                    request,
+                    fakeClient { throw IOException("Connection refused") },
+                ),
             )
-        )
 
-        // Coroutine cancellation must propagate CancellationException and cancel OkHttp Call
-        val probeStarted = CountDownLatch(1)
-        val probeCallCanceled = AtomicBoolean(false)
-        val hangingClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                probeStarted.countDown()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
+            // Coroutine cancellation must propagate CancellationException and cancel OkHttp Call
+            val probeStarted = CountDownLatch(1)
+            val probeCallCanceled = AtomicBoolean(false)
+            val hangingClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        probeStarted.countDown()
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                            Thread.sleep(10)
+                        }
+                        if (chain.call().isCanceled()) {
+                            probeCallCanceled.set(true)
+                            throw IOException("Canceled")
+                        }
+                        jsonResponse(chain.request(), 200, """{"delay":50}""")
+                    }.build()
+            var caughtCancellation = false
+            val probeJob =
+                launch(Dispatchers.IO) {
+                    try {
+                        MihomoControllerClient.executeProxyDelayRequest(request, hangingClient)
+                    } catch (e: CancellationException) {
+                        caughtCancellation = true
+                        throw e
+                    }
                 }
-                if (chain.call().isCanceled()) {
-                    probeCallCanceled.set(true)
-                    throw IOException("Canceled")
-                }
-                jsonResponse(chain.request(), 200, """{"delay":50}""")
+            assertTrue("Probe should start", probeStarted.await(2, TimeUnit.SECONDS))
+            probeJob.cancel()
+            probeJob.join()
+            assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+            val cancelWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!probeCallCanceled.get() && System.nanoTime() < cancelWaitDeadline) {
+                Thread.sleep(10)
             }
-            .build()
-        var caughtCancellation = false
-        val probeJob = launch(Dispatchers.IO) {
-            try {
-                MihomoControllerClient.executeProxyDelayRequest(request, hangingClient)
-            } catch (e: CancellationException) {
-                caughtCancellation = true
-                throw e
-            }
+            assertTrue("Expected underlying OkHttp Call to be cancelled", probeCallCanceled.get())
         }
-        assertTrue("Probe should start", probeStarted.await(2, TimeUnit.SECONDS))
-        probeJob.cancel()
-        probeJob.join()
-        assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
-        val cancelWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (!probeCallCanceled.get() && System.nanoTime() < cancelWaitDeadline) {
-            Thread.sleep(10)
-        }
-        assertTrue("Expected underlying OkHttp Call to be cancelled", probeCallCanceled.get())
-    }
 
     @Test
-    fun `controller suspend requests cancel underlying OkHttp call when coroutine is cancelled`() = runBlocking {
-        val requestStarted = CountDownLatch(1)
-        val callCanceled = AtomicBoolean(false)
-        val blockingClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                requestStarted.countDown()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
-                }
-                if (chain.call().isCanceled()) {
-                    callCanceled.set(true)
-                    throw IOException("Canceled")
-                }
-                Response.Builder()
-                    .request(chain.request())
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body("{}".toResponseBody("application/json".toMediaType()))
+    fun `controller suspend requests cancel underlying OkHttp call when coroutine is cancelled`() =
+        runBlocking {
+            val requestStarted = CountDownLatch(1)
+            val callCanceled = AtomicBoolean(false)
+            val blockingClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        requestStarted.countDown()
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                            Thread.sleep(10)
+                        }
+                        if (chain.call().isCanceled()) {
+                            callCanceled.set(true)
+                            throw IOException("Canceled")
+                        }
+                        Response
+                            .Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("{}".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }.build()
+
+            val request =
+                Request
+                    .Builder()
+                    .url("${MihomoControllerClient.BASE_URL}/proxies")
+                    .get()
                     .build()
+
+            val job =
+                launch(Dispatchers.IO) {
+                    MihomoControllerClient.executeGetProxiesRequest(request, blockingClient)
+                }
+            assertTrue("Request should start", requestStarted.await(2, TimeUnit.SECONDS))
+            job.cancel()
+            job.join()
+
+            // Wait briefly for interceptor loop to observe isCanceled()
+            val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!callCanceled.get() && System.nanoTime() < waitDeadline) {
+                Thread.sleep(10)
             }
-            .build()
-
-        val request = Request.Builder()
-            .url("${MihomoControllerClient.BASE_URL}/proxies")
-            .get()
-            .build()
-
-        val job = launch(Dispatchers.IO) {
-            MihomoControllerClient.executeGetProxiesRequest(request, blockingClient)
+            assertTrue("Cancelling coroutine must cancel underlying OkHttp call", callCanceled.get())
         }
-        assertTrue("Request should start", requestStarted.await(2, TimeUnit.SECONDS))
-        job.cancel()
-        job.join()
-
-        // Wait briefly for interceptor loop to observe isCanceled()
-        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (!callCanceled.get() && System.nanoTime() < waitDeadline) {
-            Thread.sleep(10)
-        }
-        assertTrue("Cancelling coroutine must cancel underlying OkHttp call", callCanceled.get())
-    }
 
     @Test
     fun `encodePathSegment encodes spaces unicode slashes plus and percent`() {
@@ -322,24 +343,31 @@ class MihomoControllerClientTest {
     @Test
     fun `withSessionAuth attaches Bearer sessionSecret header`() {
         var capturedAuth: String? = null
-        val client = with(MihomoControllerClient) {
-            OkHttpClient.Builder()
-                .build()
-                .withSessionAuth()
-        }.newBuilder()
-            .addInterceptor { chain ->
-                capturedAuth = chain.request().header("Authorization")
-                Response.Builder()
-                    .request(chain.request())
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body("{}".toResponseBody("application/json".toMediaType()))
+        val client =
+            with(MihomoControllerClient) {
+                OkHttpClient
+                    .Builder()
                     .build()
-            }
-            .build()
+                    .withSessionAuth()
+            }.newBuilder()
+                .addInterceptor { chain ->
+                    capturedAuth = chain.request().header("Authorization")
+                    Response
+                        .Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("{}".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }.build()
 
-        val req = Request.Builder().url("http://127.0.0.1:9090/version").get().build()
+        val req =
+            Request
+                .Builder()
+                .url("http://127.0.0.1:9090/version")
+                .get()
+                .build()
         client.newCall(req).execute().use { resp ->
             assertEquals(200, resp.code)
         }
@@ -347,121 +375,137 @@ class MihomoControllerClientTest {
     }
 
     @Test
-    fun `controller internal endpoints handle success http errors IOException and CancellationException`() = runBlocking {
-        fun fakeClient(handler: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()
-            .addInterceptor { chain -> handler(chain.request()) }
-            .build()
+    fun `controller internal endpoints handle success http errors IOException and CancellationException`() =
+        runBlocking {
+            fun fakeClient(handler: (Request) -> Response): OkHttpClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain -> handler(chain.request()) }
+                    .build()
 
-        fun response(req: Request, code: Int, body: String = ""): Response = Response.Builder()
-            .request(req)
-            .protocol(Protocol.HTTP_1_1)
-            .code(code)
-            .message(if (code in 200..299) "OK" else "Error")
-            .body(body.toResponseBody("application/json".toMediaType()))
-            .build()
+            fun response(
+                req: Request,
+                code: Int,
+                body: String = "",
+            ): Response =
+                Response
+                    .Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "Error")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
 
-        // 1. patchConfigInternal
-        var lastMethod = ""
-        var lastPath = ""
-        val okClient = fakeClient { req ->
-            lastMethod = req.method
-            lastPath = req.url.encodedPath
-            response(req, 204)
-        }
-        assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Global, allowLan = true, httpClient = okClient))
-        assertEquals("PATCH", lastMethod)
-        assertEquals("/configs", lastPath)
-        assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { response(it, 500) }))
-        assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { throw IOException("down") }))
+            // 1. patchConfigInternal
+            var lastMethod = ""
+            var lastPath = ""
+            val okClient =
+                fakeClient { req ->
+                    lastMethod = req.method
+                    lastPath = req.url.encodedPath
+                    response(req, 204)
+                }
+            assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Global, allowLan = true, httpClient = okClient))
+            assertEquals("PATCH", lastMethod)
+            assertEquals("/configs", lastPath)
+            assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { response(it, 500) }))
+            assertTrue(!MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = fakeClient { throw IOException("down") }))
 
-        // 2. updateGeoDatabaseInternal
-        assertTrue(MihomoControllerClient.updateGeoDatabaseInternal(okClient))
-        assertEquals("POST", lastMethod)
-        assertEquals("/configs/geo", lastPath)
-        assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { response(it, 502) }))
-        assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { throw IOException("timeout") }))
+            // 2. updateGeoDatabaseInternal
+            assertTrue(MihomoControllerClient.updateGeoDatabaseInternal(okClient))
+            assertEquals("POST", lastMethod)
+            assertEquals("/configs/geo", lastPath)
+            assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { response(it, 502) }))
+            assertTrue(!MihomoControllerClient.updateGeoDatabaseInternal(fakeClient { throw IOException("timeout") }))
 
-        // 3. selectProxyInternal
-        assertTrue(MihomoControllerClient.selectProxyInternal("🚀 节点选择", "HK-01", okClient))
-        assertEquals("PUT", lastMethod)
-        assertTrue(lastPath.startsWith("/proxies/"))
-        assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { response(it, 400) }))
-        assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { throw IOException("err") }))
+            // 3. selectProxyInternal
+            assertTrue(MihomoControllerClient.selectProxyInternal("🚀 节点选择", "HK-01", okClient))
+            assertEquals("PUT", lastMethod)
+            assertTrue(lastPath.startsWith("/proxies/"))
+            assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { response(it, 400) }))
+            assertTrue(!MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", fakeClient { throw IOException("err") }))
 
-        // 4. testGroupDelayInternal
-        val groupDelays = MihomoControllerClient.testGroupDelayInternal(
-            groupName = "Proxy Group",
-            testUrl = "https://www.gstatic.com/generate_204",
-            timeoutMs = 3000,
-            httpClient = fakeClient { req ->
-                response(req, 200, """{"HK-01":88,"JP-02":0,"US-03":65535,"SG-04":120}""")
-            }
-        )
-        assertEquals(mapOf("HK-01" to 88, "SG-04" to 120), groupDelays)
-        assertEquals(
-            null,
-            MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { response(it, 504) })
-        )
-        assertEquals(
-            null,
-            MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { throw IOException("err") })
-        )
-
-        // 5. getProxiesInternal
-        val proxies = MihomoControllerClient.getProxiesInternal(
-            fakeClient { req ->
-                response(req, 200, """{"proxies":{"HK-01":{"name":"HK-01","type":"Vless"}}}""")
-            }
-        )
-        assertNotNull(proxies)
-        assertTrue(proxies!!.containsKey("HK-01"))
-        assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { response(it, 500) }))
-        assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { throw IOException("err") }))
-
-        // 6. getConnectionsInternal
-        val conns = MihomoControllerClient.getConnectionsInternal(
-            fakeClient { req ->
-                response(req, 200, """{"connections":[{"id":"c1","metadata":{"host":"example.com"},"start":"10:11:12"}]}""")
-            }
-        )
-        assertEquals(1, conns?.size)
-        assertEquals("c1", conns?.single()?.id)
-        assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { response(it, 503) }))
-        assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { throw IOException("err") }))
-
-        // 7. closeConnectionInternal & closeAllConnectionsInternal
-        assertTrue(MihomoControllerClient.closeConnectionInternal("c/1", okClient))
-        assertEquals("DELETE", lastMethod)
-        assertEquals("/connections/c%2F1", lastPath)
-        assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { response(it, 404) }))
-        assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { throw IOException("err") }))
-
-        assertTrue(MihomoControllerClient.closeAllConnectionsInternal(okClient))
-        assertEquals("DELETE", lastMethod)
-        assertEquals("/connections", lastPath)
-        assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { response(it, 500) }))
-        assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { throw IOException("err") }))
-
-        // 8. CancellationException propagation check when coroutine is cancelled mid-flight
-        val started = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        val blockingClient = fakeClient { req ->
-            started.countDown()
-            release.await(2, java.util.concurrent.TimeUnit.SECONDS)
-            response(req, 204)
-        }
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            MihomoControllerClient.patchConfigInternal(
-                mode = ProxyMode.Global,
-                httpClient = blockingClient
+            // 4. testGroupDelayInternal
+            val groupDelays =
+                MihomoControllerClient.testGroupDelayInternal(
+                    groupName = "Proxy Group",
+                    testUrl = "https://www.gstatic.com/generate_204",
+                    timeoutMs = 3000,
+                    httpClient =
+                        fakeClient { req ->
+                            response(req, 200, """{"HK-01":88,"JP-02":0,"US-03":65535,"SG-04":120}""")
+                        },
+                )
+            assertEquals(mapOf("HK-01" to 88, "SG-04" to 120), groupDelays)
+            assertEquals(
+                null,
+                MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { response(it, 504) }),
             )
+            assertEquals(
+                null,
+                MihomoControllerClient.testGroupDelayInternal("Proxy", httpClient = fakeClient { throw IOException("err") }),
+            )
+
+            // 5. getProxiesInternal
+            val proxies =
+                MihomoControllerClient.getProxiesInternal(
+                    fakeClient { req ->
+                        response(req, 200, """{"proxies":{"HK-01":{"name":"HK-01","type":"Vless"}}}""")
+                    },
+                )
+            assertNotNull(proxies)
+            assertTrue(proxies!!.containsKey("HK-01"))
+            assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { response(it, 500) }))
+            assertEquals(null, MihomoControllerClient.getProxiesInternal(fakeClient { throw IOException("err") }))
+
+            // 6. getConnectionsInternal
+            val conns =
+                MihomoControllerClient.getConnectionsInternal(
+                    fakeClient { req ->
+                        response(req, 200, """{"connections":[{"id":"c1","metadata":{"host":"example.com"},"start":"10:11:12"}]}""")
+                    },
+                )
+            assertEquals(1, conns?.size)
+            assertEquals("c1", conns?.single()?.id)
+            assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { response(it, 503) }))
+            assertEquals(null, MihomoControllerClient.getConnectionsInternal(fakeClient { throw IOException("err") }))
+
+            // 7. closeConnectionInternal & closeAllConnectionsInternal
+            assertTrue(MihomoControllerClient.closeConnectionInternal("c/1", okClient))
+            assertEquals("DELETE", lastMethod)
+            assertEquals("/connections/c%2F1", lastPath)
+            assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { response(it, 404) }))
+            assertTrue(!MihomoControllerClient.closeConnectionInternal("c1", fakeClient { throw IOException("err") }))
+
+            assertTrue(MihomoControllerClient.closeAllConnectionsInternal(okClient))
+            assertEquals("DELETE", lastMethod)
+            assertEquals("/connections", lastPath)
+            assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { response(it, 500) }))
+            assertTrue(!MihomoControllerClient.closeAllConnectionsInternal(fakeClient { throw IOException("err") }))
+
+            // 8. CancellationException propagation check when coroutine is cancelled mid-flight
+            val started = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val blockingClient =
+                fakeClient { req ->
+                    started.countDown()
+                    release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    response(req, 204)
+                }
+            val job =
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    MihomoControllerClient.patchConfigInternal(
+                        mode = ProxyMode.Global,
+                        httpClient = blockingClient,
+                    )
+                }
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            job.cancel()
+            release.countDown()
+            job.join()
+            assertTrue(job.isCancelled)
         }
-        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
-        job.cancel()
-        release.countDown()
-        job.join()
-        assertTrue(job.isCancelled)
-    }
 
     @Test
     fun `formatStartTime handles blank clock strings ISO timestamps and fallback truncation`() {
@@ -469,276 +513,308 @@ class MihomoControllerClientTest {
         assertEquals("09:08:07", MihomoControllerClient.formatStartTime("09:08:07"))
         assertEquals(
             "10:15:30",
-            MihomoControllerClient.formatStartTime("2026-11-13T10:15:30Z", java.time.ZoneId.of("UTC"))
+            MihomoControllerClient.formatStartTime("2026-11-13T10:15:30Z", java.time.ZoneId.of("UTC")),
         )
         assertEquals("invalid-time-str", MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").take(16))
         assertEquals(19, MihomoControllerClient.formatStartTime("invalid-time-string-longer-than-19").length)
     }
 
     @Test
-    fun `controlClient probeClient and baseClient use distinct Dispatchers and isolate control plane under probe saturation`() = runBlocking {
-        val controlDispatcher = MihomoControllerClient.controlClient.dispatcher
-        val probeDispatcher = MihomoControllerClient.probeClient.dispatcher
-        val geoDispatcher = MihomoControllerClient.geoClient.dispatcher
-        val baseDispatcher = NetworkClients.baseClient.dispatcher
+    fun `controlClient probeClient and baseClient use distinct Dispatchers and isolate control plane under probe saturation`() =
+        runBlocking {
+            val controlDispatcher = MihomoControllerClient.controlClient.dispatcher
+            val probeDispatcher = MihomoControllerClient.probeClient.dispatcher
+            val geoDispatcher = MihomoControllerClient.geoClient.dispatcher
+            val baseDispatcher = NetworkClients.baseClient.dispatcher
 
-        assertTrue(controlDispatcher !== probeDispatcher)
-        assertTrue(controlDispatcher !== baseDispatcher)
-        assertTrue(probeDispatcher !== baseDispatcher)
-        assertTrue(geoDispatcher === probeDispatcher)
-        assertTrue(controlDispatcher.maxRequestsPerHost >= 16)
-        assertTrue(controlDispatcher.maxRequests >= 32)
-        assertTrue(probeDispatcher.maxRequestsPerHost >= 12)
-        assertTrue(probeDispatcher.maxRequests >= 24)
-        assertEquals(45_000, MihomoControllerClient.geoClient.readTimeoutMillis)
+            assertTrue(controlDispatcher !== probeDispatcher)
+            assertTrue(controlDispatcher !== baseDispatcher)
+            assertTrue(probeDispatcher !== baseDispatcher)
+            assertTrue(geoDispatcher === probeDispatcher)
+            assertTrue(controlDispatcher.maxRequestsPerHost >= 16)
+            assertTrue(controlDispatcher.maxRequests >= 32)
+            assertTrue(probeDispatcher.maxRequestsPerHost >= 12)
+            assertTrue(probeDispatcher.maxRequests >= 24)
+            assertEquals(45_000, MihomoControllerClient.geoClient.readTimeoutMillis)
 
-        // Verify Authorization Bearer header is injected on both control and probe/geo clients
-        val seenAuthHeaders = java.util.Collections.synchronizedList(mutableListOf<String?>())
-        fun stubResponse(req: Request, body: String = "{}"): Response = Response.Builder()
-            .request(req)
-            .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
-            .body(body.toResponseBody("application/json".toMediaType()))
-            .build()
+            // Verify Authorization Bearer header is injected on both control and probe/geo clients
+            val seenAuthHeaders = java.util.Collections.synchronizedList(mutableListOf<String?>())
 
-        val probeSaturated = CountDownLatch(probeDispatcher.maxRequestsPerHost)
-        val releaseProbes = CountDownLatch(1)
-        val probeTestClient = MihomoControllerClient.probeClient.newBuilder()
-            .addInterceptor { chain ->
-                seenAuthHeaders.add(chain.request().header("Authorization"))
-                probeSaturated.countDown()
-                releaseProbes.await(5, TimeUnit.SECONDS)
-                stubResponse(chain.request(), """{"delay":55}""")
-            }
-            .build()
-
-        val controlTestClient = MihomoControllerClient.controlClient.newBuilder()
-            .addInterceptor { chain ->
-                seenAuthHeaders.add(chain.request().header("Authorization"))
-                val body = when (chain.request().url.encodedPath) {
-                    "/connections" -> """{"connections":[]}"""
-                    else -> "{}"
-                }
-                stubResponse(chain.request(), body)
-            }
-            .build()
-
-        val probeJobs = List(probeDispatcher.maxRequestsPerHost) { idx ->
-            launch(Dispatchers.IO) {
-                val req = Request.Builder()
-                    .url("${MihomoControllerClient.BASE_URL}/proxies/Node-$idx/delay?timeout=5000")
-                    .get()
-                    .build()
-                MihomoControllerClient.executeProxyDelayRequest(req, httpClient = probeTestClient)
-            }
-        }
-        assertTrue("Probe pool must saturate all per-host slots", probeSaturated.await(3, TimeUnit.SECONDS))
-
-        try {
-            // Control-plane calls must succeed immediately without waiting for blocked probes
-            assertTrue(MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", httpClient = controlTestClient))
-            assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = controlTestClient))
-            assertTrue(MihomoControllerClient.closeAllConnectionsInternal(httpClient = controlTestClient))
-            assertEquals(emptyList<Any>(), MihomoControllerClient.getConnectionsInternal(httpClient = controlTestClient))
-            assertTrue(
-                seenAuthHeaders.all { it == "Bearer ${MihomoControllerClient.sessionSecret}" }
-            )
-        } finally {
-            releaseProbes.countDown()
-            probeJobs.forEach { it.join() }
-        }
-    }
-
-    @Test
-    fun `streaming DTO parsers handle explicit nulls unknown nested fields fallbacks and invalid JSON`() = runBlocking {
-        val connectionsPayload = """
-            {
-              "downloadTotal": 100,
-              "unknownNested": { "a": [1, 2, { "b": true }] },
-              "connections": [
-                null,
-                { "id": "" },
-                { "id": null },
-                {
-                  "id": "c-dest",
-                  "metadata": {
-                    "network": "",
-                    "type": null,
-                    "destinationIP": "1.1.1.1",
-                    "remoteDestination": "9.9.9.9",
-                    "uid": null,
-                    "extraField": "ignored"
-                  },
-                  "chains": ["Proxy", null, "HK-01"],
-                  "upload": null,
-                  "download": 42
-                },
-                {
-                  "id": "c-null-meta",
-                  "metadata": null,
-                  "chains": null
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val parsedConns = MihomoControllerClient.parseConnectionsStream(
-            connectionsPayload.byteInputStream(),
-            java.time.ZoneId.of("UTC")
-        )
-        assertEquals(2, parsedConns.size)
-        assertEquals("c-dest", parsedConns[0].id)
-        assertEquals("tcp", parsedConns[0].metadata.network)
-        assertEquals("Unknown", parsedConns[0].metadata.type)
-        assertEquals("1.1.1.1", parsedConns[0].metadata.destinationIP)
-        assertEquals(0, parsedConns[0].metadata.uid)
-        assertEquals(0L, parsedConns[0].upload)
-        assertEquals(42L, parsedConns[0].download)
-        assertEquals(listOf("Proxy", "HK-01"), parsedConns[0].chains)
-
-        assertEquals("c-null-meta", parsedConns[1].id)
-        assertEquals("tcp", parsedConns[1].metadata.network)
-        assertEquals("Unknown", parsedConns[1].metadata.type)
-        assertEquals(emptyList<String>(), parsedConns[1].chains)
-
-        assertEquals(
-            emptyList<Any>(),
-            MihomoControllerClient.parseConnectionsStream("""{"connections": null}""".byteInputStream())
-        )
-
-        val proxiesPayload = """
-            {
-              "unknownTop": [1, 2, 3],
-              "proxies": {
-                "NullEntry": null,
-                "Selector": {
-                  "type": "",
-                  "now": "HK-01",
-                  "all": ["HK-01", null, "DIRECT"],
-                  "history": null,
-                  "extra": { "nested": 123 }
-                },
-                "InvalidDelayHigh": {
-                  "type": "Vless",
-                  "history": [{ "delay": 100 }, { "delay": 65535 }]
-                },
-                "InvalidDelayZero": {
-                  "type": "Trojan",
-                  "history": [{ "delay": 0 }]
-                },
-                "ValidDelay": {
-                  "type": "Shadowsocks",
-                  "history": [{ "delay": 0 }, { "delay": 77 }]
-                }
-              }
-            }
-        """.trimIndent()
-
-        val parsedProxies = MihomoControllerClient.parseProxiesStream(proxiesPayload.byteInputStream())
-        assertEquals(4, parsedProxies.size)
-        assertEquals("Unknown", parsedProxies["Selector"]?.type)
-        assertEquals(listOf("HK-01", "DIRECT"), parsedProxies["Selector"]?.all)
-        assertEquals(-1, parsedProxies["Selector"]?.delay)
-        assertEquals(-1, parsedProxies["InvalidDelayHigh"]?.delay)
-        assertEquals(-1, parsedProxies["InvalidDelayZero"]?.delay)
-        assertEquals(77, parsedProxies["ValidDelay"]?.delay)
-        assertEquals(
-            emptyMap<String, MihomoControllerClient.LiveProxyInfo>(),
-            MihomoControllerClient.parseProxiesStream("""{"proxies": null}""".byteInputStream())
-        )
-
-        // Malformed JSON via streaming request executors returns null cleanly
-        val brokenJsonClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                Response.Builder()
-                    .request(chain.request())
+            fun stubResponse(
+                req: Request,
+                body: String = "{}",
+            ): Response =
+                Response
+                    .Builder()
+                    .request(req)
                     .protocol(Protocol.HTTP_1_1)
                     .code(200)
                     .message("OK")
-                    .body("{broken-json".toResponseBody("application/json".toMediaType()))
+                    .body(body.toResponseBody("application/json".toMediaType()))
                     .build()
+
+            val probeSaturated = CountDownLatch(probeDispatcher.maxRequestsPerHost)
+            val releaseProbes = CountDownLatch(1)
+            val probeTestClient =
+                MihomoControllerClient.probeClient
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        seenAuthHeaders.add(chain.request().header("Authorization"))
+                        probeSaturated.countDown()
+                        releaseProbes.await(5, TimeUnit.SECONDS)
+                        stubResponse(chain.request(), """{"delay":55}""")
+                    }.build()
+
+            val controlTestClient =
+                MihomoControllerClient.controlClient
+                    .newBuilder()
+                    .addInterceptor { chain ->
+                        seenAuthHeaders.add(chain.request().header("Authorization"))
+                        val body =
+                            when (chain.request().url.encodedPath) {
+                                "/connections" -> """{"connections":[]}"""
+                                else -> "{}"
+                            }
+                        stubResponse(chain.request(), body)
+                    }.build()
+
+            val probeJobs =
+                List(probeDispatcher.maxRequestsPerHost) { idx ->
+                    launch(Dispatchers.IO) {
+                        val req =
+                            Request
+                                .Builder()
+                                .url("${MihomoControllerClient.BASE_URL}/proxies/Node-$idx/delay?timeout=5000")
+                                .get()
+                                .build()
+                        MihomoControllerClient.executeProxyDelayRequest(req, httpClient = probeTestClient)
+                    }
+                }
+            assertTrue("Probe pool must saturate all per-host slots", probeSaturated.await(3, TimeUnit.SECONDS))
+
+            try {
+                // Control-plane calls must succeed immediately without waiting for blocked probes
+                assertTrue(MihomoControllerClient.selectProxyInternal("Proxy", "HK-01", httpClient = controlTestClient))
+                assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Rule, httpClient = controlTestClient))
+                assertTrue(MihomoControllerClient.closeAllConnectionsInternal(httpClient = controlTestClient))
+                assertEquals(emptyList<Any>(), MihomoControllerClient.getConnectionsInternal(httpClient = controlTestClient))
+                assertTrue(
+                    seenAuthHeaders.all { it == "Bearer ${MihomoControllerClient.sessionSecret}" },
+                )
+            } finally {
+                releaseProbes.countDown()
+                probeJobs.forEach { it.join() }
             }
-            .build()
-        assertEquals(null, MihomoControllerClient.getConnectionsInternal(httpClient = brokenJsonClient))
-        assertEquals(null, MihomoControllerClient.getProxiesInternal(httpClient = brokenJsonClient))
-    }
+        }
 
     @Test
-    fun `isControllerReachableInternal probes GET version with auth handles errors and propagates cancellation`() = runBlocking {
-        var capturedMethod = ""
-        var capturedPath = ""
-        var capturedAuth: String? = null
-
-        fun response(req: Request, code: Int, body: String = """{"version":"v1.19"}"""): Response = Response.Builder()
-            .request(req)
-            .protocol(Protocol.HTTP_1_1)
-            .code(code)
-            .message(if (code in 200..299) "OK" else "Error")
-            .body(body.toResponseBody("application/json".toMediaType()))
-            .build()
-
-        val authedOkClient = with(MihomoControllerClient) {
-            OkHttpClient.Builder().build().withSessionAuth()
-        }.newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                capturedMethod = req.method
-                capturedPath = req.url.encodedPath
-                capturedAuth = req.header("Authorization")
-                response(req, 200)
-            }
-            .build()
-
-        assertTrue(MihomoControllerClient.isControllerReachableInternal(httpClient = authedOkClient))
-        assertEquals("GET", capturedMethod)
-        assertEquals("/version", capturedPath)
-        assertEquals("Bearer ${MihomoControllerClient.sessionSecret}", capturedAuth)
-
-        val errorClient = OkHttpClient.Builder()
-            .addInterceptor { chain -> response(chain.request(), 503, "{}") }
-            .build()
-        assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = errorClient))
-
-        val ioErrorClient = OkHttpClient.Builder()
-            .addInterceptor { throw IOException("Connection refused") }
-            .build()
-        assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = ioErrorClient))
-
-        val started = CountDownLatch(1)
-        val callCanceled = AtomicBoolean(false)
-        val hangingClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                started.countDown()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
+    fun `streaming DTO parsers handle explicit nulls unknown nested fields fallbacks and invalid JSON`() =
+        runBlocking {
+            val connectionsPayload =
+                """
+                {
+                  "downloadTotal": 100,
+                  "unknownNested": { "a": [1, 2, { "b": true }] },
+                  "connections": [
+                    null,
+                    { "id": "" },
+                    { "id": null },
+                    {
+                      "id": "c-dest",
+                      "metadata": {
+                        "network": "",
+                        "type": null,
+                        "destinationIP": "1.1.1.1",
+                        "remoteDestination": "9.9.9.9",
+                        "uid": null,
+                        "extraField": "ignored"
+                      },
+                      "chains": ["Proxy", null, "HK-01"],
+                      "upload": null,
+                      "download": 42
+                    },
+                    {
+                      "id": "c-null-meta",
+                      "metadata": null,
+                      "chains": null
+                    }
+                  ]
                 }
-                if (chain.call().isCanceled()) {
-                    callCanceled.set(true)
-                    throw IOException("Canceled")
-                }
-                response(chain.request(), 200)
-            }
-            .build()
+                """.trimIndent()
 
-        var caughtCancellation = false
-        val job = launch(Dispatchers.IO) {
-            try {
-                MihomoControllerClient.isControllerReachableInternal(httpClient = hangingClient)
-            } catch (e: CancellationException) {
-                caughtCancellation = true
-                throw e
+            val parsedConns =
+                MihomoControllerClient.parseConnectionsStream(
+                    connectionsPayload.byteInputStream(),
+                    java.time.ZoneId.of("UTC"),
+                )
+            assertEquals(2, parsedConns.size)
+            assertEquals("c-dest", parsedConns[0].id)
+            assertEquals("tcp", parsedConns[0].metadata.network)
+            assertEquals("Unknown", parsedConns[0].metadata.type)
+            assertEquals("1.1.1.1", parsedConns[0].metadata.destinationIP)
+            assertEquals(0, parsedConns[0].metadata.uid)
+            assertEquals(0L, parsedConns[0].upload)
+            assertEquals(42L, parsedConns[0].download)
+            assertEquals(listOf("Proxy", "HK-01"), parsedConns[0].chains)
+
+            assertEquals("c-null-meta", parsedConns[1].id)
+            assertEquals("tcp", parsedConns[1].metadata.network)
+            assertEquals("Unknown", parsedConns[1].metadata.type)
+            assertEquals(emptyList<String>(), parsedConns[1].chains)
+
+            assertEquals(
+                emptyList<Any>(),
+                MihomoControllerClient.parseConnectionsStream("""{"connections": null}""".byteInputStream()),
+            )
+
+            val proxiesPayload =
+                """
+                {
+                  "unknownTop": [1, 2, 3],
+                  "proxies": {
+                    "NullEntry": null,
+                    "Selector": {
+                      "type": "",
+                      "now": "HK-01",
+                      "all": ["HK-01", null, "DIRECT"],
+                      "history": null,
+                      "extra": { "nested": 123 }
+                    },
+                    "InvalidDelayHigh": {
+                      "type": "Vless",
+                      "history": [{ "delay": 100 }, { "delay": 65535 }]
+                    },
+                    "InvalidDelayZero": {
+                      "type": "Trojan",
+                      "history": [{ "delay": 0 }]
+                    },
+                    "ValidDelay": {
+                      "type": "Shadowsocks",
+                      "history": [{ "delay": 0 }, { "delay": 77 }]
+                    }
+                  }
+                }
+                """.trimIndent()
+
+            val parsedProxies = MihomoControllerClient.parseProxiesStream(proxiesPayload.byteInputStream())
+            assertEquals(4, parsedProxies.size)
+            assertEquals("Unknown", parsedProxies["Selector"]?.type)
+            assertEquals(listOf("HK-01", "DIRECT"), parsedProxies["Selector"]?.all)
+            assertEquals(-1, parsedProxies["Selector"]?.delay)
+            assertEquals(-1, parsedProxies["InvalidDelayHigh"]?.delay)
+            assertEquals(-1, parsedProxies["InvalidDelayZero"]?.delay)
+            assertEquals(77, parsedProxies["ValidDelay"]?.delay)
+            assertEquals(
+                emptyMap<String, MihomoControllerClient.LiveProxyInfo>(),
+                MihomoControllerClient.parseProxiesStream("""{"proxies": null}""".byteInputStream()),
+            )
+
+            // Malformed JSON via streaming request executors returns null cleanly
+            val brokenJsonClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        Response
+                            .Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("{broken-json".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }.build()
+            assertEquals(null, MihomoControllerClient.getConnectionsInternal(httpClient = brokenJsonClient))
+            assertEquals(null, MihomoControllerClient.getProxiesInternal(httpClient = brokenJsonClient))
+        }
+
+    @Test
+    fun `isControllerReachableInternal probes GET version with auth handles errors and propagates cancellation`() =
+        runBlocking {
+            var capturedMethod = ""
+            var capturedPath = ""
+            var capturedAuth: String? = null
+
+            fun response(
+                req: Request,
+                code: Int,
+                body: String = """{"version":"v1.19"}""",
+            ): Response =
+                Response
+                    .Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "Error")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+
+            val authedOkClient =
+                with(MihomoControllerClient) {
+                    OkHttpClient.Builder().build().withSessionAuth()
+                }.newBuilder()
+                    .addInterceptor { chain ->
+                        val req = chain.request()
+                        capturedMethod = req.method
+                        capturedPath = req.url.encodedPath
+                        capturedAuth = req.header("Authorization")
+                        response(req, 200)
+                    }.build()
+
+            assertTrue(MihomoControllerClient.isControllerReachableInternal(httpClient = authedOkClient))
+            assertEquals("GET", capturedMethod)
+            assertEquals("/version", capturedPath)
+            assertEquals("Bearer ${MihomoControllerClient.sessionSecret}", capturedAuth)
+
+            val errorClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain -> response(chain.request(), 503, "{}") }
+                    .build()
+            assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = errorClient))
+
+            val ioErrorClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { throw IOException("Connection refused") }
+                    .build()
+            assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = ioErrorClient))
+
+            val started = CountDownLatch(1)
+            val callCanceled = AtomicBoolean(false)
+            val hangingClient =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        started.countDown()
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                            Thread.sleep(10)
+                        }
+                        if (chain.call().isCanceled()) {
+                            callCanceled.set(true)
+                            throw IOException("Canceled")
+                        }
+                        response(chain.request(), 200)
+                    }.build()
+
+            var caughtCancellation = false
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        MihomoControllerClient.isControllerReachableInternal(httpClient = hangingClient)
+                    } catch (e: CancellationException) {
+                        caughtCancellation = true
+                        throw e
+                    }
+                }
+            assertTrue("Reachability probe should start", started.await(2, TimeUnit.SECONDS))
+            job.cancel()
+            job.join()
+            assertTrue("Expected CancellationException to propagate", caughtCancellation)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!callCanceled.get() && System.nanoTime() < deadline) {
+                Thread.sleep(10)
             }
+            assertTrue("Expected OkHttp Call to be cancelled", callCanceled.get())
         }
-        assertTrue("Reachability probe should start", started.await(2, TimeUnit.SECONDS))
-        job.cancel()
-        job.join()
-        assertTrue("Expected CancellationException to propagate", caughtCancellation)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (!callCanceled.get() && System.nanoTime() < deadline) {
-            Thread.sleep(10)
-        }
-        assertTrue("Expected OkHttp Call to be cancelled", callCanceled.get())
-    }
 }

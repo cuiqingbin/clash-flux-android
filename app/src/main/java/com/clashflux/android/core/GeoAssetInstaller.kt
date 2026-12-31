@@ -10,7 +10,6 @@ import java.nio.file.Files
  * directory using [AtomicFileOps].
  */
 internal object GeoAssetInstaller {
-
     private const val TAG = "MihomoCoreManager"
 
     internal const val GEOIP_ASSET_NAME = "geoip.metadb"
@@ -27,7 +26,7 @@ internal object GeoAssetInstaller {
     internal fun syncGeoAssets(
         homeDir: File,
         assetVersion: String,
-        openAsset: (String) -> InputStream
+        openAsset: (String) -> InputStream,
     ): Boolean {
         homeDir.mkdirs()
         val versionFile = File(homeDir, GEO_ASSETS_VERSION_FILE)
@@ -36,24 +35,27 @@ internal object GeoAssetInstaller {
         val geoipTarget = File(homeDir, GEOIP_ASSET_NAME)
         val geositeTarget = File(homeDir, GEOSITE_TARGET_NAME)
 
-        val geoipOk = copyAssetIfNeeded(
-            assetName = GEOIP_ASSET_NAME,
-            destFile = geoipTarget,
-            overwrite = forceRefreshGeo,
-            openAsset = openAsset
-        )
-        val geositeOk = copyAssetIfNeeded(
-            assetName = GEOSITE_ASSET_NAME,
-            destFile = geositeTarget,
-            overwrite = forceRefreshGeo,
-            openAsset = openAsset
-        )
+        val geoipOk =
+            copyAssetIfNeeded(
+                assetName = GEOIP_ASSET_NAME,
+                destFile = geoipTarget,
+                overwrite = forceRefreshGeo,
+                openAsset = openAsset,
+            )
+        val geositeOk =
+            copyAssetIfNeeded(
+                assetName = GEOSITE_ASSET_NAME,
+                destFile = geositeTarget,
+                overwrite = forceRefreshGeo,
+                openAsset = openAsset,
+            )
 
         if (geositeOk && geositeTarget.exists() && geositeTarget.length() > 0L) {
             val legacyLowercase = File(homeDir, GEOSITE_ASSET_NAME)
-            val isDistinctFile = runCatching {
-                legacyLowercase.exists() && !Files.isSameFile(legacyLowercase.toPath(), geositeTarget.toPath())
-            }.getOrDefault(false)
+            val isDistinctFile =
+                runCatching {
+                    legacyLowercase.exists() && !Files.isSameFile(legacyLowercase.toPath(), geositeTarget.toPath())
+                }.getOrDefault(false)
             if (isDistinctFile) {
                 runCatching { legacyLowercase.delete() }
             }
@@ -69,7 +71,7 @@ internal object GeoAssetInstaller {
         assetName: String,
         destFile: File,
         overwrite: Boolean = false,
-        openAsset: (String) -> InputStream
+        openAsset: (String) -> InputStream,
     ): Boolean {
         if (!overwrite && destFile.exists() && destFile.length() > 0L) return true
         return try {

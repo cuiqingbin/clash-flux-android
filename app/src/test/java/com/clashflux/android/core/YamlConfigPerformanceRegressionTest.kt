@@ -9,7 +9,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class YamlConfigPerformanceRegressionTest {
-
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
@@ -20,36 +19,37 @@ class YamlConfigPerformanceRegressionTest {
         YamlProxyGroupParser.clearCacheForTesting()
     }
 
-    private fun buildLargeYaml(ruleCount: Int): String = buildString(ruleCount * 40) {
-        appendLine("port: 7890")
-        appendLine("socks-port: 7891")
-        appendLine("mixed-port: 7892")
-        appendLine("mode: rule")
-        appendLine("proxies:")
-        appendLine("  - name: HK-01")
-        appendLine("    type: ss")
-        appendLine("    server: 198.51.100.10")
-        appendLine("    port: 8388")
-        appendLine("    cipher: aes-128-gcm")
-        appendLine("    password: secret")
-        appendLine("  - name: JP-01")
-        appendLine("    type: trojan")
-        appendLine("    server: 198.51.100.20")
-        appendLine("    port: 443")
-        appendLine("    password: secret")
-        appendLine("proxy-groups:")
-        appendLine("  - name: Proxy")
-        appendLine("    type: select")
-        appendLine("    proxies:")
-        appendLine("      - HK-01")
-        appendLine("      - JP-01")
-        appendLine("      - DIRECT")
-        appendLine("rules:")
-        for (i in 0 until ruleCount) {
-            appendLine("  - DOMAIN-SUFFIX,site$i.example.com,Proxy")
+    private fun buildLargeYaml(ruleCount: Int): String =
+        buildString(ruleCount * 40) {
+            appendLine("port: 7890")
+            appendLine("socks-port: 7891")
+            appendLine("mixed-port: 7892")
+            appendLine("mode: rule")
+            appendLine("proxies:")
+            appendLine("  - name: HK-01")
+            appendLine("    type: ss")
+            appendLine("    server: 198.51.100.10")
+            appendLine("    port: 8388")
+            appendLine("    cipher: aes-128-gcm")
+            appendLine("    password: secret")
+            appendLine("  - name: JP-01")
+            appendLine("    type: trojan")
+            appendLine("    server: 198.51.100.20")
+            appendLine("    port: 443")
+            appendLine("    password: secret")
+            appendLine("proxy-groups:")
+            appendLine("  - name: Proxy")
+            appendLine("    type: select")
+            appendLine("    proxies:")
+            appendLine("      - HK-01")
+            appendLine("      - JP-01")
+            appendLine("      - DIRECT")
+            appendLine("rules:")
+            for (i in 0 until ruleCount) {
+                appendLine("  - DOMAIN-SUFFIX,site$i.example.com,Proxy")
+            }
+            appendLine("  - MATCH,Proxy")
         }
-        appendLine("  - MATCH,Proxy")
-    }
 
     @Test
     fun activeProfileProxySaveFlow_executesAtMostOneFullDocumentParseOnTenThousandRules() {
@@ -86,11 +86,16 @@ class YamlConfigPerformanceRegressionTest {
         val parseGroupsMs = (System.nanoTime() - t2) / 1_000_000L
 
         assertEquals(1, parsedGroups.groups.size)
-        assertTrue(parsedGroups.groups.first().all.any { it.name == "HK-01-Edited" })
+        assertTrue(
+            parsedGroups.groups
+                .first()
+                .all
+                .any { it.name == "HK-01-Edited" },
+        )
         assertEquals("Entire proxy-save pipeline must perform 0 full-document parses", 0, ClashConfigEditor.fullDocumentParseCount.get())
 
         println(
-            "10k-rule benchmark: saveProxies=${saveProxiesMs}ms, prepareRuntimeYaml=${prepareMs}ms, YamlProxyGroupParser.parse=${parseGroupsMs}ms"
+            "10k-rule benchmark: saveProxies=${saveProxiesMs}ms, prepareRuntimeYaml=${prepareMs}ms, YamlProxyGroupParser.parse=${parseGroupsMs}ms",
         )
     }
 
@@ -105,32 +110,35 @@ class YamlConfigPerformanceRegressionTest {
 
     @Test
     fun yamlProxyGroupParser_parseFileCachesByFingerprintAndOverlaysFreshSelectors() {
-        val file = tempFolder.newFile("cached_profile.yaml").apply {
-            writeText(buildLargeYaml(500))
-        }
+        val file =
+            tempFolder.newFile("cached_profile.yaml").apply {
+                writeText(buildLargeYaml(500))
+            }
 
         var readCalls = 0
-        val first = YamlProxyGroupParser.parseFile(
-            file = file,
-            readText = {
-                readCalls++
-                file.readText()
-            },
-            readSavedSelector = { if (it == "Proxy") "HK-01" else null }
-        )
+        val first =
+            YamlProxyGroupParser.parseFile(
+                file = file,
+                readText = {
+                    readCalls++
+                    file.readText()
+                },
+                readSavedSelector = { if (it == "Proxy") "HK-01" else null },
+            )
         assertEquals(1, readCalls)
         assertEquals("HK-01", first.groups.first().now)
 
         // Second call with unchanged file must NOT re-read or re-parse, yet must apply updated selector
         ClashConfigEditor.resetParseCountersForTesting()
-        val second = YamlProxyGroupParser.parseFile(
-            file = file,
-            readText = {
-                readCalls++
-                file.readText()
-            },
-            readSavedSelector = { if (it == "Proxy") "JP-01" else null }
-        )
+        val second =
+            YamlProxyGroupParser.parseFile(
+                file = file,
+                readText = {
+                    readCalls++
+                    file.readText()
+                },
+                readSavedSelector = { if (it == "Proxy") "JP-01" else null },
+            )
         assertEquals("Cache hit must not re-read file", 1, readCalls)
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
         assertEquals(0, ClashConfigEditor.sectionParseCount.get())
@@ -138,20 +146,22 @@ class YamlConfigPerformanceRegressionTest {
 
         // Mutating the file invalidates cache
         file.writeText(file.readText() + "\n# modified")
-        val third = YamlProxyGroupParser.parseFile(
-            file = file,
-            readText = {
-                readCalls++
-                file.readText()
-            }
-        )
+        val third =
+            YamlProxyGroupParser.parseFile(
+                file = file,
+                readText = {
+                    readCalls++
+                    file.readText()
+                },
+            )
         assertEquals("Modified file must invalidate cache", 2, readCalls)
         assertEquals(1, third.groups.size)
     }
 
     @Test
     fun extractProxies_fallsBackToFullDocumentParseWhenAnchorsCrossSections() {
-        val anchoredYaml = """
+        val anchoredYaml =
+            """
             x-defaults: &ss_common
               type: ss
               cipher: aes-128-gcm
@@ -163,7 +173,7 @@ class YamlConfigPerformanceRegressionTest {
                 port: 8388
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val proxies = ClashConfigEditor.extractProxies(anchoredYaml)
         assertEquals(1, proxies.size)
@@ -174,36 +184,37 @@ class YamlConfigPerformanceRegressionTest {
 
     @Test
     fun prepareRuntimeYaml_zeroIndentTenThousandRulesStaysOnFastPathWithZeroFullParses() {
-        val zeroIndentYaml = buildString(10_000 * 40) {
-            appendLine("port: 7890")
-            appendLine("socks-port: 7891")
-            appendLine("mixed-port: 7892")
-            appendLine("mode: rule")
-            appendLine("proxies: # zero-indent proxies")
-            appendLine("- name: HK-01")
-            appendLine("  type: ss")
-            appendLine("  server: 198.51.100.10")
-            appendLine("  port: 8388")
-            appendLine("  cipher: aes-128-gcm")
-            appendLine("  password: secret")
-            appendLine("- name: JP-01")
-            appendLine("  type: trojan")
-            appendLine("  server: 198.51.100.20")
-            appendLine("  port: 443")
-            appendLine("  password: secret")
-            appendLine("proxy-groups:")
-            appendLine("- name: Proxy")
-            appendLine("  type: select")
-            appendLine("  proxies:")
-            appendLine("  - HK-01")
-            appendLine("  - JP-01")
-            appendLine("  - DIRECT")
-            appendLine("rules:")
-            for (i in 0 until 10_000) {
-                appendLine("- DOMAIN-SUFFIX,zero$i.example.com,Proxy")
+        val zeroIndentYaml =
+            buildString(10_000 * 40) {
+                appendLine("port: 7890")
+                appendLine("socks-port: 7891")
+                appendLine("mixed-port: 7892")
+                appendLine("mode: rule")
+                appendLine("proxies: # zero-indent proxies")
+                appendLine("- name: HK-01")
+                appendLine("  type: ss")
+                appendLine("  server: 198.51.100.10")
+                appendLine("  port: 8388")
+                appendLine("  cipher: aes-128-gcm")
+                appendLine("  password: secret")
+                appendLine("- name: JP-01")
+                appendLine("  type: trojan")
+                appendLine("  server: 198.51.100.20")
+                appendLine("  port: 443")
+                appendLine("  password: secret")
+                appendLine("proxy-groups:")
+                appendLine("- name: Proxy")
+                appendLine("  type: select")
+                appendLine("  proxies:")
+                appendLine("  - HK-01")
+                appendLine("  - JP-01")
+                appendLine("  - DIRECT")
+                appendLine("rules:")
+                for (i in 0 until 10_000) {
+                    appendLine("- DOMAIN-SUFFIX,zero$i.example.com,Proxy")
+                }
+                appendLine("- MATCH,Proxy")
             }
-            appendLine("- MATCH,Proxy")
-        }
 
         ClashConfigEditor.resetParseCountersForTesting()
         val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(zeroIndentYaml, bypassLan = true)
@@ -211,12 +222,12 @@ class YamlConfigPerformanceRegressionTest {
         assertEquals(
             "Zero-indent 10k-rule subscription must stay on fast path with 0 full parses",
             0,
-            ClashConfigEditor.fullDocumentParseCount.get()
+            ClashConfigEditor.fullDocumentParseCount.get(),
         )
         assertEquals(
             "Zero-indent 10k-rule subscription must parse rules exactly once",
             1,
-            ClashConfigEditor.rulesParseCount.get()
+            ClashConfigEditor.rulesParseCount.get(),
         )
         assertTrue(runtimeYaml.contains("192.168.0.0/16"))
         assertTrue(runtimeYaml.contains("DOMAIN-SUFFIX,zero9999.example.com,Proxy"))
@@ -290,15 +301,16 @@ class YamlConfigPerformanceRegressionTest {
         assertTrue(rulesOnly.contains("GEOIP,lan,DIRECT,no-resolve"))
 
         // 3. mergeCustomRules 在 10,000 规则下仅执行 1 趟 sanitizeYaml，并保持大小写/空白/重复自定义规则去重语义一致
-        val customRules = listOf(
-            // 与 incoming 中的 DOMAIN-SUFFIX,site5000.example.com,Proxy 重复（大小写和前后空白不同）
-            ClashRule(id = "", type = "domain-suffix", payload = "  site5000.example.com  ", policy = "Proxy", isCustom = true),
-            // 唯一自定义规则，且在 customRules 中重复出现两次时应保留两次（与原 filter 语义一致）
-            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
-            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
-            // 不同 policy 不算重复，应保留
-            ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "site1.example.com", policy = "DIRECT", isCustom = true)
-        )
+        val customRules =
+            listOf(
+                // 与 incoming 中的 DOMAIN-SUFFIX,site5000.example.com,Proxy 重复（大小写和前后空白不同）
+                ClashRule(id = "", type = "domain-suffix", payload = "  site5000.example.com  ", policy = "Proxy", isCustom = true),
+                // 唯一自定义规则，且在 customRules 中重复出现两次时应保留两次（与原 filter 语义一致）
+                ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
+                ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "custom-only.example.com", policy = "DIRECT", isCustom = true),
+                // 不同 policy 不算重复，应保留
+                ClashRule(id = "", type = "DOMAIN-SUFFIX", payload = "site1.example.com", policy = "DIRECT", isCustom = true),
+            )
         ClashConfigEditor.resetParseCountersForTesting()
         val t1 = System.nanoTime()
         val mergedYaml = ClashConfigEditor.mergeCustomRules(largeYaml, customRules)
@@ -316,7 +328,7 @@ class YamlConfigPerformanceRegressionTest {
         assertEquals(
             "重复的 site5000.example.com 自定义规则不应再次插入",
             1,
-            mergedRules.count { it.payload == "site5000.example.com" && it.policy == "Proxy" }
+            mergedRules.count { it.payload == "site5000.example.com" && it.policy == "Proxy" },
         )
 
         println("10k-rule sanitize & merge verified: prepareRuntimeYaml=${prepareMs}ms, mergeCustomRules=${mergeMs}ms")
@@ -324,28 +336,30 @@ class YamlConfigPerformanceRegressionTest {
 
     @Test
     fun transformRuntimeRules_bitmaskHandlesMixedCaseLanRulesAndEarlyExit() {
-        val allPresentMixedCase = listOf(
-            ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "Ip-Cidr", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy")
-        )
+        val allPresentMixedCase =
+            listOf(
+                ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "IP-CIDR", payload = "10.0.0.0/8", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "Ip-Cidr", payload = "172.16.0.0/12", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "IP-CIDR", payload = "169.254.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy"),
+            )
         val (unchangedRules, changedWhenAllPresent) = ClashRulesEditor.transformRuntimeRules(allPresentMixedCase, bypassLan = true)
         assertEquals(false, changedWhenAllPresent)
         assertEquals(allPresentMixedCase.size, unchangedRules.size)
 
-        val partialMixedCase = listOf(
-            ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
-            ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy")
-        )
+        val partialMixedCase =
+            listOf(
+                ClashRule(id = "", type = "ip-cidr", payload = "192.168.0.0/16", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "geoip", payload = "LAN", policy = "DIRECT", noResolve = true),
+                ClashRule(id = "", type = "MATCH", payload = "", policy = "Proxy"),
+            )
         val (completedRules, changedWhenPartial) = ClashRulesEditor.transformRuntimeRules(partialMixedCase, bypassLan = true)
         assertEquals(true, changedWhenPartial)
         assertEquals(
             listOf("10.0.0.0/8", "172.16.0.0/12", "169.254.0.0/16"),
-            completedRules.take(3).map { it.payload }
+            completedRules.take(3).map { it.payload },
         )
         assertEquals(6, completedRules.size)
     }

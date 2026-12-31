@@ -23,20 +23,20 @@ internal class VpnTrafficTracker(
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
     private val queryTraffic: () -> Pair<Long, Long> = { MihomoCoreManager.queryTraffic() },
     private val queryTotalTraffic: () -> Pair<Long, Long> = { MihomoCoreManager.queryTotalTraffic() },
-    private val persistTraffic: (TrafficStats) -> Unit
+    private val persistTraffic: (TrafficStats) -> Unit,
 ) {
-
     constructor(appContextProvider: () -> Context) : this(
         persistTraffic = { snapshot ->
-            val prefs = appContextProvider().getSharedPreferences(
-                VpnServiceStateBus.PREFS_TRAFFIC,
-                Context.MODE_PRIVATE
-            )
+            val prefs =
+                appContextProvider().getSharedPreferences(
+                    VpnServiceStateBus.PREFS_TRAFFIC,
+                    Context.MODE_PRIVATE,
+                )
             prefs.edit {
                 putLong("total_up", snapshot.up)
                 putLong("total_down", snapshot.down)
             }
-        }
+        },
     )
 
     private val snapshotLock = Any()
@@ -46,7 +46,10 @@ internal class VpnTrafficTracker(
     private var closed: Boolean = false
     private var tickerJob: Job? = null
 
-    fun persistTotalTraffic(forceFlush: Boolean, lastPersistElapsedMs: Long): Long =
+    fun persistTotalTraffic(
+        forceFlush: Boolean,
+        lastPersistElapsedMs: Long,
+    ): Long =
         synchronized(snapshotLock) {
             val now = elapsedRealtimeMs()
             if (!shouldPersistTraffic(trafficPersistDirty, now - lastPersistElapsedMs, forceFlush)) {
@@ -60,103 +63,111 @@ internal class VpnTrafficTracker(
     fun syncTrafficSnapshot(
         includeInstantSpeed: Boolean,
         forceFlush: Boolean,
-        lastPersistElapsedMs: Long
-    ): Long = synchronized(snapshotLock) {
-        val connectedAt = VpnServiceStateBus.connectedAtRealtime
-        if (connectedAt > 0L) {
-            val elapsedSec = ((elapsedRealtimeMs() - connectedAt) / 1000L).coerceAtLeast(0L)
-            VpnServiceStateBus.updateConnectedDurationSeconds(elapsedSec)
-        }
+        lastPersistElapsedMs: Long,
+    ): Long =
+        synchronized(snapshotLock) {
+            val connectedAt = VpnServiceStateBus.connectedAtRealtime
+            if (connectedAt > 0L) {
+                val elapsedSec = ((elapsedRealtimeMs() - connectedAt) / 1000L).coerceAtLeast(0L)
+                VpnServiceStateBus.updateConnectedDurationSeconds(elapsedSec)
+            }
 
-        val (realUp, realDown) = if (includeInstantSpeed) {
-            queryTraffic()
-        } else {
-            0L to 0L
-        }
-        val (coreTotalUp, coreTotalDown) = queryTotalTraffic()
-        val stats = TrafficStats(up = realUp, down = realDown)
-        if (includeInstantSpeed) {
-            VpnServiceStateBus.updateCurrentSpeed(stats)
-        }
+            val (realUp, realDown) =
+                if (includeInstantSpeed) {
+                    queryTraffic()
+                } else {
+                    0L to 0L
+                }
+            val (coreTotalUp, coreTotalDown) = queryTotalTraffic()
+            val stats = TrafficStats(up = realUp, down = realDown)
+            if (includeInstantSpeed) {
+                VpnServiceStateBus.updateCurrentSpeed(stats)
+            }
 
-        val computed = computeTrafficSnapshotUpdate(
-            prevSession = VpnServiceStateBus.sessionTraffic.value,
-            prevTotal = VpnServiceStateBus.totalTraffic.value,
-            prevSpeedHistory = VpnServiceStateBus.speedHistory.value,
-            baselineUp = VpnServiceStateBus.sessionBaselineUp,
-            baselineDown = VpnServiceStateBus.sessionBaselineDown,
-            instantSpeed = stats,
-            includeInstantSpeed = includeInstantSpeed,
-            coreTotalUp = coreTotalUp,
-            coreTotalDown = coreTotalDown
-        )
-        VpnServiceStateBus.updateSessionBaseline(computed.nextBaselineUp, computed.nextBaselineDown)
-        VpnServiceStateBus.updateSessionTraffic(computed.nextSessionTraffic)
+            val computed =
+                computeTrafficSnapshotUpdate(
+                    prevSession = VpnServiceStateBus.sessionTraffic.value,
+                    prevTotal = VpnServiceStateBus.totalTraffic.value,
+                    prevSpeedHistory = VpnServiceStateBus.speedHistory.value,
+                    baselineUp = VpnServiceStateBus.sessionBaselineUp,
+                    baselineDown = VpnServiceStateBus.sessionBaselineDown,
+                    instantSpeed = stats,
+                    includeInstantSpeed = includeInstantSpeed,
+                    coreTotalUp = coreTotalUp,
+                    coreTotalDown = coreTotalDown,
+                )
+            VpnServiceStateBus.updateSessionBaseline(computed.nextBaselineUp, computed.nextBaselineDown)
+            VpnServiceStateBus.updateSessionTraffic(computed.nextSessionTraffic)
 
-        var updatedPersistElapsed = lastPersistElapsedMs
-        if (computed.trafficChanged) {
-            VpnServiceStateBus.updateTotalTraffic(computed.nextTotalTraffic)
-            trafficPersistDirty = true
-        }
+            var updatedPersistElapsed = lastPersistElapsedMs
+            if (computed.trafficChanged) {
+                VpnServiceStateBus.updateTotalTraffic(computed.nextTotalTraffic)
+                trafficPersistDirty = true
+            }
 
-        if (trafficPersistDirty) {
-            updatedPersistElapsed = persistTotalTraffic(
-                forceFlush = forceFlush,
-                lastPersistElapsedMs = updatedPersistElapsed
-            )
-        }
+            if (trafficPersistDirty) {
+                updatedPersistElapsed =
+                    persistTotalTraffic(
+                        forceFlush = forceFlush,
+                        lastPersistElapsedMs = updatedPersistElapsed,
+                    )
+            }
 
-        if (includeInstantSpeed) {
-            VpnServiceStateBus.updateSpeedHistory(computed.nextSpeedHistory)
+            if (includeInstantSpeed) {
+                VpnServiceStateBus.updateSpeedHistory(computed.nextSpeedHistory)
+            }
+            updatedPersistElapsed
         }
-        updatedPersistElapsed
-    }
 
     fun startTicker(
         scope: CoroutineScope,
         isScreenInteractiveFlow: StateFlow<Boolean>,
         hasUiSubscribersFlow: Flow<Boolean> = VpnServiceStateBus.hasTrafficUiSubscribersFlow(),
-        pollIntervalMs: Long = 1000L
+        pollIntervalMs: Long = 1000L,
     ) {
         synchronized(tickerLock) {
             if (closed) return
             tickerJob?.cancel()
-            tickerJob = scope.launch {
-                var lastPersistElapsed = elapsedRealtimeMs()
-                combine(
-                    VpnServiceStateBus.serviceState,
-                    isScreenInteractiveFlow,
-                    hasUiSubscribersFlow
-                ) { state, screenInteractive, hasSubscribers ->
-                    shouldPollTraffic(state, screenInteractive, hasSubscribers)
-                }.distinctUntilChanged().collectLatest { shouldPoll ->
-                    if (!shouldPoll) {
-                        if (VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
-                            lastPersistElapsed = syncTrafficSnapshot(
-                                includeInstantSpeed = false,
-                                forceFlush = true,
-                                lastPersistElapsedMs = lastPersistElapsed
-                            )
+            tickerJob =
+                scope.launch {
+                    var lastPersistElapsed = elapsedRealtimeMs()
+                    combine(
+                        VpnServiceStateBus.serviceState,
+                        isScreenInteractiveFlow,
+                        hasUiSubscribersFlow,
+                    ) { state, screenInteractive, hasSubscribers ->
+                        shouldPollTraffic(state, screenInteractive, hasSubscribers)
+                    }.distinctUntilChanged().collectLatest { shouldPoll ->
+                        if (!shouldPoll) {
+                            if (VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
+                                lastPersistElapsed =
+                                    syncTrafficSnapshot(
+                                        includeInstantSpeed = false,
+                                        forceFlush = true,
+                                        lastPersistElapsedMs = lastPersistElapsed,
+                                    )
+                            }
+                            return@collectLatest
                         }
-                        return@collectLatest
-                    }
 
-                    lastPersistElapsed = syncTrafficSnapshot(
-                        includeInstantSpeed = false,
-                        forceFlush = false,
-                        lastPersistElapsedMs = lastPersistElapsed
-                    )
-                    while (isActive && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
-                        delay(pollIntervalMs)
-                        if (VpnServiceStateBus.serviceState.value != ConnectionStatus.Connected) break
-                        lastPersistElapsed = syncTrafficSnapshot(
-                            includeInstantSpeed = true,
-                            forceFlush = false,
-                            lastPersistElapsedMs = lastPersistElapsed
-                        )
+                        lastPersistElapsed =
+                            syncTrafficSnapshot(
+                                includeInstantSpeed = false,
+                                forceFlush = false,
+                                lastPersistElapsedMs = lastPersistElapsed,
+                            )
+                        while (isActive && VpnServiceStateBus.serviceState.value == ConnectionStatus.Connected) {
+                            delay(pollIntervalMs)
+                            if (VpnServiceStateBus.serviceState.value != ConnectionStatus.Connected) break
+                            lastPersistElapsed =
+                                syncTrafficSnapshot(
+                                    includeInstantSpeed = true,
+                                    forceFlush = false,
+                                    lastPersistElapsedMs = lastPersistElapsed,
+                                )
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -181,16 +192,14 @@ internal class VpnTrafficTracker(
         internal fun shouldPollTraffic(
             state: ConnectionStatus,
             isScreenInteractive: Boolean,
-            hasUiSubscribers: Boolean
+            hasUiSubscribers: Boolean,
         ): Boolean = state == ConnectionStatus.Connected && isScreenInteractive && hasUiSubscribers
 
         internal fun shouldPersistTraffic(
             dirty: Boolean,
             elapsedSinceLastPersistMs: Long,
             forceFlush: Boolean,
-            intervalMs: Long = TRAFFIC_PERSIST_INTERVAL_MS
-        ): Boolean {
-            return dirty && (forceFlush || elapsedSinceLastPersistMs >= intervalMs)
-        }
+            intervalMs: Long = TRAFFIC_PERSIST_INTERVAL_MS,
+        ): Boolean = dirty && (forceFlush || elapsedSinceLastPersistMs >= intervalMs)
     }
 }

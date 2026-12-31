@@ -10,10 +10,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import com.clashflux.android.R
 
@@ -23,13 +23,13 @@ import com.clashflux.android.R
 @Composable
 fun RequiredFieldLegend(
     modifier: Modifier = Modifier,
-    text: String = stringResource(R.string.label_required_field_legend)
+    text: String = stringResource(R.string.label_required_field_legend),
 ) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier
+        modifier = modifier,
     )
 }
 
@@ -55,7 +55,7 @@ fun ValidatedTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     textStyle: TextStyle = LocalTextStyle.current,
     shape: Shape = OutlinedTextFieldDefaults.shape,
-    trailingIcon: @Composable (() -> Unit)? = null
+    trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val hasError = !errorMessage.isNullOrBlank()
     val displayLabel = if (required) "$label *" else label
@@ -63,13 +63,14 @@ fun ValidatedTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics {
-                if (hasError) {
-                    error(errorMessage.orEmpty())
-                }
-            },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics {
+                    if (hasError) {
+                        error(errorMessage.orEmpty())
+                    }
+                },
         enabled = enabled,
         readOnly = readOnly,
         textStyle = textStyle,
@@ -78,30 +79,35 @@ fun ValidatedTextField(
         placeholder = placeholder?.let { { Text(text = it) } },
         trailingIcon = trailingIcon,
         isError = hasError,
-        supportingText = when {
-            hasError -> {
-                {
-                    LiveStatusText(
-                        text = errorMessage.orEmpty(),
-                        mode = LiveRegionMode.Assertive,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+        supportingText =
+            when {
+                hasError -> {
+                    {
+                        LiveStatusText(
+                            text = errorMessage.orEmpty(),
+                            mode = LiveRegionMode.Assertive,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-            }
-            !helperText.isNullOrBlank() -> {
-                {
-                    Text(
-                        text = helperText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                !helperText.isNullOrBlank() -> {
+                    {
+                        Text(
+                            text = helperText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }
-            else -> null
-        },
+
+                else -> {
+                    null
+                }
+            },
         singleLine = singleLine,
         maxLines = maxLines,
-        keyboardOptions = keyboardOptions
+        keyboardOptions = keyboardOptions,
     )
 }

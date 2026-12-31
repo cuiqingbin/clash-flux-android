@@ -5,8 +5,6 @@ import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyGroup
 import com.clashflux.android.model.ProxyNode
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates proxy group warmup, per-group/per-node delay probes, and epoch-based cancellation
@@ -31,14 +31,14 @@ internal class ProxyDelayCoordinator(
     private val delayEnv: ProxyDelayEnvironment,
     private val feedbackEnv: UiFeedbackEnvironment,
     private val proxyGroups: MutableStateFlow<List<ProxyGroup>>,
-    private val nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>
+    private val nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>,
 ) {
     constructor(
         scope: CoroutineScope,
         ioDispatcher: CoroutineDispatcher,
         env: MainRuntimeEnvironment,
         proxyGroups: MutableStateFlow<List<ProxyGroup>>,
-        nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>
+        nodeHostPortMap: ConcurrentHashMap<String, Pair<String, Int>>,
     ) : this(
         scope = scope,
         ioDispatcher = ioDispatcher,
@@ -46,7 +46,7 @@ internal class ProxyDelayCoordinator(
         delayEnv = env,
         feedbackEnv = env,
         proxyGroups = proxyGroups,
-        nodeHostPortMap = nodeHostPortMap
+        nodeHostPortMap = nodeHostPortMap,
     )
 
     private val groupDelayJobs = ConcurrentHashMap<String, Job>()
@@ -63,13 +63,14 @@ internal class ProxyDelayCoordinator(
 
     fun resetForConfigChange(): Long {
         val nextEpoch = profileEpoch.incrementAndGet()
-        val jobToCancel = synchronized(warmUpStateLock) {
-            val current = warmUpJob
-            warmUpJob = null
-            inFlightWarmUpEpoch = -1L
-            inFlightWarmUpConnected = false
-            current
-        }
+        val jobToCancel =
+            synchronized(warmUpStateLock) {
+                val current = warmUpJob
+                warmUpJob = null
+                inFlightWarmUpEpoch = -1L
+                inFlightWarmUpConnected = false
+                current
+            }
         jobToCancel?.cancel()
         groupDelayJobs.values.forEach { it.cancel() }
         groupDelayJobs.clear()
@@ -95,9 +96,10 @@ internal class ProxyDelayCoordinator(
             jobToCancel = warmUpJob
             inFlightWarmUpEpoch = epoch
             inFlightWarmUpConnected = isConnected
-            val nextJob = scope.launch(ioDispatcher) {
-                runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
-            }
+            val nextJob =
+                scope.launch(ioDispatcher) {
+                    runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
+                }
             warmUpJob = nextJob
             nextJob.invokeOnCompletion {
                 synchronized(warmUpStateLock) {
@@ -123,10 +125,14 @@ internal class ProxyDelayCoordinator(
         runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
     }
 
-    private suspend fun runWarmUpPrimaryGroupDelays(epoch: Long, isConnected: Boolean) {
+    private suspend fun runWarmUpPrimaryGroupDelays(
+        epoch: Long,
+        isConnected: Boolean,
+    ) {
         if (epoch != profileEpoch.get()) return
-        val primaryGroup = YamlProxyGroupParser.selectPrimaryGroup(proxyGroups.value)?.name
-            ?: return
+        val primaryGroup =
+            YamlProxyGroupParser.selectPrimaryGroup(proxyGroups.value)?.name
+                ?: return
 
         val delayMap = mutableMapOf<String, Int>()
         delayEnv.testControllerGroupDelay(primaryGroup)?.let { delayMap.putAll(it) }
@@ -145,8 +151,12 @@ internal class ProxyDelayCoordinator(
         val groupsSnapshot = proxyGroups.value
         groupsSnapshot.forEach { group ->
             if (!delayMap.containsKey(group.name) || (delayMap[group.name] ?: -1) <= 0) {
-                val subDelay = delayMap[group.now]
-                    ?: group.all.mapNotNull { delayMap[it.name] }.filter { it > 0 }.minOrNull()
+                val subDelay =
+                    delayMap[group.now]
+                        ?: group.all
+                            .mapNotNull { delayMap[it.name] }
+                            .filter { it > 0 }
+                            .minOrNull()
                 if (subDelay != null && subDelay > 0) {
                     delayMap[group.name] = subDelay
                 }
@@ -172,149 +182,163 @@ internal class ProxyDelayCoordinator(
     fun testGroupDelay(groupName: String) {
         if (groupDelayJobs[groupName]?.isActive == true) return
         val epoch = profileEpoch.get()
-        val job = scope.launch(ioDispatcher) {
-            proxyGroups.update { groups ->
-                groups.map { group ->
-                    if (group.name == groupName) {
-                        group.copy(all = group.all.map { it.copy(isTesting = true) })
-                    } else {
-                        group
-                    }
-                }
-            }
-            try {
-                feedbackEnv.showToast("正在测试「$groupName」延迟...")
-
-                val delayMap = mutableMapOf<String, Int>()
-                val controllerGroupDelays = delayEnv.testControllerGroupDelay(groupName)
-                controllerGroupDelays?.let { delayMap.putAll(it) }
-                if (epoch != profileEpoch.get()) return@launch
-
-                val nativeGroupDelays = if (controllerGroupDelays == null) {
-                    delayEnv.nativeHealthCheckGroup(groupName).also {
-                        delayMap.putAll(it)
-                    }
-                } else {
-                    emptyMap()
-                }
-                if (epoch != profileEpoch.get()) return@launch
-
-                val batchProbed = controllerGroupDelays != null || nativeGroupDelays.isNotEmpty()
-                val groupsSnapshot = proxyGroups.value
-                val groupsByName = groupsSnapshot.associateBy { it.name }
-                val nodesToTest = groupsByName[groupName]?.all.orEmpty()
-
-                if (batchProbed) {
-                    val directNode = nodesToTest.firstOrNull { it.name.equals("DIRECT", ignoreCase = true) }
-                    if (directNode != null) {
-                        val existingDirect = delayMap[directNode.name] ?: delayMap["DIRECT"]
-                        if (existingDirect == null || existingDirect <= 0) {
-                            val directDelay = delayEnv.measureDirectHttpDelay()
-                            if (directDelay > 0) {
-                                delayMap[directNode.name] = directDelay
-                            }
+        val job =
+            scope.launch(ioDispatcher) {
+                proxyGroups.update { groups ->
+                    groups.map { group ->
+                        if (group.name == groupName) {
+                            group.copy(all = group.all.map { it.copy(isTesting = true) })
+                        } else {
+                            group
                         }
                     }
-                } else {
-                    val controllerReachable = delayEnv.isControllerReachable()
-                    val allowRawTcpFallback = !controllerReachable &&
-                        serviceState.value != ConnectionStatus.Connected
+                }
+                try {
+                    feedbackEnv.showToast("正在测试「$groupName」延迟...")
 
-                    val remaining = nodesToTest.filter { node ->
-                        val existing = delayMap[node.name]
-                        existing == null || existing <= 0
-                    }
+                    val delayMap = mutableMapOf<String, Int>()
+                    val controllerGroupDelays = delayEnv.testControllerGroupDelay(groupName)
+                    controllerGroupDelays?.let { delayMap.putAll(it) }
+                    if (epoch != profileEpoch.get()) return@launch
 
-                    if (remaining.isNotEmpty()) {
-                        val semaphore = Semaphore(6)
-                        coroutineScope {
-                            remaining.map { node ->
-                                async {
-                                    semaphore.withPermit {
-                                        node.name to measureSingleNodeDelay(
-                                            nodeName = node.name,
-                                            groupsByName = groupsByName,
-                                            allowRawTcpFallback = allowRawTcpFallback,
-                                            controllerReachable = controllerReachable
-                                        )
-                                    }
+                    val nativeGroupDelays =
+                        if (controllerGroupDelays == null) {
+                            delayEnv.nativeHealthCheckGroup(groupName).also {
+                                delayMap.putAll(it)
+                            }
+                        } else {
+                            emptyMap()
+                        }
+                    if (epoch != profileEpoch.get()) return@launch
+
+                    val batchProbed = controllerGroupDelays != null || nativeGroupDelays.isNotEmpty()
+                    val groupsSnapshot = proxyGroups.value
+                    val groupsByName = groupsSnapshot.associateBy { it.name }
+                    val nodesToTest = groupsByName[groupName]?.all.orEmpty()
+
+                    if (batchProbed) {
+                        val directNode = nodesToTest.firstOrNull { it.name.equals("DIRECT", ignoreCase = true) }
+                        if (directNode != null) {
+                            val existingDirect = delayMap[directNode.name] ?: delayMap["DIRECT"]
+                            if (existingDirect == null || existingDirect <= 0) {
+                                val directDelay = delayEnv.measureDirectHttpDelay()
+                                if (directDelay > 0) {
+                                    delayMap[directNode.name] = directDelay
                                 }
-                            }.awaitAll().forEach { (name, d) ->
-                                delayMap[name] = d
+                            }
+                        }
+                    } else {
+                        val controllerReachable = delayEnv.isControllerReachable()
+                        val allowRawTcpFallback =
+                            !controllerReachable &&
+                                serviceState.value != ConnectionStatus.Connected
+
+                        val remaining =
+                            nodesToTest.filter { node ->
+                                val existing = delayMap[node.name]
+                                existing == null || existing <= 0
+                            }
+
+                        if (remaining.isNotEmpty()) {
+                            val semaphore = Semaphore(6)
+                            coroutineScope {
+                                remaining
+                                    .map { node ->
+                                        async {
+                                            semaphore.withPermit {
+                                                node.name to
+                                                    measureSingleNodeDelay(
+                                                        nodeName = node.name,
+                                                        groupsByName = groupsByName,
+                                                        allowRawTcpFallback = allowRawTcpFallback,
+                                                        controllerReachable = controllerReachable,
+                                                    )
+                                            }
+                                        }
+                                    }.awaitAll()
+                                    .forEach { (name, d) ->
+                                        delayMap[name] = d
+                                    }
                             }
                         }
                     }
-                }
 
-                if (epoch != profileEpoch.get()) return@launch
-                resolveSubGroupDelays(nodesToTest, groupsByName, delayMap)
-                applyGroupDelayResults(groupName, delayMap)
-                if (epoch == profileEpoch.get()) {
-                    feedbackEnv.showToast("测速完成")
-                }
-            } finally {
-                if (epoch == profileEpoch.get()) {
-                    clearGroupTestingFlag(groupName)
+                    if (epoch != profileEpoch.get()) return@launch
+                    resolveSubGroupDelays(nodesToTest, groupsByName, delayMap)
+                    applyGroupDelayResults(groupName, delayMap)
+                    if (epoch == profileEpoch.get()) {
+                        feedbackEnv.showToast("测速完成")
+                    }
+                } finally {
+                    if (epoch == profileEpoch.get()) {
+                        clearGroupTestingFlag(groupName)
+                    }
                 }
             }
-        }
         groupDelayJobs[groupName] = job
         job.invokeOnCompletion { groupDelayJobs.remove(groupName, job) }
     }
 
-    fun testNodeDelay(groupName: String, nodeName: String) {
+    fun testNodeDelay(
+        groupName: String,
+        nodeName: String,
+    ) {
         val key = "$groupName\u0000$nodeName"
         if (groupDelayJobs[groupName]?.isActive == true || nodeDelayJobs[key]?.isActive == true) return
 
         val epoch = profileEpoch.get()
-        val job = scope.launch(ioDispatcher) {
-            proxyGroups.update { groups ->
-                groups.map { group ->
-                    if (group.name == groupName) {
-                        group.copy(
-                            all = group.all.map { node ->
-                                if (node.name == nodeName) node.copy(isTesting = true) else node
-                            }
-                        )
-                    } else {
-                        group
-                    }
-                }
-            }
-
-            try {
-                val allowRawTcpFallback = serviceState.value != ConnectionStatus.Connected
-                val groupsByName = proxyGroups.value.associateBy { it.name }
-                val delay = measureSingleNodeDelay(
-                    nodeName = nodeName,
-                    groupsByName = groupsByName,
-                    allowRawTcpFallback = allowRawTcpFallback
-                )
-                if (epoch != profileEpoch.get()) return@launch
-
+        val job =
+            scope.launch(ioDispatcher) {
                 proxyGroups.update { groups ->
                     groups.map { group ->
                         if (group.name == groupName) {
                             group.copy(
-                                all = group.all.map { node ->
-                                    if (node.name == nodeName) {
-                                        node.copy(delay = if (delay > 0) delay else -1, isTesting = false)
-                                    } else {
-                                        node
-                                    }
-                                }
+                                all =
+                                    group.all.map { node ->
+                                        if (node.name == nodeName) node.copy(isTesting = true) else node
+                                    },
                             )
                         } else {
                             group
                         }
                     }
                 }
-            } finally {
-                if (epoch == profileEpoch.get()) {
-                    clearNodeTestingFlag(groupName, nodeName)
+
+                try {
+                    val allowRawTcpFallback = serviceState.value != ConnectionStatus.Connected
+                    val groupsByName = proxyGroups.value.associateBy { it.name }
+                    val delay =
+                        measureSingleNodeDelay(
+                            nodeName = nodeName,
+                            groupsByName = groupsByName,
+                            allowRawTcpFallback = allowRawTcpFallback,
+                        )
+                    if (epoch != profileEpoch.get()) return@launch
+
+                    proxyGroups.update { groups ->
+                        groups.map { group ->
+                            if (group.name == groupName) {
+                                group.copy(
+                                    all =
+                                        group.all.map { node ->
+                                            if (node.name == nodeName) {
+                                                node.copy(delay = if (delay > 0) delay else -1, isTesting = false)
+                                            } else {
+                                                node
+                                            }
+                                        },
+                                )
+                            } else {
+                                group
+                            }
+                        }
+                    }
+                } finally {
+                    if (epoch == profileEpoch.get()) {
+                        clearNodeTestingFlag(groupName, nodeName)
+                    }
                 }
             }
-        }
         nodeDelayJobs[key] = job
         job.invokeOnCompletion { nodeDelayJobs.remove(key, job) }
     }
@@ -334,14 +358,18 @@ internal class ProxyDelayCoordinator(
         }
     }
 
-    private fun clearNodeTestingFlag(groupName: String, nodeName: String) {
+    private fun clearNodeTestingFlag(
+        groupName: String,
+        nodeName: String,
+    ) {
         proxyGroups.update { groups ->
             groups.map { group ->
                 if (group.name == groupName) {
                     group.copy(
-                        all = group.all.map { node ->
-                            if (node.name == nodeName && node.isTesting) node.copy(isTesting = false) else node
-                        }
+                        all =
+                            group.all.map { node ->
+                                if (node.name == nodeName && node.isTesting) node.copy(isTesting = false) else node
+                            },
                     )
                 } else {
                     group
@@ -354,21 +382,22 @@ internal class ProxyDelayCoordinator(
         nodeName: String,
         groupsByName: Map<String, ProxyGroup>,
         allowRawTcpFallback: Boolean,
-        controllerReachable: Boolean = true
+        controllerReachable: Boolean = true,
     ): Int {
         if (nodeName.equals("REJECT", ignoreCase = true)) return -1
 
-        val controllerResult = if (controllerReachable) {
-            val result = delayEnv.testControllerProxyDelay(nodeName)
-            if (result is MihomoControllerClient.ProxyDelayResult.Success &&
-                result.delayMs in 1..65534
-            ) {
-                return result.delayMs
+        val controllerResult =
+            if (controllerReachable) {
+                val result = delayEnv.testControllerProxyDelay(nodeName)
+                if (result is MihomoControllerClient.ProxyDelayResult.Success &&
+                    result.delayMs in 1..65534
+                ) {
+                    return result.delayMs
+                }
+                result
+            } else {
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
             }
-            result
-        } else {
-            MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
-        }
 
         if (nodeName.equals("DIRECT", ignoreCase = true)) {
             return delayEnv.measureDirectHttpDelay()
@@ -389,12 +418,16 @@ internal class ProxyDelayCoordinator(
     private fun resolveSubGroupDelays(
         nodesToTest: List<ProxyNode>,
         groupsByName: Map<String, ProxyGroup>,
-        delayMap: MutableMap<String, Int>
+        delayMap: MutableMap<String, Int>,
     ) {
         for (node in nodesToTest) {
             val subGroup = groupsByName[node.name] ?: continue
-            val subDelay = delayMap[subGroup.now]
-                ?: subGroup.all.mapNotNull { delayMap[it.name] }.filter { it > 0 }.minOrNull()
+            val subDelay =
+                delayMap[subGroup.now]
+                    ?: subGroup.all
+                        .mapNotNull { delayMap[it.name] }
+                        .filter { it > 0 }
+                        .minOrNull()
             val currentDelay = delayMap[node.name] ?: -1
             if (subDelay != null && subDelay > 0 && (currentDelay <= 0 || subDelay < currentDelay)) {
                 delayMap[node.name] = subDelay
@@ -402,12 +435,15 @@ internal class ProxyDelayCoordinator(
         }
     }
 
-    private fun applyGroupDelayResults(targetGroupName: String, delayMap: Map<String, Int>) {
+    private fun applyGroupDelayResults(
+        targetGroupName: String,
+        delayMap: Map<String, Int>,
+    ) {
         proxyGroups.update { groups ->
             updateGroupsWithDelays(
                 groups = groups,
                 delayMap = delayMap,
-                targetGroupName = targetGroupName
+                targetGroupName = targetGroupName,
             )
         }
     }
@@ -415,7 +451,7 @@ internal class ProxyDelayCoordinator(
     private fun updateGroupsWithDelays(
         groups: List<ProxyGroup>,
         delayMap: Map<String, Int>,
-        targetGroupName: String? = null
+        targetGroupName: String? = null,
     ): List<ProxyGroup> {
         var anyGroupChanged = false
         val updatedGroups = ArrayList<ProxyGroup>(groups.size)
@@ -425,22 +461,23 @@ internal class ProxyDelayCoordinator(
             val updatedNodes = ArrayList<ProxyNode>(group.all.size)
             for (node in group.all) {
                 val realDelay = delayMap[node.name]
-                val updatedNode = if (isTargetGroup) {
-                    val nextDelay = if (realDelay != null && realDelay > 0) realDelay else -1
-                    if (node.delay != nextDelay || node.isTesting) {
-                        groupChanged = true
-                        node.copy(delay = nextDelay, isTesting = false)
+                val updatedNode =
+                    if (isTargetGroup) {
+                        val nextDelay = if (realDelay != null && realDelay > 0) realDelay else -1
+                        if (node.delay != nextDelay || node.isTesting) {
+                            groupChanged = true
+                            node.copy(delay = nextDelay, isTesting = false)
+                        } else {
+                            node
+                        }
                     } else {
-                        node
+                        if (realDelay != null && realDelay > 0 && (node.delay != realDelay || node.isTesting)) {
+                            groupChanged = true
+                            node.copy(delay = realDelay, isTesting = false)
+                        } else {
+                            node
+                        }
                     }
-                } else {
-                    if (realDelay != null && realDelay > 0 && (node.delay != realDelay || node.isTesting)) {
-                        groupChanged = true
-                        node.copy(delay = realDelay, isTesting = false)
-                    } else {
-                        node
-                    }
-                }
                 updatedNodes.add(updatedNode)
             }
             if (groupChanged) {

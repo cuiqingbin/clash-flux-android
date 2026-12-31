@@ -20,22 +20,23 @@ internal data class ProxyFormInput(
     val sni: String = "",
     val tlsEnabled: Boolean = false,
     val skipCertVerify: Boolean = false,
-    val udpEnabled: Boolean = true
+    val udpEnabled: Boolean = true,
 )
 
-internal fun defaultPortForType(type: String): Int = when (type.lowercase()) {
-    "ss" -> 8388
-    "socks5" -> 1080
-    "http" -> 8080
-    else -> 443
-}
+internal fun defaultPortForType(type: String): Int =
+    when (type.lowercase()) {
+        "ss" -> 8388
+        "socks5" -> 1080
+        "http" -> 8080
+        else -> 443
+    }
 
 internal enum class ProxyFormField {
     SERVER,
     PORT,
     CREDENTIAL,
     CIPHER,
-    ALTER_ID
+    ALTER_ID,
 }
 
 /**
@@ -57,9 +58,12 @@ internal fun validateProxyFormInput(input: ProxyFormInput): Map<ProxyFormField, 
     }
 
     when (normalizedType) {
-        "vless", "vmess", "tuic" -> if (cleanCredential.isEmpty()) {
-            errors[ProxyFormField.CREDENTIAL] = "请输入节点的 UUID"
+        "vless", "vmess", "tuic" -> {
+            if (cleanCredential.isEmpty()) {
+                errors[ProxyFormField.CREDENTIAL] = "请输入节点的 UUID"
+            }
         }
+
         "ss" -> {
             if (cleanCredential.isEmpty()) {
                 errors[ProxyFormField.CREDENTIAL] = "请输入节点的密码"
@@ -68,13 +72,20 @@ internal fun validateProxyFormInput(input: ProxyFormInput): Map<ProxyFormField, 
                 errors[ProxyFormField.CIPHER] = "请输入 Shadowsocks 加密方式"
             }
         }
-        "trojan", "hysteria2" -> if (cleanCredential.isEmpty()) {
-            errors[ProxyFormField.CREDENTIAL] = "请输入节点的密码"
+
+        "trojan", "hysteria2" -> {
+            if (cleanCredential.isEmpty()) {
+                errors[ProxyFormField.CREDENTIAL] = "请输入节点的密码"
+            }
         }
     }
 
     if (normalizedType == "vmess") {
-        val rawAid = input.alterId.trim().ifEmpty { "0" }.toIntOrNull()
+        val rawAid =
+            input.alterId
+                .trim()
+                .ifEmpty { "0" }
+                .toIntOrNull()
         if (rawAid == null || rawAid < 0) {
             errors[ProxyFormField.ALTER_ID] = "AlterId 必须为非负整数"
         }
@@ -88,7 +99,7 @@ internal fun validateProxyFormInput(input: ProxyFormInput): Map<ProxyFormField, 
  */
 internal fun buildEditedProxyMap(
     input: ProxyFormInput,
-    initialProxy: Map<String, Any>?
+    initialProxy: Map<String, Any>?,
 ): Result<MutableMap<String, Any>> {
     val fieldErrors = validateProxyFormInput(input)
     if (fieldErrors.isNotEmpty()) {
@@ -102,129 +113,145 @@ internal fun buildEditedProxyMap(
     val cleanUsername = input.username.trim()
     val cleanCipher = input.cipher.trim()
     val normalizedType = input.type.trim().lowercase()
-    val parsedAlterId = if (normalizedType == "vmess") {
-        input.alterId.trim().ifEmpty { "0" }.toInt()
-    } else {
-        0
-    }
-
-    val result = (initialProxy?.let(::deepCopyProxyMap) ?: linkedMapOf()).apply {
-        put("name", input.name.trim().ifEmpty { "自定义节点" })
-        put("type", normalizedType)
-        put("server", cleanServer)
-        put("port", parsedPort)
-        put("udp", input.udpEnabled)
-
-        when (normalizedType) {
-            "ss" -> {
-                remove("uuid")
-                remove("username")
-                remove("alterId")
-                put("cipher", cleanCipher)
-                put("password", cleanCredential)
-            }
-            "trojan", "hysteria2" -> {
-                remove("uuid")
-                remove("username")
-                remove("alterId")
-                remove("cipher")
-                put("password", cleanCredential)
-            }
-            "tuic" -> {
-                remove("username")
-                remove("alterId")
-                remove("cipher")
-                put("uuid", cleanCredential)
-                if (cleanSecondarySecret.isNotEmpty()) put("password", cleanSecondarySecret) else remove("password")
-            }
-            "vmess" -> {
-                remove("password")
-                remove("username")
-                put("uuid", cleanCredential)
-                put("alterId", parsedAlterId)
-                put("cipher", cleanCipher.ifEmpty { "auto" })
-            }
-            "vless" -> {
-                remove("password")
-                remove("username")
-                remove("alterId")
-                remove("cipher")
-                put("uuid", cleanCredential)
-            }
-            "socks5", "http" -> {
-                remove("uuid")
-                remove("alterId")
-                remove("cipher")
-                if (cleanUsername.isNotEmpty()) put("username", cleanUsername) else remove("username")
-                if (cleanCredential.isNotEmpty()) put("password", cleanCredential) else remove("password")
-            }
+    val parsedAlterId =
+        if (normalizedType == "vmess") {
+            input.alterId
+                .trim()
+                .ifEmpty { "0" }
+                .toInt()
+        } else {
+            0
         }
 
-        if (normalizedType in setOf("vless", "vmess", "trojan")) {
-            val net = input.network.trim().lowercase().ifEmpty { "tcp" }
-            put("network", net)
-            when (net) {
-                "ws" -> {
-                    remove("grpc-opts")
-                    val wsMap = get("ws-opts").toMutableStringAnyMap()
-                    val cleanPath = input.wsPath.trim()
-                    if (cleanPath.isNotEmpty()) wsMap["path"] = cleanPath else wsMap.remove("path")
+    val result =
+        (initialProxy?.let(::deepCopyProxyMap) ?: linkedMapOf()).apply {
+            put("name", input.name.trim().ifEmpty { "自定义节点" })
+            put("type", normalizedType)
+            put("server", cleanServer)
+            put("port", parsedPort)
+            put("udp", input.udpEnabled)
 
-                    val headers = wsMap["headers"].toMutableStringAnyMap()
-                    headers.remove("host")
-                    val cleanHost = input.wsHost.trim()
-                    if (cleanHost.isNotEmpty()) headers["Host"] = cleanHost else headers.remove("Host")
-                    if (headers.isNotEmpty()) wsMap["headers"] = headers else wsMap.remove("headers")
-                    if (wsMap.isNotEmpty()) put("ws-opts", wsMap) else remove("ws-opts")
+            when (normalizedType) {
+                "ss" -> {
+                    remove("uuid")
+                    remove("username")
+                    remove("alterId")
+                    put("cipher", cleanCipher)
+                    put("password", cleanCredential)
                 }
-                "grpc" -> {
-                    remove("ws-opts")
-                    val grpcMap = get("grpc-opts").toMutableStringAnyMap()
-                    val cleanSvc = input.grpcServiceName.trim()
-                    if (cleanSvc.isNotEmpty()) {
-                        grpcMap["grpc-service-name"] = cleanSvc
-                    } else {
-                        grpcMap.remove("grpc-service-name")
+
+                "trojan", "hysteria2" -> {
+                    remove("uuid")
+                    remove("username")
+                    remove("alterId")
+                    remove("cipher")
+                    put("password", cleanCredential)
+                }
+
+                "tuic" -> {
+                    remove("username")
+                    remove("alterId")
+                    remove("cipher")
+                    put("uuid", cleanCredential)
+                    if (cleanSecondarySecret.isNotEmpty()) put("password", cleanSecondarySecret) else remove("password")
+                }
+
+                "vmess" -> {
+                    remove("password")
+                    remove("username")
+                    put("uuid", cleanCredential)
+                    put("alterId", parsedAlterId)
+                    put("cipher", cleanCipher.ifEmpty { "auto" })
+                }
+
+                "vless" -> {
+                    remove("password")
+                    remove("username")
+                    remove("alterId")
+                    remove("cipher")
+                    put("uuid", cleanCredential)
+                }
+
+                "socks5", "http" -> {
+                    remove("uuid")
+                    remove("alterId")
+                    remove("cipher")
+                    if (cleanUsername.isNotEmpty()) put("username", cleanUsername) else remove("username")
+                    if (cleanCredential.isNotEmpty()) put("password", cleanCredential) else remove("password")
+                }
+            }
+
+            if (normalizedType in setOf("vless", "vmess", "trojan")) {
+                val net =
+                    input.network
+                        .trim()
+                        .lowercase()
+                        .ifEmpty { "tcp" }
+                put("network", net)
+                when (net) {
+                    "ws" -> {
+                        remove("grpc-opts")
+                        val wsMap = get("ws-opts").toMutableStringAnyMap()
+                        val cleanPath = input.wsPath.trim()
+                        if (cleanPath.isNotEmpty()) wsMap["path"] = cleanPath else wsMap.remove("path")
+
+                        val headers = wsMap["headers"].toMutableStringAnyMap()
+                        headers.remove("host")
+                        val cleanHost = input.wsHost.trim()
+                        if (cleanHost.isNotEmpty()) headers["Host"] = cleanHost else headers.remove("Host")
+                        if (headers.isNotEmpty()) wsMap["headers"] = headers else wsMap.remove("headers")
+                        if (wsMap.isNotEmpty()) put("ws-opts", wsMap) else remove("ws-opts")
                     }
-                    if (grpcMap.isNotEmpty()) put("grpc-opts", grpcMap) else remove("grpc-opts")
+
+                    "grpc" -> {
+                        remove("ws-opts")
+                        val grpcMap = get("grpc-opts").toMutableStringAnyMap()
+                        val cleanSvc = input.grpcServiceName.trim()
+                        if (cleanSvc.isNotEmpty()) {
+                            grpcMap["grpc-service-name"] = cleanSvc
+                        } else {
+                            grpcMap.remove("grpc-service-name")
+                        }
+                        if (grpcMap.isNotEmpty()) put("grpc-opts", grpcMap) else remove("grpc-opts")
+                    }
+
+                    else -> {
+                        remove("ws-opts")
+                        remove("grpc-opts")
+                    }
                 }
-                else -> {
-                    remove("ws-opts")
-                    remove("grpc-opts")
-                }
-            }
-        } else {
-            remove("network")
-            remove("ws-opts")
-            remove("grpc-opts")
-        }
-
-        if (input.tlsEnabled) {
-            put("tls", true)
-        } else {
-            remove("tls")
-        }
-
-        if (input.skipCertVerify) {
-            put("skip-cert-verify", true)
-        } else {
-            remove("skip-cert-verify")
-        }
-
-        val cleanSni = input.sni.trim()
-        if (cleanSni.isNotEmpty()) {
-            if (normalizedType == "vless" || normalizedType == "vmess") {
-                remove("sni")
-                put("servername", cleanSni)
             } else {
-                remove("servername")
-                put("sni", cleanSni)
+                remove("network")
+                remove("ws-opts")
+                remove("grpc-opts")
             }
-        } else {
-            remove("sni")
-            remove("servername")
+
+            if (input.tlsEnabled) {
+                put("tls", true)
+            } else {
+                remove("tls")
+            }
+
+            if (input.skipCertVerify) {
+                put("skip-cert-verify", true)
+            } else {
+                remove("skip-cert-verify")
+            }
+
+            val cleanSni = input.sni.trim()
+            if (cleanSni.isNotEmpty()) {
+                if (normalizedType == "vless" || normalizedType == "vmess") {
+                    remove("sni")
+                    put("servername", cleanSni)
+                } else {
+                    remove("servername")
+                    put("sni", cleanSni)
+                }
+            } else {
+                remove("sni")
+                remove("servername")
+            }
         }
-    }
     return Result.success(result)
 }
 
@@ -235,13 +262,22 @@ private fun Any?.toMutableStringAnyMap(): MutableMap<String, Any> =
         ?.associateTo(linkedMapOf()) { it.key.toString() to it.value!! }
         ?: linkedMapOf()
 
-private fun deepCopyValue(value: Any): Any = when (value) {
-    is Map<*, *> -> value.entries
-        .filter { it.key != null && it.value != null }
-        .associateTo(linkedMapOf()) { it.key.toString() to deepCopyValue(it.value!!) }
-    is List<*> -> value.filterNotNull().map(::deepCopyValue).toMutableList()
-    else -> value
-}
+private fun deepCopyValue(value: Any): Any =
+    when (value) {
+        is Map<*, *> -> {
+            value.entries
+                .filter { it.key != null && it.value != null }
+                .associateTo(linkedMapOf()) { it.key.toString() to deepCopyValue(it.value!!) }
+        }
+
+        is List<*> -> {
+            value.filterNotNull().map(::deepCopyValue).toMutableList()
+        }
+
+        else -> {
+            value
+        }
+    }
 
 internal fun deepCopyProxyMap(source: Map<String, Any>): MutableMap<String, Any> {
     val result = linkedMapOf<String, Any>()

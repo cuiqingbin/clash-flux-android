@@ -10,13 +10,14 @@ import java.time.format.DateTimeFormatter
 /**
  * Built-in Mihomo / Clash routing policies that are not user-defined proxy nodes or groups.
  */
-internal val BUILT_IN_POLICIES: Set<String> = setOf(
-    "DIRECT",
-    "REJECT",
-    "REJECT-DROP",
-    "PASS",
-    "COMPATIBLE"
-)
+internal val BUILT_IN_POLICIES: Set<String> =
+    setOf(
+        "DIRECT",
+        "REJECT",
+        "REJECT-DROP",
+        "PASS",
+        "COMPATIBLE",
+    )
 
 /**
  * Single source of truth for TUN interface gateway, DNS portal, and subnet constants shared across
@@ -51,18 +52,19 @@ internal fun formatClockTime(
     raw: String?,
     zoneId: ZoneId = ZoneId.systemDefault(),
     acceptNumericEpoch: Boolean = false,
-    fallbackTruncateLength: Int? = null
+    fallbackTruncateLength: Int? = null,
 ): String? {
     val clean = raw?.trim().orEmpty()
     if (clean.isEmpty()) return null
     if (acceptNumericEpoch) {
         val numeric = clean.toLongOrNull()
         if (numeric != null) {
-            val epochMs = when {
-                numeric in 100_000_000_000L..MAX_EPOCH_MILLIS -> numeric
-                numeric in 1_000_000_000L..99_999_999_999L -> numeric * 1000L
-                else -> return null
-            }
+            val epochMs =
+                when {
+                    numeric in 100_000_000_000L..MAX_EPOCH_MILLIS -> numeric
+                    numeric in 1_000_000_000L..99_999_999_999L -> numeric * 1000L
+                    else -> return null
+                }
             return runCatching {
                 Instant.ofEpochMilli(epochMs).atZone(zoneId).format(SHARED_CLOCK_FORMATTER)
             }.getOrNull()
@@ -86,7 +88,7 @@ internal fun formatClockTime(
  */
 internal suspend fun resolveActiveProfileConfig(
     filesDir: File,
-    loadProfiles: suspend () -> List<Profile>
+    loadProfiles: suspend () -> List<Profile>,
 ): Pair<String?, File>? {
     val profiles = loadProfiles()
     val selected = profiles.find { it.isSelected } ?: profiles.firstOrNull()

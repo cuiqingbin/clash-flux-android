@@ -1,11 +1,29 @@
 package com.clashflux.android.ui.profiles
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -16,14 +34,13 @@ import com.clashflux.android.ui.components.AccessibleDialogHeader
 import com.clashflux.android.ui.components.ScrollableDialogShell
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.readClipboardText
-import androidx.compose.ui.res.painterResource
 
 @Composable
 fun EditProfileInfoDialog(
     initialName: String,
     initialUrl: String,
     onDismiss: () -> Unit,
-    onSave: (name: String, url: String) -> Unit
+    onSave: (name: String, url: String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
@@ -32,22 +49,23 @@ fun EditProfileInfoDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
     ) {
         ScrollableDialogShell(
             paneTitle = "编辑配置信息",
             header = {
                 AccessibleDialogHeader(
-                    title = "编辑配置信息"
+                    title = "编辑配置信息",
                 )
             },
             actions = {
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(8.dp),
                 ) {
                     Text("取消")
                 }
@@ -59,15 +77,16 @@ fun EditProfileInfoDialog(
                         onSave(cleanName, cleanUrl)
                     },
                     enabled = !isInsecureHttpUrl,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = RoundedCornerShape(8.dp)
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    shape = RoundedCornerShape(8.dp),
                 ) {
                     Text("保存")
                 }
-            }
+            },
         ) {
             // Name field
             OutlinedTextField(
@@ -82,11 +101,11 @@ fun EditProfileInfoDialog(
                         IconButton(onClick = { name = "" }) {
                             Icon(
                                 painterResource(R.drawable.ic_clear),
-                                contentDescription = stringResource(R.string.cd_clear_input)
+                                contentDescription = stringResource(R.string.cd_clear_input),
                             )
                         }
                     }
-                }
+                },
             )
 
             // URL field
@@ -95,11 +114,12 @@ fun EditProfileInfoDialog(
                 onValueChange = { url = it },
                 label = "订阅或节点链接",
                 placeholder = "支持 HTTPS、vless://、vmess:// 等",
-                errorMessage = if (isInsecureHttpUrl) {
-                    "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
-                } else {
-                    null
-                },
+                errorMessage =
+                    if (isInsecureHttpUrl) {
+                        "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
+                    } else {
+                        null
+                    },
                 singleLine = false,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
@@ -108,34 +128,35 @@ fun EditProfileInfoDialog(
                         IconButton(onClick = { url = "" }) {
                             Icon(
                                 painterResource(R.drawable.ic_clear),
-                                contentDescription = stringResource(R.string.cd_clear_input)
+                                contentDescription = stringResource(R.string.cd_clear_input),
                             )
                         }
                     }
-                }
+                },
             )
 
             // Paste from clipboard button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start
+                horizontalArrangement = Arrangement.Start,
             ) {
                 OutlinedButton(
                     onClick = {
-                        val cleanClip = readClipboardText(context)
-                            .filter { it >= ' ' || it == '\n' || it == '\r' || it == '\t' }
-                            .trim()
+                        val cleanClip =
+                            readClipboardText(context)
+                                .filter { it >= ' ' || it == '\n' || it == '\r' || it == '\t' }
+                                .trim()
                         if (cleanClip.isNotEmpty()) {
                             url = cleanClip
                         }
                     },
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_content_paste),
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("从剪贴板粘贴链接", fontSize = 12.sp)

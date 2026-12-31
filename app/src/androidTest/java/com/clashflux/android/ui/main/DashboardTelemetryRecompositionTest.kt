@@ -19,7 +19,6 @@ import org.junit.Rule
 import org.junit.Test
 
 class DashboardTelemetryRecompositionTest {
-
     @get:Rule
     val composeTestRule = createComposeRule()
 
@@ -28,12 +27,13 @@ class DashboardTelemetryRecompositionTest {
         val currentSpeedFlow = MutableStateFlow(TrafficStats(up = 1024L, down = 2048L))
         val sessionTrafficFlow = MutableStateFlow(TrafficStats(up = 1024L * 10L, down = 1024L * 20L))
         val totalTrafficFlow = MutableStateFlow(TrafficStats(up = 1024L * 100L, down = 1024L * 200L))
-        val speedHistoryFlow = MutableStateFlow(
-            listOf(
-                TrafficStats(up = 512L, down = 1024L),
-                TrafficStats(up = 1024L, down = 2048L)
+        val speedHistoryFlow =
+            MutableStateFlow(
+                listOf(
+                    TrafficStats(up = 512L, down = 1024L),
+                    TrafficStats(up = 1024L, down = 2048L),
+                ),
             )
-        )
         var outerRecompositions = 0
 
         composeTestRule.setContent {
@@ -44,7 +44,7 @@ class DashboardTelemetryRecompositionTest {
                         currentSpeedFlow = currentSpeedFlow,
                         sessionTrafficFlow = sessionTrafficFlow,
                         totalTrafficFlow = totalTrafficFlow,
-                        speedHistoryFlow = speedHistoryFlow
+                        speedHistoryFlow = speedHistoryFlow,
                     )
                 }
             }
@@ -58,14 +58,16 @@ class DashboardTelemetryRecompositionTest {
             val downSpeed = (tick + 2) * 1024L
             val upSpeed = (tick + 1) * 1024L
             currentSpeedFlow.value = TrafficStats(up = upSpeed, down = downSpeed)
-            sessionTrafficFlow.value = TrafficStats(
-                up = 1024L * (10L + tick),
-                down = 1024L * (20L + tick * 2L)
-            )
-            totalTrafficFlow.value = TrafficStats(
-                up = 1024L * (100L + tick),
-                down = 1024L * (200L + tick * 2L)
-            )
+            sessionTrafficFlow.value =
+                TrafficStats(
+                    up = 1024L * (10L + tick),
+                    down = 1024L * (20L + tick * 2L),
+                )
+            totalTrafficFlow.value =
+                TrafficStats(
+                    up = 1024L * (100L + tick),
+                    down = 1024L * (200L + tick * 2L),
+                )
             speedHistoryFlow.value = speedHistoryFlow.value + TrafficStats(up = upSpeed, down = downSpeed)
             composeTestRule.waitForIdle()
         }
@@ -73,7 +75,7 @@ class DashboardTelemetryRecompositionTest {
         assertEquals(
             "Outer container must not recompose during 1Hz telemetry updates",
             initialCount,
-            outerRecompositions
+            outerRecompositions,
         )
         composeTestRule.onNodeWithText("7.0 KB/s", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("峰值 7.0 KB/s", substring = true).assertIsDisplayed()
@@ -81,12 +83,13 @@ class DashboardTelemetryRecompositionTest {
 
     @Test
     fun vergeWaveSpeedChart_updatesSemanticsWithoutRecomposingOuterHostAndKeepsStaticLegend() {
-        val speedHistoryFlow = MutableStateFlow(
-            listOf(
-                TrafficStats(up = 1024L, down = 2048L),
-                TrafficStats(up = 2048L, down = 4096L)
+        val speedHistoryFlow =
+            MutableStateFlow(
+                listOf(
+                    TrafficStats(up = 1024L, down = 2048L),
+                    TrafficStats(up = 2048L, down = 4096L),
+                ),
             )
-        )
         var hostRecompositions = 0
 
         composeTestRule.setContent {
@@ -111,7 +114,7 @@ class DashboardTelemetryRecompositionTest {
         assertEquals(
             "Chart host must not recompose when speedHistoryFlow emits",
             initialCount,
-            hostRecompositions
+            hostRecompositions,
         )
         composeTestRule.onNodeWithContentDescription("8.0 KB/s", substring = true).assertExists()
         composeTestRule.onNodeWithText("下行（实线）").assertIsDisplayed()
@@ -125,12 +128,13 @@ class DashboardTelemetryRecompositionTest {
         val totalTrafficFlow = MutableStateFlow(TrafficStats(up = 2048L, down = 4096L))
         val speedHistoryFlow = MutableStateFlow(listOf(TrafficStats(up = 1024L, down = 2048L)))
 
-        val frozenSnapshot = TelemetrySnapshot(
-            currentSpeed = TrafficStats(up = 512L, down = 1024L),
-            sessionTraffic = TrafficStats(up = 512L, down = 1024L),
-            totalTraffic = TrafficStats(up = 1024L, down = 2048L),
-            speedHistory = listOf(TrafficStats(up = 512L, down = 1024L))
-        )
+        val frozenSnapshot =
+            TelemetrySnapshot(
+                currentSpeed = TrafficStats(up = 512L, down = 1024L),
+                sessionTraffic = TrafficStats(up = 512L, down = 1024L),
+                totalTraffic = TrafficStats(up = 1024L, down = 2048L),
+                speedHistory = listOf(TrafficStats(up = 512L, down = 1024L)),
+            )
 
         var paused by mutableStateOf(true)
         var snapshot by mutableStateOf<TelemetrySnapshot?>(frozenSnapshot)
@@ -144,7 +148,7 @@ class DashboardTelemetryRecompositionTest {
                     speedHistoryFlow = speedHistoryFlow,
                     isTelemetryPaused = paused,
                     pausedTelemetrySnapshot = snapshot,
-                    onToggleTelemetryPaused = {}
+                    onToggleTelemetryPaused = {},
                 )
             }
         }

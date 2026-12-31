@@ -20,7 +20,7 @@ internal class LogBufferCoordinator(
     private val ioDispatcher: CoroutineDispatcher,
     private val logEnv: LogStreamEnvironment,
     private val logFlushWindowMs: Long = MainCoordinator.DEFAULT_LOG_FLUSH_WINDOW_MS,
-    private val maxLogEntries: Int = MainCoordinator.MAX_LOG_ENTRIES
+    private val maxLogEntries: Int = MainCoordinator.MAX_LOG_ENTRIES,
 ) {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
@@ -90,14 +90,15 @@ internal class LogBufferCoordinator(
             if (logFlushWindowMs <= 0L) {
                 _logs.value = logBuffer.toList()
             } else if (logFlushJob?.isActive != true) {
-                logFlushJob = scope.launch(ioDispatcher) {
-                    delay(logFlushWindowMs)
-                    synchronized(logBufferLock) {
-                        if (!isActive) return@synchronized
-                        logFlushJob = null
-                        _logs.value = logBuffer.toList()
+                logFlushJob =
+                    scope.launch(ioDispatcher) {
+                        delay(logFlushWindowMs)
+                        synchronized(logBufferLock) {
+                            if (!isActive) return@synchronized
+                            logFlushJob = null
+                            _logs.value = logBuffer.toList()
+                        }
                     }
-                }
             }
         }
     }

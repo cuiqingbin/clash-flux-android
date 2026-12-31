@@ -16,15 +16,14 @@ import androidx.compose.ui.platform.LocalInspectionMode
 
 fun isReducedMotionScale(scale: Float): Boolean = !scale.isNaN() && scale <= 0f
 
-private fun readAnimatorDurationScale(context: Context): Float {
-    return runCatching {
+private fun readAnimatorDurationScale(context: Context): Float =
+    runCatching {
         Settings.Global.getFloat(
             context.contentResolver,
             Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f
+            1f,
         )
     }.getOrDefault(1f)
-}
 
 @Composable
 fun rememberReducedMotionEnabled(): Boolean {
@@ -37,15 +36,17 @@ fun rememberReducedMotionEnabled(): Boolean {
     DisposableEffect(context) {
         val resolver = context.contentResolver
         val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                reducedMotion = isReducedMotionScale(readAnimatorDurationScale(context))
+        val observer =
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    reducedMotion = isReducedMotionScale(readAnimatorDurationScale(context))
+                }
             }
-        }
-        val registered = runCatching {
-            resolver.registerContentObserver(uri, false, observer)
-            true
-        }.getOrDefault(false)
+        val registered =
+            runCatching {
+                resolver.registerContentObserver(uri, false, observer)
+                true
+            }.getOrDefault(false)
 
         onDispose {
             if (registered) {

@@ -66,8 +66,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run unit tests, AndroidTest compilation, and Android Lint
-        run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin lintDebug --continue -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}"
+      - name: Run Spotless, unit tests, AndroidTest compilation, and Android Lint
+        run: ./gradlew spotlessCheck testDebugUnitTest compileDebugAndroidTestKotlin lintDebug --continue -Dorg.gradle.jvmargs="${CI_GRADLE_JVMARGS}"
 
       - name: Upload unit test reports
         if: always()

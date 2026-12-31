@@ -8,7 +8,6 @@ import java.net.URI
  * human-readable profile names from raw user inputs.
  */
 internal object SubscriptionHeaderParser {
-
     /**
      * Parses `Subscription-Userinfo` headers such as:
      * `upload=1024; download=2048; total=10737418240; expire=1790000000`
@@ -27,15 +26,25 @@ internal object SubscriptionHeaderParser {
                 val key = part.substring(0, eqIdx).trim().lowercase()
                 val value = part.substring(eqIdx + 1).trim().toLongOrNull() ?: 0L
                 when (key) {
-                    "upload" -> upload = value.coerceAtLeast(0L)
-                    "download" -> download = value.coerceAtLeast(0L)
-                    "total" -> total = value.coerceAtLeast(0L)
+                    "upload" -> {
+                        upload = value.coerceAtLeast(0L)
+                    }
+
+                    "download" -> {
+                        download = value.coerceAtLeast(0L)
+                    }
+
+                    "total" -> {
+                        total = value.coerceAtLeast(0L)
+                    }
+
                     "expire" -> {
-                        expire = when {
-                            value <= 0L -> 0L
-                            value < 100_000_000_000L -> value * 1000L
-                            else -> value
-                        }
+                        expire =
+                            when {
+                                value <= 0L -> 0L
+                                value < 100_000_000_000L -> value * 1000L
+                                else -> value
+                            }
                     }
                 }
             }
@@ -44,7 +53,7 @@ internal object SubscriptionHeaderParser {
             uploadBytes = upload,
             downloadBytes = download,
             totalBytes = total,
-            expireTimestamp = expire
+            expireTimestamp = expire,
         )
     }
 
@@ -71,15 +80,26 @@ internal object SubscriptionHeaderParser {
 
     internal fun parseContentDispositionName(header: String?): String? {
         if (header.isNullOrBlank()) return null
-        val filenameStar = Regex("""filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)""")
-            .find(header)?.groupValues?.getOrNull(1)?.trim()?.trim('"', '\'')
-        val rawName = filenameStar ?: Regex("""filename\s*=\s*"?([^";\r\n]+)"?""")
-            .find(header)?.groupValues?.getOrNull(1)?.trim()
+        val filenameStar =
+            Regex("""filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)""")
+                .find(header)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
+                ?.trim('"', '\'')
+        val rawName =
+            filenameStar ?: Regex("""filename\s*=\s*"?([^";\r\n]+)"?""")
+                .find(header)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
         val decoded = rawName?.let { VlessParser.percentDecodeUtf8(it) }
-        return decoded?.removeSuffix(".yaml")?.removeSuffix(".yml")?.trim()?.takeIf { it.isNotBlank() }
+        return decoded
+            ?.removeSuffix(".yaml")
+            ?.removeSuffix(".yml")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
     }
 
-    internal fun stripSingleLineControl(input: String): String {
-        return input.filter { it >= ' ' }.trim()
-    }
+    internal fun stripSingleLineControl(input: String): String = input.filter { it >= ' ' }.trim()
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +45,6 @@ import com.clashflux.android.ui.components.TrafficDirection
 import com.clashflux.android.ui.components.TrafficDirectionCounter
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardLongPressAction
-import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,7 +53,7 @@ internal fun ConnectionItemRow(
     processLabel: String,
     onLongClick: () -> Unit,
     onClose: () -> Unit,
-    availableWidth: Dp? = null
+    availableWidth: Dp? = null,
 ) {
     val extendedColors = ClashFluxTheme.colors
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -62,43 +62,50 @@ internal fun ConnectionItemRow(
     val hostDisplay = if (port.isNotEmpty()) "$host:$port" else host
     val finalOutbound = resolveFinalOutbound(item.chains)
     val chainDisplay = formatConnectionChain(item.chains)
-    val isReject = finalOutbound.equals("REJECT", ignoreCase = true) ||
-        finalOutbound.equals("REJECT-DROP", ignoreCase = true)
+    val isReject =
+        finalOutbound.equals("REJECT", ignoreCase = true) ||
+            finalOutbound.equals("REJECT-DROP", ignoreCase = true)
     val isDirect = finalOutbound.equals("DIRECT", ignoreCase = true)
-    val chainColor = when {
-        isReject -> extendedColors.danger
-        isDirect -> extendedColors.trafficDownload
-        else -> primaryColor
-    }
-    val netColor = if (item.metadata.network.equals("UDP", ignoreCase = true)) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        primaryColor
-    }
+    val chainColor =
+        when {
+            isReject -> extendedColors.danger
+            isDirect -> extendedColors.trafficDownload
+            else -> primaryColor
+        }
+    val netColor =
+        if (item.metadata.network.equals("UDP", ignoreCase = true)) {
+            MaterialTheme.colorScheme.secondary
+        } else {
+            primaryColor
+        }
     val copyActionLabel = stringResource(R.string.cd_connection_copy, hostDisplay)
     val closeActionLabel = stringResource(R.string.cd_connection_close, hostDisplay)
     val density = LocalDensity.current
     val fontScale = density.fontScale
-    val fallbackContainerWidth = with(density) {
-        LocalWindowInfo.current.containerSize.width.toDp()
-    }
+    val fallbackContainerWidth =
+        with(density) {
+            LocalWindowInfo.current.containerSize.width
+                .toDp()
+        }
     val cardContentWidth = ((availableWidth ?: (fallbackContainerWidth - 32.dp)) - 24.dp).coerceAtLeast(0.dp)
     val stackActions = cardContentWidth < 320.dp || fontScale >= 1.5f
-    val infoColumnWidth = if (stackActions) {
-        cardContentWidth
-    } else {
-        (cardContentWidth - 100.dp).coerceAtLeast(0.dp)
-    }
+    val infoColumnWidth =
+        if (stackActions) {
+            cardContentWidth
+        } else {
+            (cardContentWidth - 100.dp).coerceAtLeast(0.dp)
+        }
 
     VergeCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .accessibleCardLongPressAction(
-                actionLabel = copyActionLabel,
-                onAction = onLongClick
-            ),
-        contentPadding = PaddingValues(12.dp)
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .accessibleCardLongPressAction(
+                    actionLabel = copyActionLabel,
+                    onAction = onLongClick,
+                ),
+        contentPadding = PaddingValues(12.dp),
     ) {
         val infoColumn: @Composable (Modifier) -> Unit = { colModifier ->
             Column(modifier = colModifier) {
@@ -109,37 +116,40 @@ internal fun ConnectionItemRow(
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(netColor.copy(alpha = 0.14f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(netColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     text = item.metadata.network.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = netColor
+                                    color = netColor,
                                 )
                             }
 
                             Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(chainColor.copy(alpha = 0.12f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(chainColor.copy(alpha = 0.12f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = when {
-                                        isReject -> "拦截"
-                                        isDirect -> "直连"
-                                        else -> "代理"
-                                    },
+                                    text =
+                                        when {
+                                            isReject -> "拦截"
+                                            isDirect -> "直连"
+                                            else -> "代理"
+                                        },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = chainColor
+                                    color = chainColor,
                                 )
                             }
 
@@ -149,7 +159,7 @@ internal fun ConnectionItemRow(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     },
@@ -158,30 +168,31 @@ internal fun ConnectionItemRow(
                             Text(
                                 text = item.start,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = extendedColors.mutedText
+                                color = extendedColors.mutedText,
                             )
                         }
-                    }
+                    },
                 )
 
                 Spacer(modifier = Modifier.height(5.dp))
 
-                val middleText = buildString {
-                    if (processLabel.isNotBlank()) {
-                        append(processLabel)
-                        append(" · ")
+                val middleText =
+                    buildString {
+                        if (processLabel.isNotBlank()) {
+                            append(processLabel)
+                            append(" · ")
+                        }
+                        append("规则: ")
+                        append(item.rule)
+                        append(" ➔ ")
+                        append(chainDisplay)
                     }
-                    append("规则: ")
-                    append(item.rule)
-                    append(" ➔ ")
-                    append(chainDisplay)
-                }
                 Text(
                     text = middleText,
                     style = MaterialTheme.typography.labelSmall,
                     color = extendedColors.mutedText,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -191,29 +202,30 @@ internal fun ConnectionItemRow(
                     trailingSpacing = 8.dp,
                     availableWidth = infoColumnWidth,
                     leading = {
-                        val srcText = if (item.metadata.sourceIP.isNotEmpty()) {
-                            "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
-                        } else {
-                            "TUN 虚拟网卡分流"
-                        }
+                        val srcText =
+                            if (item.metadata.sourceIP.isNotEmpty()) {
+                                "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
+                            } else {
+                                "TUN 虚拟网卡分流"
+                            }
                         Text(
                             text = srcText,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             color = extendedColors.mutedText,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                     trailing = {
                         TrafficDirectionCounter(
                             direction = TrafficDirection.DOWNLOAD,
-                            valueText = TrafficStats.formatBytes(item.download)
+                            valueText = TrafficStats.formatBytes(item.download),
                         )
                         TrafficDirectionCounter(
                             direction = TrafficDirection.UPLOAD,
-                            valueText = TrafficStats.formatBytes(item.upload)
+                            valueText = TrafficStats.formatBytes(item.upload),
                         )
-                    }
+                    },
                 )
             }
         }
@@ -224,7 +236,7 @@ internal fun ConnectionItemRow(
                     painter = painterResource(R.drawable.ic_content_copy),
                     contentDescription = copyActionLabel,
                     tint = extendedColors.mutedIcon,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp),
                 )
             }
             IconButton(onClick = onClose) {
@@ -232,7 +244,7 @@ internal fun ConnectionItemRow(
                     painter = painterResource(R.drawable.ic_close),
                     contentDescription = closeActionLabel,
                     tint = extendedColors.mutedIcon,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -240,13 +252,13 @@ internal fun ConnectionItemRow(
         if (stackActions) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 infoColumn(Modifier.fillMaxWidth())
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     actionButtons()
                 }
@@ -255,7 +267,7 @@ internal fun ConnectionItemRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 infoColumn(Modifier.weight(1f))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -271,47 +283,52 @@ internal fun ConnectionItemRow(
 internal fun LogEntryRow(
     log: LogEntry,
     onLongClick: () -> Unit,
-    availableWidth: Dp? = null
+    availableWidth: Dp? = null,
 ) {
     val extendedColors = ClashFluxTheme.colors
-    val levelColor = when (log.type.uppercase()) {
-        "ERROR" -> extendedColors.danger
-        "WARN", "WARNING" -> extendedColors.warning
-        "INFO" -> extendedColors.trafficDownload
-        else -> MaterialTheme.colorScheme.primary
-    }
+    val levelColor =
+        when (log.type.uppercase()) {
+            "ERROR" -> extendedColors.danger
+            "WARN", "WARNING" -> extendedColors.warning
+            "INFO" -> extendedColors.trafficDownload
+            else -> MaterialTheme.colorScheme.primary
+        }
     val copyActionLabel = stringResource(R.string.cd_log_copy)
     val density = LocalDensity.current
-    val fallbackContainerWidth = with(density) {
-        LocalWindowInfo.current.containerSize.width.toDp()
-    }
+    val fallbackContainerWidth =
+        with(density) {
+            LocalWindowInfo.current.containerSize.width
+                .toDp()
+        }
     val cardContentWidth = ((availableWidth ?: (fallbackContainerWidth - 32.dp)) - 22.dp).coerceAtLeast(0.dp)
 
     VergeCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .accessibleCardLongPressAction(
-                actionLabel = copyActionLabel,
-                onAction = onLongClick
-            ),
-        contentPadding = PaddingValues(11.dp)
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .accessibleCardLongPressAction(
+                    actionLabel = copyActionLabel,
+                    onAction = onLongClick,
+                ),
+        contentPadding = PaddingValues(11.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ResponsiveHeaderRow(
                 availableWidth = cardContentWidth,
                 leading = {
                     Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(levelColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(levelColor.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = log.type.uppercase(),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             fontWeight = FontWeight.Bold,
-                            color = levelColor
+                            color = levelColor,
                         )
                     }
                 },
@@ -319,7 +336,7 @@ internal fun LogEntryRow(
                     Text(
                         text = log.timeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = extendedColors.mutedText
+                        color = extendedColors.mutedText,
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     IconButton(onClick = onLongClick) {
@@ -327,32 +344,36 @@ internal fun LogEntryRow(
                             painter = painterResource(R.drawable.ic_content_copy),
                             contentDescription = copyActionLabel,
                             tint = extendedColors.mutedIcon,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                     }
-                }
+                },
             )
 
             Text(
                 text = log.payload,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
 }
 
-internal fun lookupAppLabelForUid(pm: PackageManager, uid: Int): String {
+internal fun lookupAppLabelForUid(
+    pm: PackageManager,
+    uid: Int,
+): String {
     if (uid <= 0) return ""
     return runCatching {
         val pkgName = pm.getPackagesForUid(uid)?.firstOrNull()
         if (!pkgName.isNullOrBlank()) {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getApplicationInfo(pkgName, PackageManager.ApplicationInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getApplicationInfo(pkgName, 0)
-            }
+            val info =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getApplicationInfo(pkgName, PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkgName, 0)
+                }
             pm.getApplicationLabel(info).toString()
         } else {
             ""
@@ -360,9 +381,7 @@ internal fun lookupAppLabelForUid(pm: PackageManager, uid: Int): String {
     }.getOrDefault("")
 }
 
-internal fun resolveFinalOutbound(chains: List<String>): String {
-    return chains.firstOrNull { it.isNotBlank() }?.trim() ?: "DIRECT"
-}
+internal fun resolveFinalOutbound(chains: List<String>): String = chains.firstOrNull { it.isNotBlank() }?.trim() ?: "DIRECT"
 
 internal fun formatConnectionChain(chains: List<String>): String {
     val nonBlank = chains.map { it.trim() }.filter { it.isNotEmpty() }
@@ -372,15 +391,23 @@ internal fun formatConnectionChain(chains: List<String>): String {
 
 internal fun formatProcessLabel(
     metadata: ConnectionMetadata,
-    uidAppLabel: String
+    uidAppLabel: String,
 ): String {
-    val processName = metadata.process.ifBlank {
-        metadata.processPath.substringAfterLast('/')
-    }
+    val processName =
+        metadata.process.ifBlank {
+            metadata.processPath.substringAfterLast('/')
+        }
     return when {
-        uidAppLabel.isNotBlank() && processName.isNotBlank() && !uidAppLabel.equals(processName, ignoreCase = true) ->
+        uidAppLabel.isNotBlank() && processName.isNotBlank() && !uidAppLabel.equals(processName, ignoreCase = true) -> {
             "$uidAppLabel ($processName)"
-        uidAppLabel.isNotBlank() -> uidAppLabel
-        else -> processName
+        }
+
+        uidAppLabel.isNotBlank() -> {
+            uidAppLabel
+        }
+
+        else -> {
+            processName
+        }
     }
 }

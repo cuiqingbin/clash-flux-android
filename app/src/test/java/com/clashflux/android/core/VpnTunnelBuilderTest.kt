@@ -3,19 +3,18 @@ package com.clashflux.android.core
 import android.os.Build
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
-import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class VpnTunnelBuilderTest {
-
     private class FakeVpnBuilderAdapter(
         private val failOnIpv6Address: Boolean = false,
         private val failingDisallowedPackages: Set<String> = emptySet(),
-        private val failingAllowedPackages: Set<String> = emptySet()
+        private val failingAllowedPackages: Set<String> = emptySet(),
     ) : VpnBuilderAdapter {
         var recordedSession: String? = null
         var recordedBlocking: Boolean? = null
@@ -42,7 +41,10 @@ class VpnTunnelBuilderTest {
             this.recordedMtu = mtu
         }
 
-        override fun addAddress(address: String, prefixLength: Int) {
+        override fun addAddress(
+            address: String,
+            prefixLength: Int,
+        ) {
             if (failOnIpv6Address && address.contains(':')) {
                 throw IllegalArgumentException("IPv6 unsupported")
             }
@@ -61,15 +63,24 @@ class VpnTunnelBuilderTest {
             meteredValue = isMetered
         }
 
-        override fun addRoute(address: String, prefixLength: Int) {
+        override fun addRoute(
+            address: String,
+            prefixLength: Int,
+        ) {
             stringRoutes.add(address to prefixLength)
         }
 
-        override fun addRoute(address: InetAddress, prefixLength: Int) {
+        override fun addRoute(
+            address: InetAddress,
+            prefixLength: Int,
+        ) {
             inetRoutes.add(VpnRouteCalculator.CidrRoute(address, prefixLength))
         }
 
-        override fun excludeRoute(address: InetAddress, prefixLength: Int) {
+        override fun excludeRoute(
+            address: InetAddress,
+            prefixLength: Int,
+        ) {
             excludedRoutes.add(VpnRouteCalculator.CidrRoute(address, prefixLength))
         }
 
@@ -98,14 +109,14 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settings,
             sdkInt = Build.VERSION_CODES.P,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals("ClashFlux", api28Builder.recordedSession)
         assertEquals(false, api28Builder.recordedBlocking)
         assertEquals(ClashVpnService.TUN_MTU, api28Builder.recordedMtu)
         assertEquals(
             listOf(TunNetworkConfig.IPV4_ADDRESS to TunNetworkConfig.IPV4_PREFIX_LENGTH),
-            api28Builder.addresses
+            api28Builder.addresses,
         )
         assertEquals(listOf(TunNetworkConfig.IPV4_PORTAL), api28Builder.dnsServers)
         assertTrue(api28Builder.allowBypassCalled)
@@ -119,7 +130,7 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settings,
             sdkInt = Build.VERSION_CODES.Q,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals(false, api29Builder.meteredValue)
     }
@@ -134,7 +145,7 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settings,
             sdkInt = Build.VERSION_CODES.S_V2,
-            logWarning = {}
+            logWarning = {},
         )
         assertTrue(api32Builder.stringRoutes.isEmpty())
         assertTrue(api32Builder.excludedRoutes.isEmpty())
@@ -146,7 +157,7 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settings,
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals(listOf("0.0.0.0" to 0), api33Builder.stringRoutes)
         assertTrue(api33Builder.inetRoutes.isEmpty())
@@ -164,20 +175,20 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settingsBypass,
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals(
             listOf(
                 TunNetworkConfig.IPV4_ADDRESS to TunNetworkConfig.IPV4_PREFIX_LENGTH,
-                TunNetworkConfig.IPV6_ADDRESS to TunNetworkConfig.IPV6_PREFIX_LENGTH
+                TunNetworkConfig.IPV6_ADDRESS to TunNetworkConfig.IPV6_PREFIX_LENGTH,
             ),
-            api33Builder.addresses
+            api33Builder.addresses,
         )
         assertEquals(listOf(TunNetworkConfig.IPV4_PORTAL, TunNetworkConfig.IPV6_PORTAL), api33Builder.dnsServers)
         assertEquals(listOf("0.0.0.0" to 0, "::" to 0), api33Builder.stringRoutes)
         assertEquals(
             VpnRouteCalculator.ipv4ExcludeRoutesForBypass() + VpnRouteCalculator.ipv6ExcludeRoutesForBypass(),
-            api33Builder.excludedRoutes
+            api33Builder.excludedRoutes,
         )
 
         // API 32 with IPv6 + bypassLan
@@ -187,11 +198,11 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = settingsBypass,
             sdkInt = Build.VERSION_CODES.S_V2,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals(
             VpnRouteCalculator.ipv4IncludeRoutesForLegacyBypass() + VpnRouteCalculator.ipv6IncludeRoutesForLegacyBypass(),
-            api32Builder.inetRoutes
+            api32Builder.inetRoutes,
         )
 
         // IPv6 enabled without bypassLan -> adds "::/0"
@@ -201,7 +212,7 @@ class VpnTunnelBuilderTest {
             packageName = "com.clashflux.android",
             settings = AppSettings(bypassLan = false, ipv6Enabled = true),
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = {}
+            logWarning = {},
         )
         assertEquals(listOf("0.0.0.0" to 0, "::" to 0), fullIpv6Builder.stringRoutes)
 
@@ -211,14 +222,15 @@ class VpnTunnelBuilderTest {
         VpnTunnelBuilder.configureBuilder(
             builder = failingIpv6Builder,
             packageName = "com.clashflux.android",
-            settings = AppSettings(
-                bypassLan = false,
-                ipv6Enabled = true,
-                perAppMode = PerAppMode.BYPASS_SELECTED,
-                perAppPackages = setOf("com.example.bypass")
-            ),
+            settings =
+                AppSettings(
+                    bypassLan = false,
+                    ipv6Enabled = true,
+                    perAppMode = PerAppMode.BYPASS_SELECTED,
+                    perAppPackages = setOf("com.example.bypass"),
+                ),
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = { warnings.add(it) }
+            logWarning = { warnings.add(it) },
         )
         assertEquals(1, warnings.size)
         assertEquals(listOf("0.0.0.0" to 0), failingIpv6Builder.stringRoutes)
@@ -230,18 +242,20 @@ class VpnTunnelBuilderTest {
     @Test
     fun `configureBuilder applies blacklist and whitelist per-app rules and isolates per-package failures`() {
         // Blacklist mode with one invalid package throwing
-        val blacklistBuilder = FakeVpnBuilderAdapter(
-            failingDisallowedPackages = setOf("com.missing.app")
-        )
+        val blacklistBuilder =
+            FakeVpnBuilderAdapter(
+                failingDisallowedPackages = setOf("com.missing.app"),
+            )
         VpnTunnelBuilder.configureBuilder(
             builder = blacklistBuilder,
             packageName = "com.clashflux.android",
-            settings = AppSettings(
-                perAppMode = PerAppMode.BYPASS_SELECTED,
-                perAppPackages = setOf("com.missing.app", "com.valid.bypass")
-            ),
+            settings =
+                AppSettings(
+                    perAppMode = PerAppMode.BYPASS_SELECTED,
+                    perAppPackages = setOf("com.missing.app", "com.valid.bypass"),
+                ),
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = {}
+            logWarning = {},
         )
         assertTrue(blacklistBuilder.allowedApps.isEmpty())
         assertTrue(blacklistBuilder.disallowedApps.contains("com.clashflux.android"))
@@ -249,18 +263,20 @@ class VpnTunnelBuilderTest {
         assertFalse(blacklistBuilder.disallowedApps.contains("com.missing.app"))
 
         // Whitelist mode with one invalid package throwing (and self package excluded)
-        val whitelistBuilder = FakeVpnBuilderAdapter(
-            failingAllowedPackages = setOf("com.missing.allowed")
-        )
+        val whitelistBuilder =
+            FakeVpnBuilderAdapter(
+                failingAllowedPackages = setOf("com.missing.allowed"),
+            )
         VpnTunnelBuilder.configureBuilder(
             builder = whitelistBuilder,
             packageName = "com.clashflux.android",
-            settings = AppSettings(
-                perAppMode = PerAppMode.PROXY_SELECTED,
-                perAppPackages = setOf("com.clashflux.android", "com.missing.allowed", "com.valid.proxy")
-            ),
+            settings =
+                AppSettings(
+                    perAppMode = PerAppMode.PROXY_SELECTED,
+                    perAppPackages = setOf("com.clashflux.android", "com.missing.allowed", "com.valid.proxy"),
+                ),
             sdkInt = Build.VERSION_CODES.TIRAMISU,
-            logWarning = {}
+            logWarning = {},
         )
         assertTrue(whitelistBuilder.disallowedApps.isEmpty())
         assertEquals(listOf("com.valid.proxy"), whitelistBuilder.allowedApps)

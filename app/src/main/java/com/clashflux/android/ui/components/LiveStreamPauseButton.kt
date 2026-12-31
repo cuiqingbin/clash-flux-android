@@ -30,30 +30,30 @@ fun LiveStreamPauseButton(
     resumeContentDescription: String,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 20.dp
+    iconSize: Dp = 20.dp,
 ) {
     val actionLabel = if (isPaused) resumeContentDescription else pauseContentDescription
     val stateText = if (isPaused) "已暂停" else "实时刷新中"
     val tint = if (isPaused) ClashFluxTheme.colors.warning else MaterialTheme.colorScheme.primary
 
     AccessibleTouchTargetBox(
-        modifier = modifier
-            .clip(CircleShape)
-            .semantics(mergeDescendants = true) {
-                contentDescription = actionLabel
-                stateDescription = stateText
-            }
-            .clickable(
-                role = Role.Button,
-                onClickLabel = actionLabel,
-                onClick = onToggle
-            )
+        modifier =
+            modifier
+                .clip(CircleShape)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = actionLabel
+                    stateDescription = stateText
+                }.clickable(
+                    role = Role.Button,
+                    onClickLabel = actionLabel,
+                    onClick = onToggle,
+                ),
     ) {
         Icon(
             painter = painterResource(if (isPaused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier.size(iconSize),
         )
     }
 }

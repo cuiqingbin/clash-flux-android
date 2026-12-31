@@ -9,34 +9,39 @@ import java.util.Locale
  * 负责 `proxy-providers` / `rule-providers` 安全净化、沙箱路径生成以及 SSRF 公网 HTTPS 地址校验。
  */
 internal object ProviderSecuritySanitizer {
-
     internal const val DEFAULT_SAFE_PROXY_GROUP_URL = "https://cp.cloudflare.com/generate_204"
 
-    private val healthCheckGroupTypes = setOf(
-        "url-test",
-        "fallback",
-        "load-balance"
-    )
+    private val healthCheckGroupTypes =
+        setOf(
+            "url-test",
+            "fallback",
+            "load-balance",
+        )
 
     internal data class ProxyGroupsSanitizeResult(
         val groups: List<Any>,
-        val modified: Boolean
+        val modified: Boolean,
     )
 
-    private val blockedHostNames = setOf(
-        "localhost",
-        "ip6-localhost",
-        "ip6-loopback"
-    )
+    private val blockedHostNames =
+        setOf(
+            "localhost",
+            "ip6-localhost",
+            "ip6-loopback",
+        )
 
-    private val blockedHostSuffixes = listOf(
-        ".localhost",
-        ".local",
-        ".internal",
-        ".home.arpa"
-    )
+    private val blockedHostSuffixes =
+        listOf(
+            ".localhost",
+            ".local",
+            ".internal",
+            ".home.arpa",
+        )
 
-    fun sanitizeProvidersMap(sectionKey: String, raw: Any?): Map<String, Any>? {
+    fun sanitizeProvidersMap(
+        sectionKey: String,
+        raw: Any?,
+    ): Map<String, Any>? {
         val map = raw as? Map<*, *> ?: return null
         val sanitized = linkedMapOf<String, Any>()
         for ((nameObj, entryObj) in map) {
@@ -47,7 +52,12 @@ internal object ProviderSecuritySanitizer {
             if (typeKeys.isEmpty()) continue
             var allTypesHttp = true
             for (typeKey in typeKeys) {
-                val rawType = entryMap.remove(typeKey)?.toString()?.trim()?.lowercase(Locale.ROOT)
+                val rawType =
+                    entryMap
+                        .remove(typeKey)
+                        ?.toString()
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
                 if (rawType != "http") {
                     allTypesHttp = false
                 }
@@ -131,8 +141,7 @@ internal object ProviderSecuritySanitizer {
         }
     }
 
-    fun sanitizeProxyGroupsList(raw: Any?): List<Any>? =
-        sanitizeProxyGroupsListWithStatus(raw)?.groups
+    fun sanitizeProxyGroupsList(raw: Any?): List<Any>? = sanitizeProxyGroupsListWithStatus(raw)?.groups
 
     internal fun sanitizeProxyGroupsListWithStatus(raw: Any?): ProxyGroupsSanitizeResult? {
         val list = raw as? List<*> ?: return null
@@ -147,9 +156,13 @@ internal object ProviderSecuritySanitizer {
             val entryMap = YamlDocumentCodec.normalizeYamlMap(item)?.toMutableMap() ?: continue
             val urlKeys = entryMap.keys.filter { it.equals("url", ignoreCase = true) }
             if (urlKeys.isNotEmpty()) {
-                val groupType = entryMap.entries
-                    .lastOrNull { it.key.equals("type", ignoreCase = true) }
-                    ?.value?.toString()?.trim()?.lowercase(Locale.ROOT)
+                val groupType =
+                    entryMap.entries
+                        .lastOrNull { it.key.equals("type", ignoreCase = true) }
+                        ?.value
+                        ?.toString()
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
 
                 var allUrlsSafe = true
                 var canonicalUrl: String? = null
@@ -181,14 +194,20 @@ internal object ProviderSecuritySanitizer {
         return ProxyGroupsSanitizeResult(groups = sanitized, modified = modified)
     }
 
-    fun buildSafeProviderPath(sectionKey: String, providerName: String): String {
-        val safeBase = providerName
-            .replace(Regex("[^A-Za-z0-9_-]"), "_")
-            .trim('_')
-            .take(32)
-            .ifEmpty { "provider" }
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("$sectionKey:$providerName".toByteArray(Charsets.UTF_8))
+    fun buildSafeProviderPath(
+        sectionKey: String,
+        providerName: String,
+    ): String {
+        val safeBase =
+            providerName
+                .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                .trim('_')
+                .take(32)
+                .ifEmpty { "provider" }
+        val digest =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest("$sectionKey:$providerName".toByteArray(Charsets.UTF_8))
         val shortHash = digest.take(4).joinToString("") { "%02x".format(it) }
         return "./providers/$safeBase-$shortHash.yaml"
     }
@@ -196,11 +215,12 @@ internal object ProviderSecuritySanitizer {
     fun isSafeProviderHttpsUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty() || trimmed.any { it <= ' ' }) return false
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            return false
-        }
+        val uri =
+            try {
+                URI(trimmed)
+            } catch (_: Exception) {
+                return false
+            }
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         if (uri.userInfo != null) return false
 
@@ -215,11 +235,12 @@ internal object ProviderSecuritySanitizer {
             return false
         }
 
-        val unbracketed = if (normalized.startsWith("[") && normalized.endsWith("]")) {
-            normalized.substring(1, normalized.length - 1)
-        } else {
-            normalized
-        }
+        val unbracketed =
+            if (normalized.startsWith("[") && normalized.endsWith("]")) {
+                normalized.substring(1, normalized.length - 1)
+            } else {
+                normalized
+            }
         if (unbracketed.isEmpty()) return false
 
         // 拒绝非标准数字/八进制/十六进制 IPv4 混淆地址（如 2130706433、0x7f000001、127.1、0177.0.0.1）
@@ -228,11 +249,12 @@ internal object ProviderSecuritySanitizer {
         }
 
         if (isIpv4Literal(unbracketed) || isIpv6Literal(unbracketed)) {
-            val addr = try {
-                InetAddress.getByName(unbracketed)
-            } catch (_: Exception) {
-                return false
-            }
+            val addr =
+                try {
+                    InetAddress.getByName(unbracketed)
+                } catch (_: Exception) {
+                    return false
+                }
             return NetworkClients.isPublicAddress(addr)
         }
 
@@ -255,20 +277,19 @@ internal object ProviderSecuritySanitizer {
         }
     }
 
-    private fun isIpv6Literal(host: String): Boolean {
-        return host.contains(':') && host.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
-    }
+    private fun isIpv6Literal(host: String): Boolean = host.contains(':') && host.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
 
     private fun isSuspiciousNumericHost(host: String): Boolean {
         if (host.contains(':')) return false
         val parts = host.split('.')
         if (parts.isEmpty()) return true
-        val allNumericLike = parts.all { part ->
-            part.isNotEmpty() && (
-                part.all { it in '0'..'9' } ||
-                    (part.startsWith("0x") && part.length > 2 && part.drop(2).all { it in '0'..'9' || it in 'a'..'f' })
+        val allNumericLike =
+            parts.all { part ->
+                part.isNotEmpty() && (
+                    part.all { it in '0'..'9' } ||
+                        (part.startsWith("0x") && part.length > 2 && part.drop(2).all { it in '0'..'9' || it in 'a'..'f' })
                 )
-        }
+            }
         if (!allNumericLike) return false
         // 仅允许无前导零的标准 4 段十进制 IPv4
         return !isIpv4Literal(host)

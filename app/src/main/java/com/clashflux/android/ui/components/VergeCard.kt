@@ -28,23 +28,24 @@ fun VergeCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     onClick: (() -> Unit)? = null,
     role: Role = Role.Button,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val cardModifier = if (onClick != null) {
-        modifier
-            .clip(shape)
-            .clickable(role = role, onClick = onClick)
-    } else {
-        modifier
-    }
+    val cardModifier =
+        if (onClick != null) {
+            modifier
+                .clip(shape)
+                .clickable(role = role, onClick = onClick)
+        } else {
+            modifier
+        }
 
     Card(
         modifier = cardModifier,
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(modifier = Modifier.padding(contentPadding)) {
             content()

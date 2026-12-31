@@ -9,7 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsValidationTest {
-
     @Test
     fun `validateProxyPortsInput accepts valid distinct ports within 1024 to 65535`() {
         val result = validateProxyPortsInput("7892", "7890", "7891")

@@ -5,17 +5,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VergeWaveSpeedChartMathTest {
-
     @Test
     fun calculatePeakSpeedBytes_handlesEmptySingleAndMultiPointHistories() {
         assertEquals(0L, calculatePeakSpeedBytes(emptyList()))
         assertEquals(1_024L, calculatePeakSpeedBytes(listOf(TrafficStats(up = 256L, down = 1_024L))))
 
-        val history = listOf(
-            TrafficStats(up = 10_000L, down = 20_000L),
-            TrafficStats(up = 85_000L, down = 40_000L),
-            TrafficStats(up = 15_000L, down = 60_000L)
-        )
+        val history =
+            listOf(
+                TrafficStats(up = 10_000L, down = 20_000L),
+                TrafficStats(up = 85_000L, down = 40_000L),
+                TrafficStats(up = 15_000L, down = 60_000L),
+            )
         assertEquals(85_000L, calculatePeakSpeedBytes(history))
     }
 

@@ -19,143 +19,150 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsCoordinatorTest {
+    @Test
+    fun `setBypassLan reloads active config syncs selectors and shows vpn reconnect toast when running`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(bypassLan = false))
+            val toasts = mutableListOf<String>()
+            val loadedPaths = mutableListOf<String>()
+            var syncSelectorsCalls = 0
+            var vpnRunning = false
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    isVpnRunning = { vpnRunning },
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onLoadCoreConfig = { path ->
+                        loadedPaths.add(path)
+                        true
+                    },
+                    onSyncSelectors = { syncSelectorsCalls++ },
+                )
+
+            // VPN stopped -> reloads config & syncs selectors, no reconnect toast
+            coordinator.setBypassLan(true)
+            runCurrent()
+            assertTrue(store.getSnapshot().bypassLan)
+            assertEquals(listOf("/fake/active.yaml"), loadedPaths)
+            assertEquals(1, syncSelectorsCalls)
+            assertTrue(toasts.isEmpty())
+
+            // VPN running -> reloads config, syncs selectors, and shows reconnect toast
+            vpnRunning = true
+            coordinator.setBypassLan(false)
+            runCurrent()
+            assertFalse(store.getSnapshot().bypassLan)
+            assertEquals(2, loadedPaths.size)
+            assertEquals(2, syncSelectorsCalls)
+            assertEquals(listOf("绕过局域网规则已更新，重连 VPN 后更新系统路由"), toasts)
+        }
 
     @Test
-    fun `setBypassLan reloads active config syncs selectors and shows vpn reconnect toast when running`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = TestSettingsStore(AppSettings(bypassLan = false))
-        val toasts = mutableListOf<String>()
-        val loadedPaths = mutableListOf<String>()
-        var syncSelectorsCalls = 0
-        var vpnRunning = false
+    fun `setBypassLan rolls back setting and skips selector sync when core reload fails`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(bypassLan = true))
+            val toasts = mutableListOf<String>()
+            var syncSelectorsCalls = 0
 
-        val coordinator = buildCoordinator(
-            scope = backgroundScope,
-            dispatcher = dispatcher,
-            store = store,
-            toasts = toasts,
-            isVpnRunning = { vpnRunning },
-            activeProfilePath = { "/fake/active.yaml" },
-            fileExists = { true },
-            onLoadCoreConfig = { path ->
-                loadedPaths.add(path)
-                true
-            },
-            onSyncSelectors = { syncSelectorsCalls++ }
-        )
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    isVpnRunning = { true },
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onLoadCoreConfig = { false },
+                    onSyncSelectors = { syncSelectorsCalls++ },
+                )
 
-        // VPN stopped -> reloads config & syncs selectors, no reconnect toast
-        coordinator.setBypassLan(true)
-        runCurrent()
-        assertTrue(store.getSnapshot().bypassLan)
-        assertEquals(listOf("/fake/active.yaml"), loadedPaths)
-        assertEquals(1, syncSelectorsCalls)
-        assertTrue(toasts.isEmpty())
+            coordinator.setBypassLan(false)
+            runCurrent()
 
-        // VPN running -> reloads config, syncs selectors, and shows reconnect toast
-        vpnRunning = true
-        coordinator.setBypassLan(false)
-        runCurrent()
-        assertFalse(store.getSnapshot().bypassLan)
-        assertEquals(2, loadedPaths.size)
-        assertEquals(2, syncSelectorsCalls)
-        assertEquals(listOf("绕过局域网规则已更新，重连 VPN 后更新系统路由"), toasts)
-    }
+            assertTrue("bypassLan must roll back to previous value on reload failure", store.getSnapshot().bypassLan)
+            assertEquals(0, syncSelectorsCalls)
+            assertEquals(listOf("规则重载失败，已恢复原设置，请检查当前配置"), toasts)
+        }
 
     @Test
-    fun `setBypassLan rolls back setting and skips selector sync when core reload fails`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = TestSettingsStore(AppSettings(bypassLan = true))
-        val toasts = mutableListOf<String>()
-        var syncSelectorsCalls = 0
+    fun `setLogLevel normalizes value and rolls back on apply failure`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(logLevel = "info"))
+            val toasts = mutableListOf<String>()
+            var applySucceeds = true
 
-        val coordinator = buildCoordinator(
-            scope = backgroundScope,
-            dispatcher = dispatcher,
-            store = store,
-            toasts = toasts,
-            isVpnRunning = { true },
-            activeProfilePath = { "/fake/active.yaml" },
-            fileExists = { true },
-            onLoadCoreConfig = { false },
-            onSyncSelectors = { syncSelectorsCalls++ }
-        )
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = { applySucceeds },
+                    onLoadCoreConfig = { applySucceeds },
+                )
 
-        coordinator.setBypassLan(false)
-        runCurrent()
+            coordinator.setLogLevel("DEBUG")
+            runCurrent()
+            assertEquals("debug", store.getSnapshot().logLevel)
+            assertTrue(toasts.isEmpty())
 
-        assertTrue("bypassLan must roll back to previous value on reload failure", store.getSnapshot().bypassLan)
-        assertEquals(0, syncSelectorsCalls)
-        assertEquals(listOf("规则重载失败，已恢复原设置，请检查当前配置"), toasts)
-    }
-
-    @Test
-    fun `setLogLevel normalizes value and rolls back on apply failure`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = TestSettingsStore(AppSettings(logLevel = "info"))
-        val toasts = mutableListOf<String>()
-        var applySucceeds = true
-
-        val coordinator = buildCoordinator(
-            scope = backgroundScope,
-            dispatcher = dispatcher,
-            store = store,
-            toasts = toasts,
-            activeProfilePath = { "/fake/active.yaml" },
-            fileExists = { true },
-            onApplySettings = { applySucceeds },
-            onLoadCoreConfig = { applySucceeds }
-        )
-
-        coordinator.setLogLevel("DEBUG")
-        runCurrent()
-        assertEquals("debug", store.getSnapshot().logLevel)
-        assertTrue(toasts.isEmpty())
-
-        applySucceeds = false
-        coordinator.setLogLevel("warning")
-        runCurrent()
-        assertEquals("debug", store.getSnapshot().logLevel)
-        assertEquals(listOf("日志级别设置应用失败，已恢复原设置"), toasts)
-    }
+            applySucceeds = false
+            coordinator.setLogLevel("warning")
+            runCurrent()
+            assertEquals("debug", store.getSnapshot().logLevel)
+            assertEquals(listOf("日志级别设置应用失败，已恢复原设置"), toasts)
+        }
 
     @Test
-    fun `persistence setters write all preference fields to settings store`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = TestSettingsStore(AppSettings())
-        val coordinator = buildCoordinator(
-            scope = backgroundScope,
-            dispatcher = dispatcher,
-            store = store,
-            toasts = mutableListOf()
-        )
+    fun `persistence setters write all preference fields to settings store`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings())
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = mutableListOf(),
+                )
 
-        coordinator.setStartOnBoot(true)
-        coordinator.setAutoUpdateProfiles(true)
-        coordinator.setPerAppMode(PerAppMode.PROXY_SELECTED)
-        coordinator.togglePerAppPackage("com.example.one")
-        coordinator.togglePerAppPackage("com.example.two")
-        coordinator.togglePerAppPackage("com.example.one") // toggle off
-        runCurrent()
+            coordinator.setStartOnBoot(true)
+            coordinator.setAutoUpdateProfiles(true)
+            coordinator.setPerAppMode(PerAppMode.PROXY_SELECTED)
+            coordinator.togglePerAppPackage("com.example.one")
+            coordinator.togglePerAppPackage("com.example.two")
+            coordinator.togglePerAppPackage("com.example.one") // toggle off
+            runCurrent()
 
-        var snap = store.getSnapshot()
-        assertTrue(snap.startOnBoot)
-        assertTrue(snap.autoUpdateProfiles)
-        assertEquals(PerAppMode.PROXY_SELECTED, snap.perAppMode)
-        assertEquals(setOf("com.example.two"), snap.perAppPackages)
+            var snap = store.getSnapshot()
+            assertTrue(snap.startOnBoot)
+            assertTrue(snap.autoUpdateProfiles)
+            assertEquals(PerAppMode.PROXY_SELECTED, snap.perAppMode)
+            assertEquals(setOf("com.example.two"), snap.perAppPackages)
 
-        coordinator.setPerAppPackages(setOf("com.example.a", "com.example.b"))
-        coordinator.setHideSystemApps(false)
-        coordinator.setThemeMode(ThemeMode.DARK)
-        coordinator.setDynamicColor(false)
-        runCurrent()
+            coordinator.setPerAppPackages(setOf("com.example.a", "com.example.b"))
+            coordinator.setHideSystemApps(false)
+            coordinator.setThemeMode(ThemeMode.DARK)
+            coordinator.setDynamicColor(false)
+            runCurrent()
 
-        snap = store.getSnapshot()
-        assertEquals(setOf("com.example.a", "com.example.b"), snap.perAppPackages)
-        assertFalse(snap.hideSystemApps)
-        assertEquals(ThemeMode.DARK, snap.themeMode)
-        assertFalse(snap.dynamicColor)
-    }
+            snap = store.getSnapshot()
+            assertEquals(setOf("com.example.a", "com.example.b"), snap.perAppPackages)
+            assertFalse(snap.hideSystemApps)
+            assertEquals(ThemeMode.DARK, snap.themeMode)
+            assertFalse(snap.dynamicColor)
+        }
 
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
@@ -167,19 +174,27 @@ class SettingsCoordinatorTest {
         fileExists: (String) -> Boolean = { false },
         onApplySettings: suspend (AppSettings) -> Boolean = { true },
         onLoadCoreConfig: suspend (String) -> Boolean = { true },
-        onSyncSelectors: suspend () -> Unit = {}
+        onSyncSelectors: suspend () -> Unit = {},
     ): SettingsCoordinator {
-        val coreEnv = object : CoreControlEnvironment {
-            override suspend fun initCore() = Unit
-            override suspend fun loadCoreConfig(path: String): Boolean = onLoadCoreConfig(path)
-            override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = onApplySettings(settings)
-            override suspend fun updateGeoDatabase(): Boolean = true
-        }
-        val feedbackEnv = object : UiFeedbackEnvironment {
-            override suspend fun showToast(message: String, long: Boolean) {
-                toasts.add(message)
+        val coreEnv =
+            object : CoreControlEnvironment {
+                override suspend fun initCore() = Unit
+
+                override suspend fun loadCoreConfig(path: String): Boolean = onLoadCoreConfig(path)
+
+                override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = onApplySettings(settings)
+
+                override suspend fun updateGeoDatabase(): Boolean = true
             }
-        }
+        val feedbackEnv =
+            object : UiFeedbackEnvironment {
+                override suspend fun showToast(
+                    message: String,
+                    long: Boolean,
+                ) {
+                    toasts.add(message)
+                }
+            }
         return SettingsCoordinator(
             scope = scope,
             ioDispatcher = dispatcher,
@@ -190,36 +205,82 @@ class SettingsCoordinatorTest {
             activeProfilePath = activeProfilePath,
             fileExists = fileExists,
             onSyncSelectors = onSyncSelectors,
-            onCloseAllConnections = {}
+            onCloseAllConnections = {},
         )
     }
 
-    private class TestSettingsStore(initial: AppSettings) : SettingsStore {
+    private class TestSettingsStore(
+        initial: AppSettings,
+    ) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
+
         override suspend fun getSnapshot(): AppSettings = flow.value
-        override suspend fun setAllowLan(enabled: Boolean) { flow.update { it.copy(allowLan = enabled) } }
-        override suspend fun setIpv6Enabled(enabled: Boolean) { flow.update { it.copy(ipv6Enabled = enabled) } }
-        override suspend fun setStartOnBoot(enabled: Boolean) { flow.update { it.copy(startOnBoot = enabled) } }
-        override suspend fun setBypassLan(enabled: Boolean) { flow.update { it.copy(bypassLan = enabled) } }
-        override suspend fun setLogLevel(level: String) { flow.update { it.copy(logLevel = level) } }
-        override suspend fun setProxyMode(mode: ProxyMode) { flow.update { it.copy(proxyMode = mode) } }
-        override suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int) {
+
+        override suspend fun setAllowLan(enabled: Boolean) {
+            flow.update { it.copy(allowLan = enabled) }
+        }
+
+        override suspend fun setIpv6Enabled(enabled: Boolean) {
+            flow.update { it.copy(ipv6Enabled = enabled) }
+        }
+
+        override suspend fun setStartOnBoot(enabled: Boolean) {
+            flow.update { it.copy(startOnBoot = enabled) }
+        }
+
+        override suspend fun setBypassLan(enabled: Boolean) {
+            flow.update { it.copy(bypassLan = enabled) }
+        }
+
+        override suspend fun setLogLevel(level: String) {
+            flow.update { it.copy(logLevel = level) }
+        }
+
+        override suspend fun setProxyMode(mode: ProxyMode) {
+            flow.update { it.copy(proxyMode = mode) }
+        }
+
+        override suspend fun setProxyPorts(
+            mixedPort: Int,
+            httpPort: Int,
+            socksPort: Int,
+        ) {
             flow.update { it.copy(mixedPort = mixedPort, httpPort = httpPort, socksPort = socksPort) }
         }
-        override suspend fun setAutoUpdateProfiles(enabled: Boolean) { flow.update { it.copy(autoUpdateProfiles = enabled) } }
-        override suspend fun setPerAppMode(mode: PerAppMode) { flow.update { it.copy(perAppMode = mode) } }
+
+        override suspend fun setAutoUpdateProfiles(enabled: Boolean) {
+            flow.update { it.copy(autoUpdateProfiles = enabled) }
+        }
+
+        override suspend fun setPerAppMode(mode: PerAppMode) {
+            flow.update { it.copy(perAppMode = mode) }
+        }
+
         override suspend fun togglePerAppPackage(packageName: String) {
             flow.update { cur ->
-                val next = cur.perAppPackages.toMutableSet().apply {
-                    if (!add(packageName)) remove(packageName)
-                }
+                val next =
+                    cur.perAppPackages.toMutableSet().apply {
+                        if (!add(packageName)) remove(packageName)
+                    }
                 cur.copy(perAppPackages = next)
             }
         }
-        override suspend fun setPerAppPackages(packages: Set<String>) { flow.update { it.copy(perAppPackages = packages) } }
-        override suspend fun setHideSystemApps(hide: Boolean) { flow.update { it.copy(hideSystemApps = hide) } }
-        override suspend fun setThemeMode(mode: ThemeMode) { flow.update { it.copy(themeMode = mode) } }
-        override suspend fun setDynamicColor(enabled: Boolean) { flow.update { it.copy(dynamicColor = enabled) } }
+
+        override suspend fun setPerAppPackages(packages: Set<String>) {
+            flow.update { it.copy(perAppPackages = packages) }
+        }
+
+        override suspend fun setHideSystemApps(hide: Boolean) {
+            flow.update { it.copy(hideSystemApps = hide) }
+        }
+
+        override suspend fun setThemeMode(mode: ThemeMode) {
+            flow.update { it.copy(themeMode = mode) }
+        }
+
+        override suspend fun setDynamicColor(enabled: Boolean) {
+            flow.update { it.copy(dynamicColor = enabled) }
+        }
     }
 }

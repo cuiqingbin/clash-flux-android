@@ -4,23 +4,25 @@ package com.clashflux.android.core
  * 负责移动端默认 DNS / Sniffer 配置模板生成、历史版本 DNS/Sniffer 迁移判断与 `dns.listen` 剥离。
  */
 internal object MobileDnsSnifferMigrator {
+    private val legacyDomesticOnlyDnsServers =
+        setOf(
+            "https://dns.alidns.com/dns-query",
+            "https://doh.pub/dns-query",
+            "223.5.5.5",
+            "119.29.29.29",
+        )
 
-    private val legacyDomesticOnlyDnsServers = setOf(
-        "https://dns.alidns.com/dns-query",
-        "https://doh.pub/dns-query",
-        "223.5.5.5",
-        "119.29.29.29"
-    )
+    private val legacyDirectTaggedDomesticDnsServers =
+        setOf(
+            "https://dns.alidns.com/dns-query#direct",
+            "https://doh.pub/dns-query#direct",
+        )
 
-    private val legacyDirectTaggedDomesticDnsServers = setOf(
-        "https://dns.alidns.com/dns-query#direct",
-        "https://doh.pub/dns-query#direct"
-    )
-
-    private val defaultForeignDohServers = setOf(
-        "https://1.1.1.1/dns-query",
-        "https://8.8.8.8/dns-query"
-    )
+    private val defaultForeignDohServers =
+        setOf(
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query",
+        )
 
     /**
      * 面向 Mihomo 移动端的分流 DNS 默认模板：
@@ -29,7 +31,8 @@ internal object MobileDnsSnifferMigrator {
      * - `nameserver-policy` 其余 `geosite:cn,private` 走国内 DoH（`#DIRECT`）；
      * - `nameserver` 使用纯 IP 海外 DoH 并配合 `respect-rules: true`。
      */
-    fun buildDefaultMobileDnsSection(): String = """
+    fun buildDefaultMobileDnsSection(): String =
+        """
         dns:
           enable: true
           ipv6: false
@@ -68,9 +71,10 @@ internal object MobileDnsSnifferMigrator {
           nameserver:
             - https://1.1.1.1/dns-query
             - https://8.8.8.8/dns-query
-    """.trimIndent()
+        """.trimIndent()
 
-    fun buildDefaultMobileSnifferSection(): String = """
+    fun buildDefaultMobileSnifferSection(): String =
+        """
         sniffer:
           enable: true
           force-dns-mapping: true
@@ -93,7 +97,7 @@ internal object MobileDnsSnifferMigrator {
             - "+.tencent.com"
             - "+.wechat.com"
             - "+.weixin.qq.com"
-    """.trimIndent()
+        """.trimIndent()
 
     fun stripDnsListen(dnsMap: Map<*, *>): Map<String, Any> {
         val out = linkedMapOf<String, Any>()

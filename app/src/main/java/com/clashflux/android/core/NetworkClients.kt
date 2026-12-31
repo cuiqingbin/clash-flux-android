@@ -1,5 +1,11 @@
 package com.clashflux.android.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -9,29 +15,24 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Dns
-import okhttp3.Interceptor
-import okhttp3.OkHttpClient
 
 /**
  * Shared OkHttp base instance and underlying-network-aware TCP probe utilities.
  */
 object NetworkClients {
-
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
     /**
      * Application-wide base client sharing one connection pool and dispatcher across repositories,
      * controller calls, and network probes. Derive call-specific clients with `newBuilder()`.
      */
-    val baseClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followSslRedirects(false)
-        .build()
+    val baseClient: OkHttpClient =
+        OkHttpClient
+            .Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followSslRedirects(false)
+            .build()
 
     /**
      * 仅当 [address] 为可全局路由的公网 IP 地址时返回 true。
@@ -60,7 +61,12 @@ object NetworkClients {
         }
     }
 
-    private fun isPublicIpv4(b0Raw: Byte, b1Raw: Byte, b2Raw: Byte, b3Raw: Byte): Boolean {
+    private fun isPublicIpv4(
+        b0Raw: Byte,
+        b1Raw: Byte,
+        b2Raw: Byte,
+        b3Raw: Byte,
+    ): Boolean {
         val b0 = b0Raw.toInt() and 0xFF
         val b1 = b1Raw.toInt() and 0xFF
         val b2 = b2Raw.toInt() and 0xFF
@@ -114,19 +120,21 @@ object NetworkClients {
         if (b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8) return false
 
         // IPv4 映射 IPv6 ::ffff:0:0/96
-        val isIpv4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
-            (bytes[10].toInt() and 0xFF) == 0xFF &&
-            (bytes[11].toInt() and 0xFF) == 0xFF
+        val isIpv4Mapped =
+            (0..9).all { bytes[it].toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF &&
+                (bytes[11].toInt() and 0xFF) == 0xFF
         if (isIpv4Mapped) {
             return isPublicIpv4(bytes[12], bytes[13], bytes[14], bytes[15])
         }
 
         // SIIT IPv4 转换地址 ::ffff:0:0:0/96 (RFC 2765)
-        val isIpv4Translated = (0..7).all { bytes[it].toInt() == 0 } &&
-            (bytes[8].toInt() and 0xFF) == 0xFF &&
-            (bytes[9].toInt() and 0xFF) == 0xFF &&
-            bytes[10].toInt() == 0 &&
-            bytes[11].toInt() == 0
+        val isIpv4Translated =
+            (0..7).all { bytes[it].toInt() == 0 } &&
+                (bytes[8].toInt() and 0xFF) == 0xFF &&
+                (bytes[9].toInt() and 0xFF) == 0xFF &&
+                bytes[10].toInt() == 0 &&
+                bytes[11].toInt() == 0
         if (isIpv4Translated) {
             return false
         }
@@ -155,32 +163,34 @@ object NetworkClients {
      * OkHttp [Dns] implementation that validates every resolved address with [isPublicAddress],
      * blocking loopback, LAN, link-local, CGNAT, and dual-stack private records before socket connect.
      */
-    fun publicOnlyDns(delegate: Dns = Dns.SYSTEM): Dns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> {
-            val addresses = delegate.lookup(hostname)
-            if (addresses.isEmpty()) {
-                throw UnknownHostException("无法解析订阅主机地址: $hostname")
+    fun publicOnlyDns(delegate: Dns = Dns.SYSTEM): Dns =
+        object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val addresses = delegate.lookup(hostname)
+                if (addresses.isEmpty()) {
+                    throw UnknownHostException("无法解析订阅主机地址: $hostname")
+                }
+                val blocked = addresses.firstOrNull { !isPublicAddress(it) }
+                if (blocked != null) {
+                    throw UnknownHostException("已拦截非公网订阅地址: $hostname")
+                }
+                return addresses
             }
-            val blocked = addresses.firstOrNull { !isPublicAddress(it) }
-            if (blocked != null) {
-                throw UnknownHostException("已拦截非公网订阅地址: $hostname")
-            }
-            return addresses
         }
-    }
 
     /**
      * OkHttp [Interceptor] that blocks direct requests targeting non-public IP literals,
      * covering the case where OkHttp's RouteSelector bypasses [Dns.lookup] for IP literals.
      */
-    fun publicOnlyHostInterceptor(): Interceptor = Interceptor { chain ->
-        val host = chain.request().url.host
-        val literal = parseIpLiteralOrNull(host)
-        if (literal != null && !isPublicAddress(literal)) {
-            throw UnknownHostException("已拦截非公网订阅地址: $host")
+    fun publicOnlyHostInterceptor(): Interceptor =
+        Interceptor { chain ->
+            val host = chain.request().url.host
+            val literal = parseIpLiteralOrNull(host)
+            if (literal != null && !isPublicAddress(literal)) {
+                throw UnknownHostException("已拦截非公网订阅地址: $host")
+            }
+            chain.proceed(chain.request())
         }
-        chain.proceed(chain.request())
-    }
 
     /**
      * Resolves [host] via [resolver] and opens/connects a socket from [socketFactory] within a
@@ -193,7 +203,7 @@ object NetworkClients {
         nowMs: () -> Long = { System.currentTimeMillis() },
         resolver: (String) -> InetAddress = { InetAddress.getByName(it) },
         socketFactory: () -> Socket = { Socket() },
-        executor: ExecutorService = baseClient.dispatcher.executorService
+        executor: ExecutorService = baseClient.dispatcher.executorService,
     ): Int {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty() || port !in 1..65535 || timeoutMs <= 0) return -1
@@ -202,37 +212,38 @@ object NetworkClients {
         return try {
             withTimeoutOrNull(timeoutMs.toLong()) {
                 suspendCancellableCoroutine { cont ->
-                    val future = executor.submit {
-                        try {
-                            val start = nowMs()
-                            val resolved = resolver(cleanHost)
-                            if (!cont.isActive) return@submit
+                    val future =
+                        executor.submit {
+                            try {
+                                val start = nowMs()
+                                val resolved = resolver(cleanHost)
+                                if (!cont.isActive) return@submit
 
-                            val elapsedAfterDns = (nowMs() - start).coerceAtLeast(0L)
-                            val remainingMs = (timeoutMs - elapsedAfterDns).toInt()
-                            if (remainingMs <= 0) {
-                                cont.resume(-1)
-                                return@submit
-                            }
+                                val elapsedAfterDns = (nowMs() - start).coerceAtLeast(0L)
+                                val remainingMs = (timeoutMs - elapsedAfterDns).toInt()
+                                if (remainingMs <= 0) {
+                                    cont.resume(-1)
+                                    return@submit
+                                }
 
-                            val socket = socketFactory()
-                            activeSocket.set(socket)
-                            if (!cont.isActive) {
-                                runCatching { socket.close() }
-                                return@submit
-                            }
+                                val socket = socketFactory()
+                                activeSocket.set(socket)
+                                if (!cont.isActive) {
+                                    runCatching { socket.close() }
+                                    return@submit
+                                }
 
-                            socket.use { s ->
-                                s.connect(InetSocketAddress(resolved, port), remainingMs)
-                                val rtt = (nowMs() - start).toInt().coerceAtLeast(1)
-                                if (cont.isActive) cont.resume(rtt)
+                                socket.use { s ->
+                                    s.connect(InetSocketAddress(resolved, port), remainingMs)
+                                    val rtt = (nowMs() - start).toInt().coerceAtLeast(1)
+                                    if (cont.isActive) cont.resume(rtt)
+                                }
+                            } catch (e: CancellationException) {
+                                if (cont.isActive) cont.resumeWithException(e)
+                            } catch (_: Exception) {
+                                if (cont.isActive) cont.resume(-1)
                             }
-                        } catch (e: CancellationException) {
-                            if (cont.isActive) cont.resumeWithException(e)
-                        } catch (_: Exception) {
-                            if (cont.isActive) cont.resume(-1)
                         }
-                    }
                     cont.invokeOnCancellation {
                         runCatching { activeSocket.getAndSet(null)?.close() }
                         future.cancel(true)

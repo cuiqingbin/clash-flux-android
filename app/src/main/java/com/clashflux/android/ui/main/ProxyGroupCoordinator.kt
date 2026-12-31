@@ -4,9 +4,6 @@ import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyGroup
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,6 +16,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 负责代理组解析、选择器同步、实时代理组状态合并以及延迟测速委派。
@@ -31,7 +31,7 @@ internal class ProxyGroupCoordinator(
     delayEnv: ProxyDelayEnvironment,
     private val feedbackEnv: UiFeedbackEnvironment,
     private val fileExists: (String) -> Boolean,
-    private val readFileText: (String) -> String
+    private val readFileText: (String) -> String,
 ) {
     private val _proxyGroups = MutableStateFlow<List<ProxyGroup>>(emptyList())
     val proxyGroups: StateFlow<List<ProxyGroup>> = _proxyGroups.asStateFlow()
@@ -42,15 +42,16 @@ internal class ProxyGroupCoordinator(
     private val groupSelectJobs = ConcurrentHashMap<String, Job>()
     private val pendingRollbackNow = ConcurrentHashMap<String, String>()
 
-    private val delayCoordinator = ProxyDelayCoordinator(
-        scope = scope,
-        ioDispatcher = ioDispatcher,
-        serviceState = serviceState,
-        delayEnv = delayEnv,
-        feedbackEnv = feedbackEnv,
-        proxyGroups = _proxyGroups,
-        nodeHostPortMap = nodeHostPortMap
-    )
+    private val delayCoordinator =
+        ProxyDelayCoordinator(
+            scope = scope,
+            ioDispatcher = ioDispatcher,
+            serviceState = serviceState,
+            delayEnv = delayEnv,
+            feedbackEnv = feedbackEnv,
+            proxyGroups = _proxyGroups,
+            nodeHostPortMap = nodeHostPortMap,
+        )
 
     fun resetForConfigChange() {
         cancelInFlightSelections()
@@ -78,7 +79,11 @@ internal class ProxyGroupCoordinator(
         pendingRollbackNow.clear()
     }
 
-    fun selectNode(groupName: String, nodeName: String, activeProfileId: String?) {
+    fun selectNode(
+        groupName: String,
+        nodeName: String,
+        activeProfileId: String?,
+    ) {
         val currentGroups = _proxyGroups.value
         val targetGroup = currentGroups.find { it.name == groupName }
         if (targetGroup != null && !YamlProxyGroupParser.isManualSelectorType(targetGroup.type)) {
@@ -98,62 +103,67 @@ internal class ProxyGroupCoordinator(
         }
         val selectorKey = YamlProxyGroupParser.scopedSelectorKey(activeProfileId, groupName)
         val primaryName = YamlProxyGroupParser.selectPrimaryGroup(_proxyGroups.value)?.name
-        val shouldSyncGlobal = groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true) ||
-            groupName == primaryName
+        val shouldSyncGlobal =
+            groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true) ||
+                groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
         val groupSeq = groupSelectSeq.computeIfAbsent(groupName) { AtomicLong(0L) }.incrementAndGet()
         val previousJob = groupSelectJobs[groupName]
-        val nextJob = scope.launch(ioDispatcher) {
-            selectMutex.withLock {
-                if (groupSeq != groupSelectSeq[groupName]?.get() || epoch != delayCoordinator.currentEpoch()) {
-                    return@withLock
-                }
-                val previousSavedChoice = proxyEnv.getSelectorChoice(selectorKey)
-                proxyEnv.putSelectorChoice(selectorKey, nodeName)
-                val nativeOk = runSuspendCatching {
-                    proxyEnv.patchNativeSelector(groupName, nodeName)
-                }.getOrDefault(false)
-                val switchedOk = if (nativeOk) {
-                    true
-                } else {
-                    runSuspendCatching {
-                        proxyEnv.selectControllerProxy(groupName, nodeName)
-                    }.getOrDefault(false)
-                }
-                if (!switchedOk) {
-                    if (groupSeq == groupSelectSeq[groupName]?.get() && epoch == delayCoordinator.currentEpoch()) {
-                        val rollbackNow = pendingRollbackNow.remove(groupName)
-                            ?: previousSavedChoice
-                            ?: previousNowSnapshot
-                        val choiceToRestore = previousSavedChoice ?: rollbackNow
-                        if (choiceToRestore != null) {
-                            withContext(NonCancellable) {
-                                proxyEnv.putSelectorChoice(selectorKey, choiceToRestore)
-                            }
+        val nextJob =
+            scope.launch(ioDispatcher) {
+                selectMutex.withLock {
+                    if (groupSeq != groupSelectSeq[groupName]?.get() || epoch != delayCoordinator.currentEpoch()) {
+                        return@withLock
+                    }
+                    val previousSavedChoice = proxyEnv.getSelectorChoice(selectorKey)
+                    proxyEnv.putSelectorChoice(selectorKey, nodeName)
+                    val nativeOk =
+                        runSuspendCatching {
+                            proxyEnv.patchNativeSelector(groupName, nodeName)
+                        }.getOrDefault(false)
+                    val switchedOk =
+                        if (nativeOk) {
+                            true
+                        } else {
+                            runSuspendCatching {
+                                proxyEnv.selectControllerProxy(groupName, nodeName)
+                            }.getOrDefault(false)
                         }
-                        if (rollbackNow != null) {
-                            _proxyGroups.update { groups ->
-                                groups.map { group ->
-                                    if (group.name == groupName) group.copy(now = rollbackNow) else group
+                    if (!switchedOk) {
+                        if (groupSeq == groupSelectSeq[groupName]?.get() && epoch == delayCoordinator.currentEpoch()) {
+                            val rollbackNow =
+                                pendingRollbackNow.remove(groupName)
+                                    ?: previousSavedChoice
+                                    ?: previousNowSnapshot
+                            val choiceToRestore = previousSavedChoice ?: rollbackNow
+                            if (choiceToRestore != null) {
+                                withContext(NonCancellable) {
+                                    proxyEnv.putSelectorChoice(selectorKey, choiceToRestore)
                                 }
                             }
+                            if (rollbackNow != null) {
+                                _proxyGroups.update { groups ->
+                                    groups.map { group ->
+                                        if (group.name == groupName) group.copy(now = rollbackNow) else group
+                                    }
+                                }
+                            }
+                            feedbackEnv.showToast("切换节点「$nodeName」失败，已恢复原节点")
                         }
-                        feedbackEnv.showToast("切换节点「$nodeName」失败，已恢复原节点")
+                        return@withLock
                     }
-                    return@withLock
-                }
-                pendingRollbackNow.remove(groupName)
-                if (shouldSyncGlobal) {
-                    syncGlobalSelectorToCore()
-                }
-                if (epoch == delayCoordinator.currentEpoch() && groupSeq == groupSelectSeq[groupName]?.get()) {
-                    syncSelectedGroupSnapshotFromCore(
-                        groupName = groupName,
-                        includeGlobal = shouldSyncGlobal
-                    )
+                    pendingRollbackNow.remove(groupName)
+                    if (shouldSyncGlobal) {
+                        syncGlobalSelectorToCore()
+                    }
+                    if (epoch == delayCoordinator.currentEpoch() && groupSeq == groupSelectSeq[groupName]?.get()) {
+                        syncSelectedGroupSnapshotFromCore(
+                            groupName = groupName,
+                            includeGlobal = shouldSyncGlobal,
+                        )
+                    }
                 }
             }
-        }
         groupSelectJobs[groupName] = nextJob
         previousJob?.cancel()
         nextJob.invokeOnCompletion {
@@ -163,21 +173,26 @@ internal class ProxyGroupCoordinator(
 
     private suspend fun syncSelectedGroupSnapshotFromCore(
         groupName: String,
-        includeGlobal: Boolean
+        includeGlobal: Boolean,
     ) {
         val currentSnapshot = _proxyGroups.value
-        val hasExplicitGlobal = includeGlobal && currentSnapshot.any {
-            it.name.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)
-        }
-        val targetNames = buildList {
-            add(groupName)
-            if (hasExplicitGlobal && !groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)) {
-                val globalName = currentSnapshot.first {
+        val hasExplicitGlobal =
+            includeGlobal &&
+                currentSnapshot.any {
                     it.name.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)
-                }.name
-                add(globalName)
+                }
+        val targetNames =
+            buildList {
+                add(groupName)
+                if (hasExplicitGlobal && !groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)) {
+                    val globalName =
+                        currentSnapshot
+                            .first {
+                                it.name.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true)
+                            }.name
+                    add(globalName)
+                }
             }
-        }
         val targetSnap = runSuspendCatching { proxyEnv.queryNativeGroupSnapshot(groupName) }.getOrNull()
         if (targetSnap == null) {
             syncLiveProxyGroupsFromCore()
@@ -202,7 +217,10 @@ internal class ProxyGroupCoordinator(
         delayCoordinator.testGroupDelay(groupName)
     }
 
-    fun testNodeDelay(groupName: String, nodeName: String) {
+    fun testNodeDelay(
+        groupName: String,
+        nodeName: String,
+    ) {
         delayCoordinator.testNodeDelay(groupName, nodeName)
     }
 
@@ -216,16 +234,18 @@ internal class ProxyGroupCoordinator(
         }
 
         val currentSnapshot = _proxyGroups.value
-        val fallbackNames = if (currentSnapshot.isNotEmpty()) {
-            currentSnapshot.map { it.name }
-        } else {
-            proxyEnv.queryNativeGroupNames()
-        }
+        val fallbackNames =
+            if (currentSnapshot.isNotEmpty()) {
+                currentSnapshot.map { it.name }
+            } else {
+                proxyEnv.queryNativeGroupNames()
+            }
         if (fallbackNames.isEmpty()) return
 
-        val snapshots = fallbackNames.associateWith { name ->
-            runSuspendCatching { proxyEnv.queryNativeGroupSnapshot(name) }.getOrNull()
-        }
+        val snapshots =
+            fallbackNames.associateWith { name ->
+                runSuspendCatching { proxyEnv.queryNativeGroupSnapshot(name) }.getOrNull()
+            }
         _proxyGroups.update { currentGroups ->
             YamlProxyGroupParser.mergeBridgeSnapshots(currentGroups, fallbackNames, snapshots)
         }
@@ -243,18 +263,20 @@ internal class ProxyGroupCoordinator(
     suspend fun syncGlobalSelectorToCore() {
         val groups = _proxyGroups.value
         val target = YamlProxyGroupParser.resolveGlobalTarget(groups) ?: return
-        val nativeOk = runSuspendCatching {
-            proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
-        }.getOrDefault(false)
+        val nativeOk =
+            runSuspendCatching {
+                proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
+            }.getOrDefault(false)
         if (nativeOk) return
 
         val controllerOk = proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
         if (!controllerOk) {
             val primaryName = YamlProxyGroupParser.selectPrimaryGroup(groups)?.name
             if (!primaryName.isNullOrBlank() && primaryName != target) {
-                val primaryNativeOk = runSuspendCatching {
-                    proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
-                }.getOrDefault(false)
+                val primaryNativeOk =
+                    runSuspendCatching {
+                        proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                    }.getOrDefault(false)
                 if (!primaryNativeOk) {
                     proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
                 }
@@ -266,7 +288,7 @@ internal class ProxyGroupCoordinator(
         filePath: String,
         profileId: String? = null,
         resolveProfileIdByPath: (String) -> String? = { null },
-        resetDelayEpoch: Boolean = true
+        resetDelayEpoch: Boolean = true,
     ) {
         try {
             if (!fileExists(filePath)) return
@@ -275,19 +297,20 @@ internal class ProxyGroupCoordinator(
                 YamlProxyGroupParser.resolveSavedSelectorChoice(
                     profileId = resolvedProfileId,
                     groupName = groupName,
-                    readPreference = proxyEnv::getSelectorChoice
+                    readPreference = proxyEnv::getSelectorChoice,
                 )
             }
             val diskFile = File(filePath)
-            val parsed = if (diskFile.isFile) {
-                YamlProxyGroupParser.parseFile(
-                    file = diskFile,
-                    readText = { readFileText(filePath) },
-                    readSavedSelector = selectorReader
-                )
-            } else {
-                YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
-            }
+            val parsed =
+                if (diskFile.isFile) {
+                    YamlProxyGroupParser.parseFile(
+                        file = diskFile,
+                        readText = { readFileText(filePath) },
+                        readSavedSelector = selectorReader,
+                    )
+                } else {
+                    YamlProxyGroupParser.parse(readFileText(filePath), readSavedSelector = selectorReader)
+                }
             if (resetDelayEpoch) {
                 delayCoordinator.resetForConfigChange()
             }

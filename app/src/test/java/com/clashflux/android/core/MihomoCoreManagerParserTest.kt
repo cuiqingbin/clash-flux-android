@@ -1,11 +1,5 @@
 package com.clashflux.android.core
 
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -18,9 +12,14 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MihomoCoreManagerParserTest {
-
     @Rule
     @JvmField
     val tempFolder = TemporaryFolder()
@@ -67,9 +66,10 @@ class MihomoCoreManagerParserTest {
 
     @Test
     fun parseLogMessage_parsesJsonAndBracketedLevelsAndFiltersHealthNoise() {
-        val jsonEntry = MihomoCoreManager.parseLogMessage(
-            """{"type":"warning","payload":"  TCP fallback enabled  ","time":"12:34:56"}"""
-        )
+        val jsonEntry =
+            MihomoCoreManager.parseLogMessage(
+                """{"type":"warning","payload":"  TCP fallback enabled  ","time":"12:34:56"}""",
+            )
         assertNotNull(jsonEntry)
         assertEquals("WARN", jsonEntry!!.type)
         assertEquals("TCP fallback enabled", jsonEntry.payload)
@@ -107,30 +107,31 @@ class MihomoCoreManagerParserTest {
 
     @Test
     fun parseLogMessage_formatsNumericEpochAndIsoTimestampsToClockString() {
-        val epochMsEntry = MihomoCoreManager.parseLogMessage(
-            """{"level":"warning","message":"[TCP] dial GLOBAL timeout","time":1797203658657}"""
-        )
+        val epochMsEntry =
+            MihomoCoreManager.parseLogMessage(
+                """{"level":"warning","message":"[TCP] dial GLOBAL timeout","time":1797203658657}""",
+            )
         assertNotNull(epochMsEntry)
         assertEquals("WARN", epochMsEntry!!.type)
         assertEquals("[TCP] dial GLOBAL timeout", epochMsEntry.payload)
         assertTrue(
             "Expected HH:mm:ss clock format, got ${epochMsEntry.timeText}",
-            Regex("""^\d{2}:\d{2}:\d{2}$""").matches(epochMsEntry.timeText)
+            Regex("""^\d{2}:\d{2}:\d{2}$""").matches(epochMsEntry.timeText),
         )
 
         assertEquals("0.0.0.0", MihomoCoreManager.TUN_DNS_HIJACK_ANY)
         assertEquals("gvisor", MihomoCoreManager.TUN_STACK)
         assertEquals(
             "10:15:30",
-            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("UTC"))
+            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("UTC")),
         )
         assertEquals(
             "18:15:30",
-            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("Asia/Shanghai"))
+            MihomoCoreManager.formatLogTime("2026-12-14T10:15:30.123Z", "00:00:00", java.time.ZoneId.of("Asia/Shanghai")),
         )
         assertEquals(
             "00:00:00",
-            MihomoCoreManager.formatLogTime("", "00:00:00")
+            MihomoCoreManager.formatLogTime("", "00:00:00"),
         )
     }
 
@@ -152,7 +153,12 @@ class MihomoCoreManagerParserTest {
         }
 
         assertTrue(MihomoCoreManager.syncGeoAssets(homeDir, "2-canonical-geosite", assetProvider))
-        val namesAfterFirstSync = homeDir.listFiles()?.map { it.name }.orEmpty().toSet()
+        val namesAfterFirstSync =
+            homeDir
+                .listFiles()
+                ?.map { it.name }
+                .orEmpty()
+                .toSet()
         assertTrue("Expected canonical GeoSite.dat", MihomoCoreManager.GEOSITE_TARGET_NAME in namesAfterFirstSync)
         assertTrue("Expected geoip.metadb", MihomoCoreManager.GEOIP_ASSET_NAME in namesAfterFirstSync)
         assertFalse("Legacy lowercase geosite.dat must be removed", MihomoCoreManager.GEOSITE_ASSET_NAME in namesAfterFirstSync)
@@ -175,26 +181,27 @@ class MihomoCoreManagerParserTest {
 
     @Test
     fun formatInstalledAppsUidList_groupsSharedUidsSanitizesDelimitersAndSortsByUid() {
-        val entries = listOf(
-            MihomoCoreManager.InstalledAppEntry(uid = 10248, packageName = "com.android.vending"),
-            // Single app with sharedUserId should keep its concrete package name (e.g. Firefox)
-            MihomoCoreManager.InstalledAppEntry(
-                uid = 10199,
-                packageName = "org.mozilla.firefox",
-                sharedUserId = "org.mozilla.firefox.sharedID"
-            ),
-            // Multiple apps sharing a sharedUserId should emit the sharedUserId once
-            MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "android", sharedUserId = "android.uid.system"),
-            MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "com.android.settings", sharedUserId = "android.uid.system"),
-            // Invalid / delimiter-bearing entries handled safely
-            MihomoCoreManager.InstalledAppEntry(uid = -1, packageName = "com.invalid.neg"),
-            MihomoCoreManager.InstalledAppEntry(uid = 10300, packageName = "   "),
-            MihomoCoreManager.InstalledAppEntry(uid = 10301, packageName = "com.weird:pkg,name")
-        )
+        val entries =
+            listOf(
+                MihomoCoreManager.InstalledAppEntry(uid = 10248, packageName = "com.android.vending"),
+                // Single app with sharedUserId should keep its concrete package name (e.g. Firefox)
+                MihomoCoreManager.InstalledAppEntry(
+                    uid = 10199,
+                    packageName = "org.mozilla.firefox",
+                    sharedUserId = "org.mozilla.firefox.sharedID",
+                ),
+                // Multiple apps sharing a sharedUserId should emit the sharedUserId once
+                MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "android", sharedUserId = "android.uid.system"),
+                MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "com.android.settings", sharedUserId = "android.uid.system"),
+                // Invalid / delimiter-bearing entries handled safely
+                MihomoCoreManager.InstalledAppEntry(uid = -1, packageName = "com.invalid.neg"),
+                MihomoCoreManager.InstalledAppEntry(uid = 10300, packageName = "   "),
+                MihomoCoreManager.InstalledAppEntry(uid = 10301, packageName = "com.weird:pkg,name"),
+            )
 
         assertEquals(
             "1000:android.uid.system,10199:org.mozilla.firefox,10248:com.android.vending,10301:com.weirdpkgname",
-            MihomoCoreManager.formatInstalledAppsUidList(entries)
+            MihomoCoreManager.formatInstalledAppsUidList(entries),
         )
     }
 
@@ -244,9 +251,10 @@ class MihomoCoreManagerParserTest {
         assertEquals("DNS ready", missingTimeJson.payload)
         assertTrue(clockPattern.matches(missingTimeJson.timeText))
 
-        val invalidNumericTimeJson = MihomoCoreManager.parseLogMessage(
-            """{"level":"error","message":"dial failed","time":"42"}"""
-        )
+        val invalidNumericTimeJson =
+            MihomoCoreManager.parseLogMessage(
+                """{"level":"error","message":"dial failed","time":"42"}""",
+            )
         assertNotNull(invalidNumericTimeJson)
         assertEquals("ERROR", invalidNumericTimeJson!!.type)
         assertEquals("dial failed", invalidNumericTimeJson.payload)
@@ -277,9 +285,10 @@ class MihomoCoreManagerParserTest {
         assertEquals("abcdef", formatClockTime("abcdefghij", utc, acceptNumericEpoch = false, fallbackTruncateLength = 6))
         assertNull(formatClockTime("   ", utc))
 
-        val hugeEpochLog = MihomoCoreManager.parseLogMessage(
-            """{"level":"error","payload":"overflow ts","time":"1797203658657000000"}"""
-        )
+        val hugeEpochLog =
+            MihomoCoreManager.parseLogMessage(
+                """{"level":"error","payload":"overflow ts","time":"1797203658657000000"}""",
+            )
         assertNotNull(hugeEpochLog)
         assertEquals("ERROR", hugeEpochLog!!.type)
         assertEquals("overflow ts", hugeEpochLog.payload)
@@ -287,30 +296,32 @@ class MihomoCoreManagerParserTest {
     }
 
     @Test
-    fun onNativeLogReceived_shortCircuitsWithoutSubscribersAndEmitsWhenCollected() = kotlinx.coroutines.runBlocking {
-        // Without subscribers, 5,000 log callbacks short-circuit immediately
-        repeat(5_000) { idx ->
-            MihomoCoreManager.onNativeLogReceived("""{"level":"info","payload":"ignored-$idx","time":"12:00:00"}""")
-        }
+    fun onNativeLogReceived_shortCircuitsWithoutSubscribersAndEmitsWhenCollected() =
+        kotlinx.coroutines.runBlocking {
+            // Without subscribers, 5,000 log callbacks short-circuit immediately
+            repeat(5_000) { idx ->
+                MihomoCoreManager.onNativeLogReceived("""{"level":"info","payload":"ignored-$idx","time":"12:00:00"}""")
+            }
 
-        // With an active subscriber, valid log entries are parsed and delivered
-        val received = mutableListOf<com.clashflux.android.model.LogEntry>()
-        val subscribed = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val job = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(kotlinx.coroutines.Dispatchers.Unconfined) {
-            MihomoCoreManager.logEvents.collect { entry ->
-                received.add(entry)
-                if (received.size >= 1) subscribed.complete(Unit)
+            // With an active subscriber, valid log entries are parsed and delivered
+            val received = mutableListOf<com.clashflux.android.model.LogEntry>()
+            val subscribed = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val job =
+                kotlinx.coroutines.CoroutineScope(coroutineContext).launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                    MihomoCoreManager.logEvents.collect { entry ->
+                        received.add(entry)
+                        if (received.size >= 1) subscribed.complete(Unit)
+                    }
+                }
+            try {
+                MihomoCoreManager.onNativeLogReceived("""{"level":"warning","payload":"delivered-log","time":"12:01:02"}""")
+                kotlinx.coroutines.withTimeout(2_000L) { subscribed.await() }
+                assertEquals(1, received.size)
+                assertEquals("WARN", received.single().type)
+                assertEquals("delivered-log", received.single().payload)
+                assertEquals("12:01:02", received.single().timeText)
+            } finally {
+                job.cancel()
             }
         }
-        try {
-            MihomoCoreManager.onNativeLogReceived("""{"level":"warning","payload":"delivered-log","time":"12:01:02"}""")
-            kotlinx.coroutines.withTimeout(2_000L) { subscribed.await() }
-            assertEquals(1, received.size)
-            assertEquals("WARN", received.single().type)
-            assertEquals("delivered-log", received.single().payload)
-            assertEquals("12:01:02", received.single().timeText)
-        } finally {
-            job.cancel()
-        }
-    }
 }

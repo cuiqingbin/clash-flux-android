@@ -26,11 +26,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class ClashTileService : TileService() {
-
     private val tileScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var stateCollectorJob: Job? = null
+
     @Volatile
     private var pendingStartCheckJob: Job? = null
+
     @Volatile
     private var isListening: Boolean = false
 
@@ -39,7 +40,7 @@ class ClashTileService : TileService() {
 
         internal fun canStartTileProfileCheck(
             state: ConnectionStatus,
-            checkInFlight: Boolean
+            checkInFlight: Boolean,
         ): Boolean = state == ConnectionStatus.Disconnected && !checkInFlight
 
         internal fun dispatchTileClick(
@@ -51,7 +52,7 @@ class ClashTileService : TileService() {
             onStopVpn: () -> Unit,
             onOpenMainActivity: () -> Unit,
             onLaunchProfileCheck: () -> Unit,
-            onPermissionCheckFailed: (Throwable) -> Unit = {}
+            onPermissionCheckFailed: (Throwable) -> Unit = {},
         ) {
             when (currentState) {
                 ConnectionStatus.Connected, ConnectionStatus.Connecting -> {
@@ -59,17 +60,19 @@ class ClashTileService : TileService() {
                     onSyncTileState(ConnectionStatus.Disconnecting)
                     onStopVpn()
                 }
+
                 ConnectionStatus.Disconnected -> {
                     if (!canStartTileProfileCheck(currentState, checkInFlight)) {
                         return
                     }
-                    val hasPermission = try {
-                        hasVpnPermission()
-                    } catch (e: Throwable) {
-                        onSyncTileState(ConnectionStatus.Disconnected)
-                        onPermissionCheckFailed(e)
-                        return
-                    }
+                    val hasPermission =
+                        try {
+                            hasVpnPermission()
+                        } catch (e: Throwable) {
+                            onSyncTileState(ConnectionStatus.Disconnected)
+                            onPermissionCheckFailed(e)
+                            return
+                        }
                     if (!hasPermission) {
                         onOpenMainActivity()
                     } else {
@@ -77,7 +80,10 @@ class ClashTileService : TileService() {
                         onLaunchProfileCheck()
                     }
                 }
-                ConnectionStatus.Disconnecting -> Unit
+
+                ConnectionStatus.Disconnecting -> {
+                    Unit
+                }
             }
         }
 
@@ -87,7 +93,7 @@ class ClashTileService : TileService() {
             hasUsableProfile: suspend () -> Boolean,
             onStartVpn: suspend () -> Boolean,
             onRollbackToDisconnected: () -> Unit,
-            onOpenMainActivity: () -> Unit
+            onOpenMainActivity: () -> Unit,
         ) {
             try {
                 val usable = hasUsableProfile()
@@ -119,9 +125,10 @@ class ClashTileService : TileService() {
             try {
                 requestListeningState(
                     context.applicationContext,
-                    ComponentName(context.applicationContext, ClashTileService::class.java)
+                    ComponentName(context.applicationContext, ClashTileService::class.java),
                 )
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -133,14 +140,15 @@ class ClashTileService : TileService() {
         }
 
         stateCollectorJob?.cancel()
-        stateCollectorJob = tileScope.launch {
-            ClashVpnService.serviceState.collect { status ->
-                if (status == ConnectionStatus.Disconnected && pendingStartCheckJob?.isActive == true) {
-                    return@collect
+        stateCollectorJob =
+            tileScope.launch {
+                ClashVpnService.serviceState.collect { status ->
+                    if (status == ConnectionStatus.Disconnected && pendingStartCheckJob?.isActive == true) {
+                        return@collect
+                    }
+                    syncTileState(status)
                 }
-                syncTileState(status)
             }
-        }
     }
 
     override fun onStopListening() {
@@ -164,37 +172,38 @@ class ClashTileService : TileService() {
             onStopVpn = { ClashVpnService.stop(applicationContext) },
             onOpenMainActivity = { openMainActivity() },
             onLaunchProfileCheck = {
-                val checkJob = tileScope.launch(Dispatchers.IO) {
-                    executeTileProfileCheck(
-                        isListening = { isListening },
-                        currentState = { ClashVpnService.serviceState.value },
-                        hasUsableProfile = { resolveActiveProfileConfig(applicationContext) != null },
-                        onStartVpn = {
-                            withContext(Dispatchers.Main) {
-                                if (ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
-                                    ClashVpnService.startWithResult(applicationContext)
-                                } else {
-                                    true
+                val checkJob =
+                    tileScope.launch(Dispatchers.IO) {
+                        executeTileProfileCheck(
+                            isListening = { isListening },
+                            currentState = { ClashVpnService.serviceState.value },
+                            hasUsableProfile = { resolveActiveProfileConfig(applicationContext) != null },
+                            onStartVpn = {
+                                withContext(Dispatchers.Main) {
+                                    if (ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
+                                        ClashVpnService.startWithResult(applicationContext)
+                                    } else {
+                                        true
+                                    }
                                 }
-                            }
-                        },
-                        onRollbackToDisconnected = {
-                            tileScope.launch(Dispatchers.Main) {
-                                syncTileState(ConnectionStatus.Disconnected)
-                                if (!isListening) {
-                                    requestTileUpdate(applicationContext)
+                            },
+                            onRollbackToDisconnected = {
+                                tileScope.launch(Dispatchers.Main) {
+                                    syncTileState(ConnectionStatus.Disconnected)
+                                    if (!isListening) {
+                                        requestTileUpdate(applicationContext)
+                                    }
                                 }
-                            }
-                        },
-                        onOpenMainActivity = {
-                            tileScope.launch(Dispatchers.Main) {
-                                if (isListening) {
-                                    openMainActivity()
+                            },
+                            onOpenMainActivity = {
+                                tileScope.launch(Dispatchers.Main) {
+                                    if (isListening) {
+                                        openMainActivity()
+                                    }
                                 }
-                            }
-                        }
-                    )
-                }
+                            },
+                        )
+                    }
                 pendingStartCheckJob = checkJob
                 checkJob.invokeOnCompletion {
                     if (pendingStartCheckJob === checkJob) {
@@ -207,21 +216,23 @@ class ClashTileService : TileService() {
                 runCatching {
                     Toast.makeText(applicationContext, "当前设备或系统策略不支持请求 VPN 权限", Toast.LENGTH_SHORT).show()
                 }
-            }
+            },
         )
     }
 
     private fun openMainActivity() {
-        val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
+        val openIntent =
+            Intent(applicationContext, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pendingIntent = PendingIntent.getActivity(
-                applicationContext,
-                0,
-                openIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
+            val pendingIntent =
+                PendingIntent.getActivity(
+                    applicationContext,
+                    0,
+                    openIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
             startActivityAndCollapse(pendingIntent)
         } else {
             startActivityLegacy(openIntent)
@@ -237,22 +248,25 @@ class ClashTileService : TileService() {
     private fun syncTileState(status: ConnectionStatus) {
         val tile = qsTile ?: return
         tile.label = "ClashFlux"
-        tile.state = when (status) {
-            ConnectionStatus.Connected, ConnectionStatus.Connecting -> Tile.STATE_ACTIVE
-            ConnectionStatus.Disconnected -> Tile.STATE_INACTIVE
-            ConnectionStatus.Disconnecting -> Tile.STATE_UNAVAILABLE
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = when (status) {
-                ConnectionStatus.Connected -> "代理已开启"
-                ConnectionStatus.Connecting -> "正在连接..."
-                ConnectionStatus.Disconnecting -> "正在断开..."
-                ConnectionStatus.Disconnected -> "点击开启"
+        tile.state =
+            when (status) {
+                ConnectionStatus.Connected, ConnectionStatus.Connecting -> Tile.STATE_ACTIVE
+                ConnectionStatus.Disconnected -> Tile.STATE_INACTIVE
+                ConnectionStatus.Disconnecting -> Tile.STATE_UNAVAILABLE
             }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle =
+                when (status) {
+                    ConnectionStatus.Connected -> "代理已开启"
+                    ConnectionStatus.Connecting -> "正在连接..."
+                    ConnectionStatus.Disconnecting -> "正在断开..."
+                    ConnectionStatus.Disconnected -> "点击开启"
+                }
         }
         try {
             tile.updateTile()
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onDestroy() {

@@ -4,16 +4,6 @@ import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionMetadata
 import com.clashflux.android.model.ProxyMode
-import java.io.IOException
-import java.io.InputStream
-import java.net.URLEncoder
-import java.time.ZoneId
-import java.util.UUID
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,16 +24,29 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.IOException
+import java.io.InputStream
+import java.net.URLEncoder
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * REST client for Mihomo's embedded external controller (`127.0.0.1:9090`) protected by a
  * per-session random bearer token injected into Mihomo's session override slot.
  */
 object MihomoControllerClient {
-
     sealed interface ProxyDelayResult {
-        data class Success(val delayMs: Int) : ProxyDelayResult
+        data class Success(
+            val delayMs: Int,
+        ) : ProxyDelayResult
+
         data object ProbeFailed : ProxyDelayResult
+
         data object ControllerUnreachable : ProxyDelayResult
     }
 
@@ -52,7 +55,7 @@ object MihomoControllerClient {
         val type: String,
         val now: String = "",
         val all: List<String> = emptyList(),
-        val delay: Int = -1
+        val delay: Int = -1,
     )
 
     const val CONTROLLER_HOST = "127.0.0.1"
@@ -62,14 +65,15 @@ object MihomoControllerClient {
     const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+        }
 
     @Serializable
     private data class ConnectionsResponseDto(
-        val connections: List<ConnectionEntryDto?>? = null
+        val connections: List<ConnectionEntryDto?>? = null,
     )
 
     @Serializable
@@ -81,7 +85,7 @@ object MihomoControllerClient {
         val start: String? = null,
         val rule: String? = null,
         val rulePayload: String? = null,
-        val chains: List<String?>? = null
+        val chains: List<String?>? = null,
     )
 
     @Serializable
@@ -96,12 +100,12 @@ object MihomoControllerClient {
         val destinationPort: String? = null,
         val process: String? = null,
         val processPath: String? = null,
-        val uid: Int? = null
+        val uid: Int? = null,
     )
 
     @Serializable
     private data class ProxiesResponseDto(
-        val proxies: Map<String, ProxyEntryDto?>? = null
+        val proxies: Map<String, ProxyEntryDto?>? = null,
     )
 
     @Serializable
@@ -109,12 +113,12 @@ object MihomoControllerClient {
         val type: String? = null,
         val now: String? = null,
         val all: List<String?>? = null,
-        val history: List<ProxyHistoryEntryDto?>? = null
+        val history: List<ProxyHistoryEntryDto?>? = null,
     )
 
     @Serializable
     private data class ProxyHistoryEntryDto(
-        val delay: Int? = null
+        val delay: Int? = null,
     )
 
     private const val CONTROL_MAX_REQUESTS = 32
@@ -125,21 +129,22 @@ object MihomoControllerClient {
     private fun createLocalDispatcher(
         namePrefix: String,
         maxRequests: Int,
-        maxRequestsPerHost: Int
+        maxRequestsPerHost: Int,
     ): Dispatcher {
         val threadId = AtomicInteger(1)
-        val executor = ThreadPoolExecutor(
-            0,
-            maxRequests,
-            30L,
-            TimeUnit.SECONDS,
-            SynchronousQueue(),
-            ThreadFactory { runnable ->
-                Thread(runnable, "$namePrefix-${threadId.getAndIncrement()}").apply {
-                    isDaemon = true
-                }
-            }
-        )
+        val executor =
+            ThreadPoolExecutor(
+                0,
+                maxRequests,
+                30L,
+                TimeUnit.SECONDS,
+                SynchronousQueue(),
+                ThreadFactory { runnable ->
+                    Thread(runnable, "$namePrefix-${threadId.getAndIncrement()}").apply {
+                        isDaemon = true
+                    }
+                },
+            )
         return Dispatcher(executor).apply {
             this.maxRequests = maxRequests
             this.maxRequestsPerHost = maxRequestsPerHost
@@ -148,51 +153,57 @@ object MihomoControllerClient {
 
     val sessionSecret: String = UUID.randomUUID().toString().replace("-", "")
 
-    internal fun OkHttpClient.withSessionAuth(): OkHttpClient = newBuilder()
-        .addInterceptor { chain ->
-            val req = chain.request().newBuilder()
-                .header("Authorization", "Bearer $sessionSecret")
-                .build()
-            chain.proceed(req)
-        }
-        .build()
+    internal fun OkHttpClient.withSessionAuth(): OkHttpClient =
+        newBuilder()
+            .addInterceptor { chain ->
+                val req =
+                    chain
+                        .request()
+                        .newBuilder()
+                        .header("Authorization", "Bearer $sessionSecret")
+                        .build()
+                chain.proceed(req)
+            }.build()
 
-    internal val controlClient: OkHttpClient = NetworkClients.baseClient.newBuilder()
-        .dispatcher(
-            createLocalDispatcher(
-                namePrefix = "mihomo-ctrl",
-                maxRequests = CONTROL_MAX_REQUESTS,
-                maxRequestsPerHost = CONTROL_MAX_REQUESTS_PER_HOST
-            )
-        )
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
-        .build()
-        .withSessionAuth()
+    internal val controlClient: OkHttpClient =
+        NetworkClients.baseClient
+            .newBuilder()
+            .dispatcher(
+                createLocalDispatcher(
+                    namePrefix = "mihomo-ctrl",
+                    maxRequests = CONTROL_MAX_REQUESTS,
+                    maxRequestsPerHost = CONTROL_MAX_REQUESTS_PER_HOST,
+                ),
+            ).connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .build()
+            .withSessionAuth()
 
-    internal val probeClient: OkHttpClient = NetworkClients.baseClient.newBuilder()
-        .dispatcher(
-            createLocalDispatcher(
-                namePrefix = "mihomo-probe",
-                maxRequests = PROBE_MAX_REQUESTS,
-                maxRequestsPerHost = PROBE_MAX_REQUESTS_PER_HOST
-            )
-        )
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
-        .build()
-        .withSessionAuth()
+    internal val probeClient: OkHttpClient =
+        NetworkClients.baseClient
+            .newBuilder()
+            .dispatcher(
+                createLocalDispatcher(
+                    namePrefix = "mihomo-probe",
+                    maxRequests = PROBE_MAX_REQUESTS,
+                    maxRequestsPerHost = PROBE_MAX_REQUESTS_PER_HOST,
+                ),
+            ).connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .build()
+            .withSessionAuth()
 
     internal val geoClient: OkHttpClient by lazy {
-        probeClient.newBuilder()
+        probeClient
+            .newBuilder()
             .readTimeout(45, TimeUnit.SECONDS)
             .build()
     }
 
-    fun buildOverrideJson(settings: AppSettings): String {
-        return buildJsonObject {
+    fun buildOverrideJson(settings: AppSettings): String =
+        buildJsonObject {
             put("external-controller", CONTROLLER_ADDRESS)
             put("external-controller-tls", "")
             put("external-controller-unix", "")
@@ -215,7 +226,6 @@ object MihomoControllerClient {
                 put("ipv6", settings.ipv6Enabled)
             }
         }.toString()
-    }
 
     suspend fun patchConfig(
         mode: ProxyMode? = null,
@@ -224,16 +234,17 @@ object MihomoControllerClient {
         logLevel: String? = null,
         mixedPort: Int? = null,
         port: Int? = null,
-        socksPort: Int? = null
-    ): Boolean = patchConfigInternal(
-        mode = mode,
-        allowLan = allowLan,
-        ipv6 = ipv6,
-        logLevel = logLevel,
-        mixedPort = mixedPort,
-        port = port,
-        socksPort = socksPort
-    )
+        socksPort: Int? = null,
+    ): Boolean =
+        patchConfigInternal(
+            mode = mode,
+            allowLan = allowLan,
+            ipv6 = ipv6,
+            logLevel = logLevel,
+            mixedPort = mixedPort,
+            port = port,
+            socksPort = socksPort,
+        )
 
     internal suspend fun patchConfigInternal(
         mode: ProxyMode? = null,
@@ -244,135 +255,158 @@ object MihomoControllerClient {
         port: Int? = null,
         socksPort: Int? = null,
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            mode?.let { put("mode", it.coreValue) }
-            allowLan?.let { put("allow-lan", it) }
-            ipv6?.let { put("ipv6", it) }
-            logLevel?.let { put("log-level", it) }
-            mixedPort?.let { put("mixed-port", it) }
-            port?.let { put("port", it) }
-            socksPort?.let { put("socks-port", it) }
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val payload =
+                buildJsonObject {
+                    mode?.let { put("mode", it.coreValue) }
+                    allowLan?.let { put("allow-lan", it) }
+                    ipv6?.let { put("ipv6", it) }
+                    logLevel?.let { put("log-level", it) }
+                    mixedPort?.let { put("mixed-port", it) }
+                    port?.let { put("port", it) }
+                    socksPort?.let { put("socks-port", it) }
+                }
+            if (payload.isEmpty()) return@withContext true
+
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/configs")
+                    .patch(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+
+            executeSuccess(request, httpClient = httpClient)
         }
-        if (payload.isEmpty()) return@withContext true
-
-        val request = Request.Builder()
-            .url("$baseUrl/configs")
-            .patch(payload.toString().toRequestBody(jsonMediaType))
-            .build()
-
-        executeSuccess(request, httpClient = httpClient)
-    }
 
     suspend fun updateGeoDatabase(): Boolean = updateGeoDatabaseInternal()
 
     internal suspend fun updateGeoDatabaseInternal(
         httpClient: OkHttpClient = geoClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/configs/geo")
-            .post("{}".toRequestBody(jsonMediaType))
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/configs/geo")
+                    .post("{}".toRequestBody(jsonMediaType))
+                    .build()
 
-        executeSuccess(request, httpClient = httpClient)
-    }
+            executeSuccess(request, httpClient = httpClient)
+        }
 
     suspend fun isControllerReachable(): Boolean = isControllerReachableInternal()
 
     internal suspend fun isControllerReachableInternal(
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/version")
-            .get()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/version")
+                    .get()
+                    .build()
 
-        executeSuccess(request, httpClient = httpClient)
-    }
+            executeSuccess(request, httpClient = httpClient)
+        }
 
     suspend fun getProxies(): Map<String, LiveProxyInfo>? = getProxiesInternal()
 
     internal suspend fun getProxiesInternal(
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Map<String, LiveProxyInfo>? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/proxies")
-            .get()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Map<String, LiveProxyInfo>? =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/proxies")
+                    .get()
+                    .build()
 
-        executeGetProxiesRequest(request, httpClient = httpClient)
-    }
+            executeGetProxiesRequest(request, httpClient = httpClient)
+        }
 
     internal suspend fun executeGetProxiesRequest(
         request: Request,
-        httpClient: OkHttpClient = controlClient
-    ): Map<String, LiveProxyInfo>? = executeRequest(
-        request = request,
-        httpClient = httpClient,
-        onError = { null }
-    ) { response ->
-        if (!response.isSuccessful) return@executeRequest null
-        val body = response.body ?: return@executeRequest null
-        body.byteStream().use { stream ->
-            parseProxiesStream(stream)
+        httpClient: OkHttpClient = controlClient,
+    ): Map<String, LiveProxyInfo>? =
+        executeRequest(
+            request = request,
+            httpClient = httpClient,
+            onError = { null },
+        ) { response ->
+            if (!response.isSuccessful) return@executeRequest null
+            val body = response.body ?: return@executeRequest null
+            body.byteStream().use { stream ->
+                parseProxiesStream(stream)
+            }
         }
-    }
 
-    suspend fun selectProxy(groupName: String, proxyName: String): Boolean =
-        selectProxyInternal(groupName = groupName, proxyName = proxyName)
+    suspend fun selectProxy(
+        groupName: String,
+        proxyName: String,
+    ): Boolean = selectProxyInternal(groupName = groupName, proxyName = proxyName)
 
     internal suspend fun selectProxyInternal(
         groupName: String,
         proxyName: String,
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val body = buildJsonObject { put("name", proxyName) }.toString()
-        val request = Request.Builder()
-            .url("$baseUrl/proxies/${encodePathSegment(groupName)}")
-            .put(body.toRequestBody(jsonMediaType))
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject { put("name", proxyName) }.toString()
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/proxies/${encodePathSegment(groupName)}")
+                    .put(body.toRequestBody(jsonMediaType))
+                    .build()
 
-        executeSuccess(request, httpClient = httpClient)
-    }
+            executeSuccess(request, httpClient = httpClient)
+        }
 
     suspend fun testProxyDelayResult(
         proxyName: String,
         testUrl: String = DEFAULT_TEST_URL,
-        timeoutMs: Int = 5000
-    ): ProxyDelayResult = withContext(Dispatchers.IO) {
-        val encodedName = encodePathSegment(proxyName)
-        val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
-        val request = Request.Builder()
-            .url("$BASE_URL/proxies/$encodedName/delay?timeout=$timeoutMs&url=$encodedUrl")
-            .get()
-            .build()
+        timeoutMs: Int = 5000,
+    ): ProxyDelayResult =
+        withContext(Dispatchers.IO) {
+            val encodedName = encodePathSegment(proxyName)
+            val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
+            val request =
+                Request
+                    .Builder()
+                    .url("$BASE_URL/proxies/$encodedName/delay?timeout=$timeoutMs&url=$encodedUrl")
+                    .get()
+                    .build()
 
-        executeProxyDelayRequest(request, httpClient = probeClient)
-    }
+            executeProxyDelayRequest(request, httpClient = probeClient)
+        }
 
     internal suspend fun executeProxyDelayRequest(
         request: Request,
-        httpClient: OkHttpClient = probeClient
-    ): ProxyDelayResult = executeRequest(
-        request = request,
-        httpClient = httpClient,
-        onError = { e ->
-            if (e is IOException) {
-                ProxyDelayResult.ControllerUnreachable
-            } else {
-                ProxyDelayResult.ProbeFailed
-            }
+        httpClient: OkHttpClient = probeClient,
+    ): ProxyDelayResult =
+        executeRequest(
+            request = request,
+            httpClient = httpClient,
+            onError = { e ->
+                if (e is IOException) {
+                    ProxyDelayResult.ControllerUnreachable
+                } else {
+                    ProxyDelayResult.ProbeFailed
+                }
+            },
+        ) { response ->
+            if (!response.isSuccessful) return@executeRequest ProxyDelayResult.ProbeFailed
+            val body = response.body?.string() ?: return@executeRequest ProxyDelayResult.ProbeFailed
+            parseProxyDelayResult(body)
         }
-    ) { response ->
-        if (!response.isSuccessful) return@executeRequest ProxyDelayResult.ProbeFailed
-        val body = response.body?.string() ?: return@executeRequest ProxyDelayResult.ProbeFailed
-        parseProxyDelayResult(body)
-    }
 
     internal fun parseProxyDelayResult(body: String): ProxyDelayResult {
         return try {
@@ -391,138 +425,152 @@ object MihomoControllerClient {
     suspend fun testGroupDelay(
         groupName: String,
         testUrl: String = DEFAULT_TEST_URL,
-        timeoutMs: Int = 5000
-    ): Map<String, Int>? = testGroupDelayInternal(
-        groupName = groupName,
-        testUrl = testUrl,
-        timeoutMs = timeoutMs
-    )
+        timeoutMs: Int = 5000,
+    ): Map<String, Int>? =
+        testGroupDelayInternal(
+            groupName = groupName,
+            testUrl = testUrl,
+            timeoutMs = timeoutMs,
+        )
 
     internal suspend fun testGroupDelayInternal(
         groupName: String,
         testUrl: String = DEFAULT_TEST_URL,
         timeoutMs: Int = 5000,
         httpClient: OkHttpClient = probeClient,
-        baseUrl: String = BASE_URL
-    ): Map<String, Int>? = withContext(Dispatchers.IO) {
-        val encodedGroup = encodePathSegment(groupName)
-        val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
-        val request = Request.Builder()
-            .url("$baseUrl/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
-            .get()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Map<String, Int>? =
+        withContext(Dispatchers.IO) {
+            val encodedGroup = encodePathSegment(groupName)
+            val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
+                    .get()
+                    .build()
 
-        executeGroupDelayRequest(request, httpClient = httpClient)
-    }
+            executeGroupDelayRequest(request, httpClient = httpClient)
+        }
 
     internal suspend fun executeGroupDelayRequest(
         request: Request,
-        httpClient: OkHttpClient = probeClient
-    ): Map<String, Int>? = executeRequest(
-        request = request,
-        httpClient = httpClient,
-        onError = { null }
-    ) { response ->
-        if (!response.isSuccessful) return@executeRequest null
-        val body = response.body?.string() ?: return@executeRequest null
-        val obj = json.parseToJsonElement(body).jsonObject
-        buildMap {
-            obj.forEach { (nodeName, value) ->
-                val delay = (value as? JsonPrimitive)?.intOrNull
-                if (delay != null && delay in 1..65534) {
-                    put(nodeName, delay)
+        httpClient: OkHttpClient = probeClient,
+    ): Map<String, Int>? =
+        executeRequest(
+            request = request,
+            httpClient = httpClient,
+            onError = { null },
+        ) { response ->
+            if (!response.isSuccessful) return@executeRequest null
+            val body = response.body?.string() ?: return@executeRequest null
+            val obj = json.parseToJsonElement(body).jsonObject
+            buildMap {
+                obj.forEach { (nodeName, value) ->
+                    val delay = (value as? JsonPrimitive)?.intOrNull
+                    if (delay != null && delay in 1..65534) {
+                        put(nodeName, delay)
+                    }
                 }
             }
         }
-    }
 
     suspend fun getConnections(): List<ConnectionItem>? = getConnectionsInternal()
 
     internal suspend fun getConnectionsInternal(
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): List<ConnectionItem>? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/connections")
-            .get()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): List<ConnectionItem>? =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/connections")
+                    .get()
+                    .build()
 
-        executeGetConnectionsRequest(request, httpClient = httpClient)
-    }
+            executeGetConnectionsRequest(request, httpClient = httpClient)
+        }
 
     internal suspend fun executeGetConnectionsRequest(
         request: Request,
-        httpClient: OkHttpClient = controlClient
-    ): List<ConnectionItem>? = executeRequest(
-        request = request,
-        httpClient = httpClient,
-        onError = { null }
-    ) { response ->
-        if (!response.isSuccessful) return@executeRequest null
-        val body = response.body ?: return@executeRequest null
-        body.byteStream().use { stream ->
-            parseConnectionsStream(stream)
+        httpClient: OkHttpClient = controlClient,
+    ): List<ConnectionItem>? =
+        executeRequest(
+            request = request,
+            httpClient = httpClient,
+            onError = { null },
+        ) { response ->
+            if (!response.isSuccessful) return@executeRequest null
+            val body = response.body ?: return@executeRequest null
+            body.byteStream().use { stream ->
+                parseConnectionsStream(stream)
+            }
         }
-    }
 
-    suspend fun closeConnection(connectionId: String): Boolean =
-        closeConnectionInternal(connectionId = connectionId)
+    suspend fun closeConnection(connectionId: String): Boolean = closeConnectionInternal(connectionId = connectionId)
 
     internal suspend fun closeConnectionInternal(
         connectionId: String,
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/connections/${encodePathSegment(connectionId)}")
-            .delete()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/connections/${encodePathSegment(connectionId)}")
+                    .delete()
+                    .build()
 
-        executeSuccess(request, httpClient = httpClient)
-    }
+            executeSuccess(request, httpClient = httpClient)
+        }
 
     suspend fun closeAllConnections(): Boolean = closeAllConnectionsInternal()
 
     internal suspend fun closeAllConnectionsInternal(
         httpClient: OkHttpClient = controlClient,
-        baseUrl: String = BASE_URL
-    ): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$baseUrl/connections")
-            .delete()
-            .build()
+        baseUrl: String = BASE_URL,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url("$baseUrl/connections")
+                    .delete()
+                    .build()
 
-        executeSuccess(request, httpClient = httpClient)
-    }
+            executeSuccess(request, httpClient = httpClient)
+        }
 
     internal suspend fun executeSuccess(
         request: Request,
-        httpClient: OkHttpClient = controlClient
-    ): Boolean = executeRequest(
-        request = request,
-        httpClient = httpClient,
-        onError = { false }
-    ) { it.isSuccessful }
+        httpClient: OkHttpClient = controlClient,
+    ): Boolean =
+        executeRequest(
+            request = request,
+            httpClient = httpClient,
+            onError = { false },
+        ) { it.isSuccessful }
 
     private suspend inline fun <T> executeRequest(
         request: Request,
         httpClient: OkHttpClient,
         onError: (Exception) -> T,
-        onResponse: (Response) -> T
-    ): T {
-        return try {
+        onResponse: (Response) -> T,
+    ): T =
+        try {
             httpClient.newCall(request).awaitResponse().use(onResponse)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             onError(e)
         }
-    }
 
     @OptIn(ExperimentalSerializationApi::class)
     internal fun parseConnectionsStream(
         inputStream: InputStream,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): List<ConnectionItem> {
         val dto = json.decodeFromStream<ConnectionsResponseDto>(inputStream)
         return mapConnectionsDto(dto, zoneId)
@@ -530,7 +578,7 @@ object MihomoControllerClient {
 
     internal fun parseConnectionsJson(
         jsonStr: String,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): List<ConnectionItem> {
         val dto = json.decodeFromString<ConnectionsResponseDto>(jsonStr)
         return mapConnectionsDto(dto, zoneId)
@@ -538,26 +586,28 @@ object MihomoControllerClient {
 
     private fun mapConnectionsDto(
         dto: ConnectionsResponseDto,
-        zoneId: ZoneId
+        zoneId: ZoneId,
     ): List<ConnectionItem> {
         val entries = dto.connections ?: return emptyList()
         return entries.mapNotNull { entry ->
             if (entry == null) return@mapNotNull null
             val id = entry.id.orEmpty().ifEmpty { return@mapNotNull null }
             val meta = entry.metadata
-            val metadata = ConnectionMetadata(
-                network = meta?.network?.ifEmpty { "tcp" } ?: "tcp",
-                type = meta?.type?.ifEmpty { "Unknown" } ?: "Unknown",
-                sourceIP = meta?.sourceIP.orEmpty(),
-                sourcePort = meta?.sourcePort.orEmpty(),
-                host = meta?.host.orEmpty(),
-                destinationIP = meta?.destinationIP?.takeIf { it.isNotEmpty() }
-                    ?: meta?.remoteDestination.orEmpty(),
-                destinationPort = meta?.destinationPort.orEmpty(),
-                process = meta?.process.orEmpty(),
-                processPath = meta?.processPath.orEmpty(),
-                uid = meta?.uid ?: 0
-            )
+            val metadata =
+                ConnectionMetadata(
+                    network = meta?.network?.ifEmpty { "tcp" } ?: "tcp",
+                    type = meta?.type?.ifEmpty { "Unknown" } ?: "Unknown",
+                    sourceIP = meta?.sourceIP.orEmpty(),
+                    sourcePort = meta?.sourcePort.orEmpty(),
+                    host = meta?.host.orEmpty(),
+                    destinationIP =
+                        meta?.destinationIP?.takeIf { it.isNotEmpty() }
+                            ?: meta?.remoteDestination.orEmpty(),
+                    destinationPort = meta?.destinationPort.orEmpty(),
+                    process = meta?.process.orEmpty(),
+                    processPath = meta?.processPath.orEmpty(),
+                    uid = meta?.uid ?: 0,
+                )
             val chains = entry.chains?.filterNotNull() ?: emptyList()
 
             ConnectionItem(
@@ -568,7 +618,7 @@ object MihomoControllerClient {
                 start = formatStartTime(entry.start.orEmpty(), zoneId),
                 rule = entry.rule.orEmpty(),
                 rulePayload = entry.rulePayload.orEmpty(),
-                chains = chains
+                chains = chains,
             )
         }
     }
@@ -592,11 +642,12 @@ object MihomoControllerClient {
                 val type = entry.type?.ifEmpty { "Unknown" } ?: "Unknown"
                 val now = entry.now.orEmpty()
                 val all = entry.all?.filterNotNull() ?: emptyList()
-                val latestDelay = entry.history
-                    ?.lastOrNull()
-                    ?.delay
-                    ?.takeIf { it in 1..65534 }
-                    ?: -1
+                val latestDelay =
+                    entry.history
+                        ?.lastOrNull()
+                        ?.delay
+                        ?.takeIf { it in 1..65534 }
+                        ?: -1
                 put(
                     name,
                     LiveProxyInfo(
@@ -604,8 +655,8 @@ object MihomoControllerClient {
                         type = type,
                         now = now,
                         all = all,
-                        delay = latestDelay
-                    )
+                        delay = latestDelay,
+                    ),
                 )
             }
         }
@@ -613,17 +664,14 @@ object MihomoControllerClient {
 
     internal fun formatStartTime(
         raw: String,
-        zoneId: ZoneId = ZoneId.systemDefault()
-    ): String {
-        return formatClockTime(
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String =
+        formatClockTime(
             raw = raw,
             zoneId = zoneId,
             acceptNumericEpoch = false,
-            fallbackTruncateLength = 19
+            fallbackTruncateLength = 19,
         ).orEmpty()
-    }
 
-    internal fun encodePathSegment(segment: String): String {
-        return URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-    }
+    internal fun encodePathSegment(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 }

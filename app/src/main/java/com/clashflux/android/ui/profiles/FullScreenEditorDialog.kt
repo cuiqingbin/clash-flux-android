@@ -35,8 +35,7 @@ import com.clashflux.android.ui.components.LiveProgressIndicator
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.ResponsiveDialogActionBar
 
-internal fun isInsecureHttpSubscriptionUrl(url: String): Boolean =
-    url.trim().startsWith("http://", ignoreCase = true)
+internal fun isInsecureHttpSubscriptionUrl(url: String): Boolean = url.trim().startsWith("http://", ignoreCase = true)
 
 @Composable
 internal fun FullScreenEditorDialog(
@@ -56,37 +55,40 @@ internal fun FullScreenEditorDialog(
         IconButton(onClick = onDismiss, enabled = dismissEnabled) {
             Icon(
                 painter = painterResource(R.drawable.ic_close),
-                contentDescription = stringResource(R.string.cd_close_dialog)
+                contentDescription = stringResource(R.string.cd_close_dialog),
             )
         }
     },
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
         onDismissRequest = { if (dismissEnabled) onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = dismissEnabled,
-            dismissOnClickOutside = dismissEnabled
-        )
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = dismissEnabled,
+                dismissOnClickOutside = dismissEnabled,
+            ),
     ) {
         AccessibleDialogSurface(
             paneTitle = paneTitle,
-            modifier = Modifier
-                .imePadding()
-                .fillMaxWidth(widthFraction)
-                .fillMaxHeight(0.92f)
+            modifier =
+                Modifier
+                    .imePadding()
+                    .fillMaxWidth(widthFraction)
+                    .fillMaxHeight(0.92f),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp)
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
             ) {
                 AccessibleDialogHeader(
                     title = title,
                     subtitle = subtitle,
-                    trailingAction = headerAction
+                    trailingAction = headerAction,
                 )
                 content()
 
@@ -96,7 +98,7 @@ internal fun FullScreenEditorDialog(
                         text = saveError,
                         mode = LiveRegionMode.Assertive,
                         color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
                     )
                 }
 
@@ -106,7 +108,7 @@ internal fun FullScreenEditorDialog(
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = dismissEnabled,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(dismissLabel)
                     }
@@ -115,18 +117,19 @@ internal fun FullScreenEditorDialog(
                         Button(
                             onClick = onSave,
                             enabled = saveEnabled,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(8.dp)
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            shape = RoundedCornerShape(8.dp),
                         ) {
                             if (isSaving) {
                                 LiveProgressIndicator(
                                     stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
                                     modifier = Modifier.size(16.dp),
                                     color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
+                                    strokeWidth = 2.dp,
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("保存中...")

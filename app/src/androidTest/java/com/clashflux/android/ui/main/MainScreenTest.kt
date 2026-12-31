@@ -12,7 +12,6 @@ import org.junit.Rule
 import org.junit.Test
 
 class DashboardScreenTest {
-
     @get:Rule
     val composeTestRule = createComposeRule()
 
@@ -30,7 +29,7 @@ class DashboardScreenTest {
                     onToggleConnection = {},
                     onModeSelected = {},
                     onNavigateToProxies = {},
-                    onNavigateToProfiles = {}
+                    onNavigateToProfiles = {},
                 )
             }
         }

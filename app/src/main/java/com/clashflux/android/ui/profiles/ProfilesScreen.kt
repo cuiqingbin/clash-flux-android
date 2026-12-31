@@ -60,7 +60,7 @@ fun ProfilesScreen(
     },
     onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean = { _, _ -> false },
     loadProfileProxies: suspend (profileId: String) -> List<Map<String, Any>> = { emptyList() },
-    onSaveProfileProxies: suspend (profileId: String, proxies: List<Map<String, Any>>) -> Boolean = { _, _ -> false }
+    onSaveProfileProxies: suspend (profileId: String, proxies: List<Map<String, Any>>) -> Boolean = { _, _ -> false },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -71,76 +71,83 @@ fun ProfilesScreen(
     }
     var pendingExportProfileId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val activeDialogProfile = remember(profiles, activeDialog) {
-        profiles.findById(activeDialog?.profileId)
-    }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/x-yaml")
-    ) { targetUri ->
-        val exportId = pendingExportProfileId
-        pendingExportProfileId = null
-        if (targetUri == null || exportId == null) return@rememberLauncherForActivityResult
-        val exportingName = profiles.find { it.id == exportId }?.name ?: "配置"
-        scope.launch {
-            val yamlResult = runSuspendCatching { loadProfileYaml(exportId) }
-            val yaml = yamlResult.getOrElse { err ->
-                Toast.makeText(
-                    context,
-                    err.message ?: "读取配置失败，无法导出",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@launch
-            }
-            if (yaml.isBlank()) {
-                Toast.makeText(context, "配置内容为空，无法导出", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val writeResult = writeExportedYaml(context, targetUri, yaml)
-            Toast.makeText(
-                context,
-                writeResult.fold(
-                    onSuccess = { "已导出「$exportingName」" },
-                    onFailure = { it.message ?: "导出失败" }
-                ),
-                Toast.LENGTH_SHORT
-            ).show()
+    val activeDialogProfile =
+        remember(profiles, activeDialog) {
+            profiles.findById(activeDialog?.profileId)
         }
-    }
 
-    val hasRemoteProfiles = remember(profiles) {
-        profiles.any {
-            val u = it.url.trim()
-            u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)
+    val exportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/x-yaml"),
+        ) { targetUri ->
+            val exportId = pendingExportProfileId
+            pendingExportProfileId = null
+            if (targetUri == null || exportId == null) return@rememberLauncherForActivityResult
+            val exportingName = profiles.find { it.id == exportId }?.name ?: "配置"
+            scope.launch {
+                val yamlResult = runSuspendCatching { loadProfileYaml(exportId) }
+                val yaml =
+                    yamlResult.getOrElse { err ->
+                        Toast
+                            .makeText(
+                                context,
+                                err.message ?: "读取配置失败，无法导出",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        return@launch
+                    }
+                if (yaml.isBlank()) {
+                    Toast.makeText(context, "配置内容为空，无法导出", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val writeResult = writeExportedYaml(context, targetUri, yaml)
+                Toast
+                    .makeText(
+                        context,
+                        writeResult.fold(
+                            onSuccess = { "已导出「$exportingName」" },
+                            onFailure = { it.message ?: "导出失败" },
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+            }
         }
-    }
+
+    val hasRemoteProfiles =
+        remember(profiles) {
+            profiles.any {
+                val u = it.url.trim()
+                u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)
+            }
+        }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
                 ProfilesScreenHeader(
                     hasRemoteProfiles = hasRemoteProfiles,
                     isUpdateAllEnabled = busyProfileIds.isEmpty(),
-                    onUpdateAllProfiles = onUpdateAllProfiles
+                    onUpdateAllProfiles = onUpdateAllProfiles,
                 )
             }
 
             if (profiles.isEmpty()) {
                 item {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "暂无配置，请点击右下角按钮添加订阅",
                             color = ClashFluxTheme.colors.mutedText,
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
                         )
                     }
                 }
@@ -152,7 +159,7 @@ fun ProfilesScreen(
                         onSelect = { onSelectProfile(profile.id) },
                         onUpdate = { onUpdateProfile(profile.id) },
                         onDelete = { activeDialog = ProfileDialogState.DeleteConfirm(profile.id) },
-                        onShowMenu = { activeDialog = ProfileDialogState.ActionMenu(profile.id) }
+                        onShowMenu = { activeDialog = ProfileDialogState.ActionMenu(profile.id) },
                     )
                 }
             }
@@ -160,23 +167,24 @@ fun ProfilesScreen(
 
         FloatingActionButton(
             onClick = { if (!isAddingProfile) showAddDialog = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(24.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(24.dp),
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
+            contentColor = MaterialTheme.colorScheme.onPrimary,
         ) {
             if (isAddingProfile) {
                 LiveProgressIndicator(
                     stateDescriptionText = stringResource(R.string.cd_loading_add_profile),
                     modifier = Modifier.size(22.dp),
                     color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 2.dp
+                    strokeWidth = 2.dp,
                 )
             } else {
                 Icon(
                     painter = painterResource(R.drawable.ic_add),
-                    contentDescription = stringResource(R.string.cd_add_profile)
+                    contentDescription = stringResource(R.string.cd_add_profile),
                 )
             }
         }
@@ -202,7 +210,7 @@ fun ProfilesScreen(
                         showAddDialog = false
                     }
                     res
-                }
+                },
             )
         }
 
@@ -214,7 +222,7 @@ fun ProfilesScreen(
                     ProfileRestoreBackupDialog(
                         profile = targetProfile,
                         onDismiss = { activeDialog = null },
-                        onRestoreProfileBackup = onRestoreProfileBackup
+                        onRestoreProfileBackup = onRestoreProfileBackup,
                     )
                 }
 
@@ -222,7 +230,7 @@ fun ProfilesScreen(
                     ProfileDeleteConfirmDialog(
                         profile = targetProfile,
                         onDismiss = { activeDialog = null },
-                        onConfirmDelete = { onDeleteProfile(targetProfile.id) }
+                        onConfirmDelete = { onDeleteProfile(targetProfile.id) },
                     )
                 }
 
@@ -237,12 +245,13 @@ fun ProfilesScreen(
                         onUpdateProfile = { onUpdateProfile(targetProfile.id) },
                         onExportProfile = { exportingProfile ->
                             pendingExportProfileId = exportingProfile.id
-                            val safeName = exportingProfile.name
-                                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                .ifBlank { "clash-profile" }
+                            val safeName =
+                                exportingProfile.name
+                                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                    .ifBlank { "clash-profile" }
                             activeDialog = null
                             exportLauncher.launch("$safeName.yaml")
-                        }
+                        },
                     )
                 }
 
@@ -250,7 +259,7 @@ fun ProfilesScreen(
                     ProfileEditInfoHost(
                         profile = targetProfile,
                         onDismiss = { activeDialog = null },
-                        onEditProfileInfo = onEditProfileInfo
+                        onEditProfileInfo = onEditProfileInfo,
                     )
                 }
 
@@ -259,7 +268,7 @@ fun ProfilesScreen(
                         profile = targetProfile,
                         loadProfileYaml = loadProfileYaml,
                         onSaveProfileYaml = onSaveProfileYaml,
-                        onDismiss = { activeDialog = null }
+                        onDismiss = { activeDialog = null },
                     )
                 }
 
@@ -268,7 +277,7 @@ fun ProfilesScreen(
                         profile = targetProfile,
                         loadProfileRulesData = loadProfileRulesData,
                         onSaveProfileRules = onSaveProfileRules,
-                        onDismiss = { activeDialog = null }
+                        onDismiss = { activeDialog = null },
                     )
                 }
 
@@ -277,7 +286,7 @@ fun ProfilesScreen(
                         profile = targetProfile,
                         loadProfileProxies = loadProfileProxies,
                         onSaveProfileProxies = onSaveProfileProxies,
-                        onDismiss = { activeDialog = null }
+                        onDismiss = { activeDialog = null },
                     )
                 }
             }
@@ -285,5 +294,4 @@ fun ProfilesScreen(
     }
 }
 
-private fun List<Profile>.findById(id: String?): Profile? =
-    id?.let { targetId -> find { it.id == targetId } }
+private fun List<Profile>.findById(id: String?): Profile? = id?.let { targetId -> find { it.id == targetId } }

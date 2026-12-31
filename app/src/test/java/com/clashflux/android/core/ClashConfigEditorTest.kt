@@ -3,7 +3,6 @@ package com.clashflux.android.core
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.TrafficStats
-import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -11,30 +10,33 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.yaml.snakeyaml.Yaml
+import java.util.Locale
 
 class ClashConfigEditorTest {
-
     @Test
     fun `saveProxies preserves nested maps and reconciles proxy groups`() {
-        val baseYaml = VlessParser.parseToClashYaml(
-            listOf(
-                "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=reality&pbk=PK1&type=ws&path=%2Fws&host=ws.a.com#NodeA",
-                "trojan://pass@b.example.com:443#NodeB"
-            ).joinToString("\n")
-        )
+        val baseYaml =
+            VlessParser.parseToClashYaml(
+                listOf(
+                    "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=reality&pbk=PK1&type=ws&path=%2Fws&host=ws.a.com#NodeA",
+                    "trojan://pass@b.example.com:443#NodeB",
+                ).joinToString("\n"),
+            )
 
         val extracted = ClashConfigEditor.extractProxies(baseYaml).map { it.toMutableMap() }
         assertEquals(2, extracted.size)
 
         // Rename NodeA -> NodeA-Renamed and add NodeC while keeping ws-opts & reality-opts intact
         extracted[0]["name"] = "NodeA-Renamed"
-        val updatedProxies = extracted + mapOf(
-            "name" to "NodeC",
-            "type" to "hysteria2",
-            "server" to "c.example.com",
-            "port" to 443,
-            "password" to "p3"
-        )
+        val updatedProxies =
+            extracted +
+                mapOf(
+                    "name" to "NodeC",
+                    "type" to "hysteria2",
+                    "server" to "c.example.com",
+                    "port" to 443,
+                    "password" to "p3",
+                )
 
         val savedYaml = ClashConfigEditor.saveProxies(baseYaml, updatedProxies)
         val reExtracted = ClashConfigEditor.extractProxies(savedYaml)
@@ -57,13 +59,14 @@ class ClashConfigEditorTest {
 
     @Test
     fun `compound AND rules round-trip without comma corruption`() {
-        val baseYaml = """
+        val baseYaml =
+            """
             mode: rule
             rules:
               - 'AND,((DOMAIN,a.example.com),(NETWORK,tcp)),DIRECT'
               - DOMAIN-SUFFIX,google.com,PROXY # custom
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = ClashConfigEditor.parseRules(baseYaml)
         assertEquals(3, parsed.size)
@@ -94,9 +97,10 @@ class ClashConfigEditorTest {
 
     @Test
     fun `subscription userinfo parser normalizes expire timestamps`() {
-        val infoSec = ProfileRepository.parseSubscriptionUserInfo(
-            "upload=1024; download=2048; total=10737418240; expire=1790000000"
-        )
+        val infoSec =
+            ProfileRepository.parseSubscriptionUserInfo(
+                "upload=1024; download=2048; total=10737418240; expire=1790000000",
+            )
         assertEquals(1024L, infoSec.uploadBytes)
         assertEquals(2048L, infoSec.downloadBytes)
         assertEquals(10737418240L, infoSec.totalBytes)
@@ -108,12 +112,13 @@ class ClashConfigEditorTest {
 
     @Test
     fun `prepareRuntimeYaml prepends LAN bypass rules when enabled`() {
-        val source = """
+        val source =
+            """
             mode: rule
             rules:
               - DOMAIN-SUFFIX,example.com,PROXY
               - MATCH,PROXY
-        """.trimIndent()
+            """.trimIndent()
 
         val runtime = ClashConfigEditor.prepareRuntimeYaml(source, bypassLan = true)
         val rules = ClashConfigEditor.parseRules(runtime)
@@ -125,12 +130,13 @@ class ClashConfigEditorTest {
 
     @Test
     fun `validateYamlSyntax accepts valid mapping and rejects blank scalar or broken syntax`() {
-        val validYaml = """
+        val validYaml =
+            """
             mode: rule
             proxies: []
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
         assertNull(ClashConfigEditor.validateYamlSyntax(validYaml))
 
         assertNotNull(ClashConfigEditor.validateYamlSyntax("   "))
@@ -140,16 +146,18 @@ class ClashConfigEditorTest {
 
     @Test
     fun `mergeCustomRules prepends custom rules without duplicating incoming rules`() {
-        val incomingYaml = """
+        val incomingYaml =
+            """
             mode: rule
             rules:
               - DOMAIN,dup.example.com,DIRECT
               - MATCH,PROXY
-        """.trimIndent()
-        val customRules = listOf(
-            ClashRule(type = "DOMAIN-SUFFIX", payload = "mycustom.org", policy = "DIRECT", isCustom = true),
-            ClashRule(type = "DOMAIN", payload = "dup.example.com", policy = "DIRECT", isCustom = true)
-        )
+            """.trimIndent()
+        val customRules =
+            listOf(
+                ClashRule(type = "DOMAIN-SUFFIX", payload = "mycustom.org", policy = "DIRECT", isCustom = true),
+                ClashRule(type = "DOMAIN", payload = "dup.example.com", policy = "DIRECT", isCustom = true),
+            )
 
         val merged = ClashConfigEditor.mergeCustomRules(incomingYaml, customRules)
         val parsed = ClashConfigEditor.parseRules(merged)
@@ -162,13 +170,14 @@ class ClashConfigEditorTest {
 
     @Test
     fun `prepareRuntimeRules preserves whitelist rules without injecting GEOSITE google`() {
-        val whitelistYaml = """
+        val whitelistYaml =
+            """
             mode: rule
             rules:
               - DOMAIN-SUFFIX,google.com,Proxy
               - GEOSITE,cn,DIRECT
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
 
         val prepared = ClashConfigEditor.prepareRuntimeRules(whitelistYaml, bypassLan = false)
         val parsed = ClashConfigEditor.parseRules(prepared)
@@ -179,7 +188,8 @@ class ClashConfigEditorTest {
 
     @Test
     fun `extractAvailablePolicies returns group names proxy names and built-in policies`() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: HK-01
                 type: ss
@@ -195,7 +205,7 @@ class ClashConfigEditorTest {
                   - DIRECT
             rules:
               - MATCH,Proxy
-        """.trimIndent()
+            """.trimIndent()
 
         val policies = ClashConfigEditor.extractAvailablePolicies(yaml)
         assertTrue("Proxy" in policies)
@@ -206,7 +216,8 @@ class ClashConfigEditorTest {
 
     @Test
     fun `saveProxies reconciles empty proxy groups with DIRECT fallback`() {
-        val yaml = """
+        val yaml =
+            """
             proxies:
               - name: OnlyNode
                 type: ss
@@ -221,7 +232,7 @@ class ClashConfigEditorTest {
                   - OnlyNode
             rules:
               - MATCH,Proxy
-        """.trimIndent()
+            """.trimIndent()
 
         val saved = ClashConfigEditor.saveProxies(yaml, emptyList())
         val groups = YamlProxyGroupParser.parse(saved).groups
@@ -248,7 +259,8 @@ class ClashConfigEditorTest {
 
     @Test
     fun `extractProxies normalizes unquoted yaml dates to ISO-8601 strings`() {
-        val yamlWithDate = """
+        val yamlWithDate =
+            """
             proxies:
               - name: DateNode
                 type: ss
@@ -257,7 +269,7 @@ class ClashConfigEditorTest {
                 cipher: aes-128-gcm
                 password: pwd
                 expire-date: 2026-12-31
-        """.trimIndent()
+            """.trimIndent()
 
         val proxies = ClashConfigEditor.extractProxies(yamlWithDate)
         assertEquals(1, proxies.size)
@@ -280,7 +292,8 @@ class ClashConfigEditorTest {
         ClashConfigEditor.resetParseCountersForTesting()
 
         // Valid config with anchors & aliases
-        val validAnchored = """
+        val validAnchored =
+            """
             x-base: &base
               type: ss
               cipher: aes-128-gcm
@@ -292,7 +305,7 @@ class ClashConfigEditorTest {
                 password: pwd
             rules:
               - MATCH,DIRECT
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(validAnchored))
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
 
@@ -308,11 +321,12 @@ class ClashConfigEditorTest {
         assertTrue(ClashConfigEditor.validateYamlSyntax("a: *undefined_anchor\n") != null)
 
         // Excessive nesting depth (> 50) rejected
-        val deepYaml = buildString {
-            repeat(55) { append("[") }
-            append("1")
-            repeat(55) { append("]") }
-        }
+        val deepYaml =
+            buildString {
+                repeat(55) { append("[") }
+                append("1")
+                repeat(55) { append("]") }
+            }
         assertTrue(ClashConfigEditor.validateYamlSyntax("deep: $deepYaml\n") != null)
 
         // Excessive aliases (> 50) rejected
@@ -331,7 +345,8 @@ class ClashConfigEditorTest {
 
     @Test
     fun saveRulesAndSaveProxies_insertAndReplaceBeforeDocumentEndMarker() {
-        val yamlWithoutRules = """
+        val yamlWithoutRules =
+            """
             ---
             port: 7890
             proxies:
@@ -343,16 +358,17 @@ class ClashConfigEditorTest {
                 password: pwd
             ...
             # trailing note
-        """.trimIndent()
+            """.trimIndent()
 
         // 缺失 rules 分段时，saveRules 应插入到 `...` 之前并保持单文档合法
-        val withRules = ClashConfigEditor.saveRules(
-            yamlWithoutRules,
-            listOf(
-                ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"),
-                ClashRule(type = "MATCH", payload = "", policy = "DIRECT")
+        val withRules =
+            ClashConfigEditor.saveRules(
+                yamlWithoutRules,
+                listOf(
+                    ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"),
+                    ClashRule(type = "MATCH", payload = "", policy = "DIRECT"),
+                ),
             )
-        )
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(withRules))
         assertTrue(withRules.indexOf("rules:") in 0 until withRules.indexOf("..."))
         assertTrue(withRules.contains("# trailing note"))
@@ -361,19 +377,20 @@ class ClashConfigEditorTest {
         val extractedProxies = YamlDocumentCodec.extractTopLevelSection(withRules, "proxies")
         assertTrue(extractedProxies != null && !extractedProxies.contains("..."))
 
-        val updatedProxies = ClashConfigEditor.saveProxies(
-            withRules,
-            listOf(
-                linkedMapOf(
-                    "name" to "NodeB",
-                    "type" to "ss",
-                    "server" to "1.2.3.4",
-                    "port" to 8388,
-                    "cipher" to "aes-128-gcm",
-                    "password" to "pwd"
-                )
+        val updatedProxies =
+            ClashConfigEditor.saveProxies(
+                withRules,
+                listOf(
+                    linkedMapOf(
+                        "name" to "NodeB",
+                        "type" to "ss",
+                        "server" to "1.2.3.4",
+                        "port" to 8388,
+                        "cipher" to "aes-128-gcm",
+                        "password" to "pwd",
+                    ),
+                ),
             )
-        )
         assertEquals(null, ClashConfigEditor.validateYamlSyntax(updatedProxies))
         assertTrue(updatedProxies.indexOf("NodeB") in 0 until updatedProxies.indexOf("..."))
     }
@@ -381,7 +398,8 @@ class ClashConfigEditorTest {
     @Test
     fun multiSectionCodec_handlesDuplicateKeysFlowRootMissingSectionsAndUnicodeLineBreaks() {
         // 重复顶层键：提取取最后一次出现，替换保留首次位置并丢弃后续重复块
-        val duplicateKeyYaml = """
+        val duplicateKeyYaml =
+            """
             port: 7890
             proxies:
               - name: OldNode
@@ -398,24 +416,25 @@ class ClashConfigEditorTest {
                 port: 443
                 cipher: aes-128-gcm
                 password: new
-        """.trimIndent()
+            """.trimIndent()
 
         val extracted = ClashConfigEditor.extractProxies(duplicateKeyYaml)
         assertEquals(listOf("LatestNode"), extracted.map { it["name"] })
 
-        val replaced = ClashConfigEditor.saveProxies(
-            duplicateKeyYaml,
-            listOf(
-                linkedMapOf(
-                    "name" to "ReplacedNode",
-                    "type" to "ss",
-                    "server" to "3.3.3.3",
-                    "port" to 443,
-                    "cipher" to "aes-128-gcm",
-                    "password" to "pwd"
-                )
+        val replaced =
+            ClashConfigEditor.saveProxies(
+                duplicateKeyYaml,
+                listOf(
+                    linkedMapOf(
+                        "name" to "ReplacedNode",
+                        "type" to "ss",
+                        "server" to "3.3.3.3",
+                        "port" to 443,
+                        "cipher" to "aes-128-gcm",
+                        "password" to "pwd",
+                    ),
+                ),
             )
-        )
         assertEquals(1, Regex("(?m)^proxies:").findAll(replaced).count())
         assertEquals(listOf("ReplacedNode"), ClashConfigEditor.extractProxies(replaced).map { it["name"] })
 

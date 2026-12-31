@@ -2,15 +2,14 @@ package com.clashflux.android.core
 
 import android.util.Log
 import com.clashflux.android.data.AppSettings
-import java.io.File
 import kotlinx.coroutines.CancellationException
+import java.io.File
 
 /**
  * Manages runtime `config.yaml` backup, atomic rollback, cleanup, fingerprint calculation,
  * and default config generation for [MihomoCoreManager].
  */
 internal object RuntimeConfigBackupManager {
-
     private const val TAG = "MihomoCoreManager"
 
     internal fun computeRuntimeSettingsHash(settings: AppSettings): Int {
@@ -27,7 +26,7 @@ internal object RuntimeConfigBackupManager {
 
     internal fun buildConfigFingerprint(
         configFile: File,
-        settings: AppSettings
+        settings: AppSettings,
     ): MihomoCoreManager.LoadedConfigFingerprint {
         val canonicalPath = runCatching { configFile.canonicalPath }.getOrDefault(configFile.absolutePath)
         return MihomoCoreManager.LoadedConfigFingerprint(
@@ -35,7 +34,7 @@ internal object RuntimeConfigBackupManager {
             fileLength = configFile.length(),
             lastModified = configFile.lastModified(),
             runtimeSettingsHash = computeRuntimeSettingsHash(settings),
-            bypassLan = settings.bypassLan
+            bypassLan = settings.bypassLan,
         )
     }
 
@@ -47,17 +46,18 @@ internal object RuntimeConfigBackupManager {
         configFile: File,
         targetFile: File,
         backupFile: File,
-        settings: AppSettings
+        settings: AppSettings,
     ): String? {
         return try {
             val rawText = configFile.readText()
-            val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(
-                rawProfileYaml = rawText,
-                bypassLan = settings.bypassLan,
-                mixedPort = settings.mixedPort,
-                httpPort = settings.httpPort,
-                socksPort = settings.socksPort
-            )
+            val runtimeYaml =
+                ClashConfigEditor.prepareRuntimeYaml(
+                    rawProfileYaml = rawText,
+                    bypassLan = settings.bypassLan,
+                    mixedPort = settings.mixedPort,
+                    httpPort = settings.httpPort,
+                    socksPort = settings.socksPort,
+                )
             if (runtimeYaml.isBlank()) {
                 cleanupRuntimeBackupFile(backupFile)
                 return "生成的运行时配置为空"
@@ -74,7 +74,10 @@ internal object RuntimeConfigBackupManager {
         }
     }
 
-    internal fun createRuntimeBackupFile(targetFile: File, backupFile: File): Boolean {
+    internal fun createRuntimeBackupFile(
+        targetFile: File,
+        backupFile: File,
+    ): Boolean {
         if (!targetFile.exists() || targetFile.length() == 0L) {
             cleanupRuntimeBackupFile(backupFile)
             return false
@@ -95,16 +98,21 @@ internal object RuntimeConfigBackupManager {
         }
     }
 
-    internal fun restorePreviousConfig(targetFile: File, backupFile: File, hasBackup: Boolean) {
+    internal fun restorePreviousConfig(
+        targetFile: File,
+        backupFile: File,
+        hasBackup: Boolean,
+    ) {
         if (!hasBackup || !backupFile.exists() || backupFile.length() == 0L) {
             cleanupRuntimeBackupFile(backupFile)
             return
         }
-        val restored = runCatching {
-            AtomicFileOps.copyFileAtomic(backupFile, targetFile, requireNonEmpty = true)
-        }.onFailure { err ->
-            runCatching { Log.e(TAG, "Failed restoring previous config.yaml from backup", err) }
-        }.getOrDefault(false)
+        val restored =
+            runCatching {
+                AtomicFileOps.copyFileAtomic(backupFile, targetFile, requireNonEmpty = true)
+            }.onFailure { err ->
+                runCatching { Log.e(TAG, "Failed restoring previous config.yaml from backup", err) }
+            }.getOrDefault(false)
         if (restored) {
             cleanupRuntimeBackupFile(backupFile)
         } else {
@@ -112,8 +120,8 @@ internal object RuntimeConfigBackupManager {
         }
     }
 
-    internal fun getDefaultConfig(): String {
-        return buildString {
+    internal fun getDefaultConfig(): String =
+        buildString {
             appendLine("port: 7890")
             appendLine("socks-port: 7891")
             appendLine("mixed-port: 7892")
@@ -132,5 +140,4 @@ internal object RuntimeConfigBackupManager {
             appendLine("rules:")
             append("  - MATCH,🚀 节点选择")
         }
-    }
 }

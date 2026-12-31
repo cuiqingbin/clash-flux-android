@@ -5,7 +5,6 @@ import android.net.Network
 import com.clashflux.android.data.VpnRouteSnapshot
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.TrafficStats
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,12 +12,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 进程级 VPN 状态总线与错误通道，集中维护连接状态、路由快照、流量指标及当前活跃实例标识。
  */
 internal object VpnServiceStateBus {
-
     internal const val PREFS_TRAFFIC = "clash_flux_traffic"
 
     private val nextServiceInstanceId = AtomicLong(0L)
@@ -85,11 +84,12 @@ internal object VpnServiceStateBus {
         hasActiveServiceInstance = true
     }
 
-    fun isServiceInstanceActive(instanceId: Long): Boolean =
-        isServiceInstanceActive(instanceId, activeServiceInstanceId)
+    fun isServiceInstanceActive(instanceId: Long): Boolean = isServiceInstanceActive(instanceId, activeServiceInstanceId)
 
-    fun isServiceInstanceActive(instanceId: Long, currentActiveId: Long): Boolean =
-        instanceId != 0L && instanceId == currentActiveId
+    fun isServiceInstanceActive(
+        instanceId: Long,
+        currentActiveId: Long,
+    ): Boolean = instanceId != 0L && instanceId == currentActiveId
 
     fun markInstanceDestroyedIfActive(instanceId: Long) {
         if (isServiceInstanceActive(instanceId)) {
@@ -118,7 +118,11 @@ internal object VpnServiceStateBus {
         currentUnderlyingNetwork = network
     }
 
-    fun resetSessionCounters(baseUp: Long, baseDown: Long, connectedAtElapsedMs: Long) {
+    fun resetSessionCounters(
+        baseUp: Long,
+        baseDown: Long,
+        connectedAtElapsedMs: Long,
+    ) {
         sessionBaselineUp = baseUp
         sessionBaselineDown = baseDown
         connectedAtRealtime = connectedAtElapsedMs
@@ -140,7 +144,10 @@ internal object VpnServiceStateBus {
         _currentSpeed.value = speed
     }
 
-    fun updateSessionBaseline(up: Long, down: Long) {
+    fun updateSessionBaseline(
+        up: Long,
+        down: Long,
+    ) {
         sessionBaselineUp = up
         sessionBaselineDown = down
     }
@@ -157,15 +164,16 @@ internal object VpnServiceStateBus {
         _speedHistory.value = history
     }
 
-    fun hasTrafficUiSubscribersFlow(): Flow<Boolean> = combine(
-        _currentSpeed.subscriptionCount,
-        _sessionTraffic.subscriptionCount,
-        _totalTraffic.subscriptionCount,
-        _connectedDurationSeconds.subscriptionCount,
-        _speedHistory.subscriptionCount
-    ) { counts ->
-        counts.any { it > 0 }
-    }.distinctUntilChanged()
+    fun hasTrafficUiSubscribersFlow(): Flow<Boolean> =
+        combine(
+            _currentSpeed.subscriptionCount,
+            _sessionTraffic.subscriptionCount,
+            _totalTraffic.subscriptionCount,
+            _connectedDurationSeconds.subscriptionCount,
+            _speedHistory.subscriptionCount,
+        ) { counts ->
+            counts.any { it > 0 }
+        }.distinctUntilChanged()
 
     fun ensureTotalTrafficLoaded(context: Context) {
         ensureTotalTrafficLoadedWith {
@@ -184,7 +192,7 @@ internal object VpnServiceStateBus {
             _totalTraffic.update { current ->
                 TrafficStats(
                     up = current.up + savedUp,
-                    down = current.down + savedDown
+                    down = current.down + savedDown,
                 )
             }
             totalTrafficLoaded = true

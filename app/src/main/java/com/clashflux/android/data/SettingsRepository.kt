@@ -14,30 +14,33 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.model.ProxyMode
-import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-internal fun createSettingsCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> =
-    ReplaceFileCorruptionHandler { emptyPreferences() }
+internal fun createSettingsCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> = ReplaceFileCorruptionHandler { emptyPreferences() }
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "clash_flux_settings",
-    corruptionHandler = createSettingsCorruptionHandler()
+    corruptionHandler = createSettingsCorruptionHandler(),
 )
 
-enum class PerAppMode(val label: String) {
+enum class PerAppMode(
+    val label: String,
+) {
     ALL("全部应用走代理"),
     BYPASS_SELECTED("绕过已选应用 (黑名单)"),
-    PROXY_SELECTED("仅代理已选应用 (白名单)")
+    PROXY_SELECTED("仅代理已选应用 (白名单)"),
 }
 
-enum class ThemeMode(val label: String) {
+enum class ThemeMode(
+    val label: String,
+) {
     SYSTEM("跟随系统"),
     LIGHT("浅色模式"),
-    DARK("深色模式")
+    DARK("深色模式"),
 }
 
 data class AppSettings(
@@ -55,14 +58,14 @@ data class AppSettings(
     val mixedPort: Int = SettingsRepository.DEFAULT_MIXED_PORT,
     val httpPort: Int = SettingsRepository.DEFAULT_HTTP_PORT,
     val socksPort: Int = SettingsRepository.DEFAULT_SOCKS_PORT,
-    val autoUpdateProfiles: Boolean = false
+    val autoUpdateProfiles: Boolean = false,
 )
 
 data class VpnRouteSnapshot(
     val perAppMode: PerAppMode,
     val perAppPackages: Set<String>,
     val ipv6Enabled: Boolean,
-    val bypassLan: Boolean
+    val bypassLan: Boolean,
 ) {
     fun differsFrom(settings: AppSettings): Boolean =
         perAppMode != settings.perAppMode ||
@@ -73,25 +76,45 @@ data class VpnRouteSnapshot(
 
 interface SettingsStore {
     val settingsFlow: Flow<AppSettings>
+
     suspend fun getSnapshot(): AppSettings
+
     suspend fun setAllowLan(enabled: Boolean)
+
     suspend fun setIpv6Enabled(enabled: Boolean)
+
     suspend fun setStartOnBoot(enabled: Boolean)
+
     suspend fun setBypassLan(enabled: Boolean)
+
     suspend fun setLogLevel(level: String)
+
     suspend fun setProxyMode(mode: ProxyMode)
-    suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int)
+
+    suspend fun setProxyPorts(
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int,
+    )
+
     suspend fun setAutoUpdateProfiles(enabled: Boolean)
+
     suspend fun setPerAppMode(mode: PerAppMode)
+
     suspend fun togglePerAppPackage(packageName: String)
+
     suspend fun setPerAppPackages(packages: Set<String>)
+
     suspend fun setHideSystemApps(hide: Boolean)
+
     suspend fun setThemeMode(mode: ThemeMode)
+
     suspend fun setDynamicColor(enabled: Boolean)
 }
 
-class SettingsRepository internal constructor(private val dataStore: DataStore<Preferences>) : SettingsStore {
-
+class SettingsRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
+) : SettingsStore {
     private constructor(context: Context) : this(context.applicationContext.settingsDataStore)
 
     private object Keys {
@@ -112,15 +135,15 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
         val AUTO_UPDATE_PROFILES = booleanPreferencesKey("auto_update_profiles")
     }
 
-    override val settingsFlow: Flow<AppSettings> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }
-        .map { prefs -> prefs.toAppSettings() }
+    override val settingsFlow: Flow<AppSettings> =
+        dataStore.data
+            .catch { exception ->
+                if (exception is IOException) {
+                    emit(emptyPreferences())
+                } else {
+                    throw exception
+                }
+            }.map { prefs -> prefs.toAppSettings() }
 
     override suspend fun getSnapshot(): AppSettings = settingsFlow.first()
 
@@ -149,7 +172,11 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
 
     override suspend fun setAutoUpdateProfiles(enabled: Boolean) = updatePref(Keys.AUTO_UPDATE_PROFILES, enabled)
 
-    override suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int) {
+    override suspend fun setProxyPorts(
+        mixedPort: Int,
+        httpPort: Int,
+        socksPort: Int,
+    ) {
         val safeMixed = normalizePort(mixedPort, DEFAULT_MIXED_PORT)
         val safeHttp = normalizePort(httpPort, DEFAULT_HTTP_PORT)
         val safeSocks = normalizePort(socksPort, DEFAULT_SOCKS_PORT)
@@ -169,15 +196,19 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
     override suspend fun togglePerAppPackage(packageName: String) {
         dataStore.edit { prefs ->
             val current = prefs[Keys.PER_APP_PACKAGES] ?: emptySet()
-            prefs[Keys.PER_APP_PACKAGES] = if (packageName in current) {
-                current - packageName
-            } else {
-                current + packageName
-            }
+            prefs[Keys.PER_APP_PACKAGES] =
+                if (packageName in current) {
+                    current - packageName
+                } else {
+                    current + packageName
+                }
         }
     }
 
-    private suspend fun <T> updatePref(key: Preferences.Key<T>, value: T) {
+    private suspend fun <T> updatePref(
+        key: Preferences.Key<T>,
+        value: T,
+    ) {
         dataStore.edit { prefs ->
             prefs[key] = value
         }
@@ -210,7 +241,7 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
             mixedPort = normalizePort(this[Keys.MIXED_PORT] ?: DEFAULT_MIXED_PORT, DEFAULT_MIXED_PORT),
             httpPort = normalizePort(this[Keys.HTTP_PORT] ?: DEFAULT_HTTP_PORT, DEFAULT_HTTP_PORT),
             socksPort = normalizePort(this[Keys.SOCKS_PORT] ?: DEFAULT_SOCKS_PORT, DEFAULT_SOCKS_PORT),
-            autoUpdateProfiles = this[Keys.AUTO_UPDATE_PROFILES] ?: false
+            autoUpdateProfiles = this[Keys.AUTO_UPDATE_PROFILES] ?: false,
         )
     }
 
@@ -220,13 +251,15 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
         const val DEFAULT_MIXED_PORT = 7892
         val VALID_LOG_LEVELS = listOf("silent", "error", "warning", "info", "debug")
 
-        fun normalizePort(port: Int, fallback: Int): Int {
-            return if (port in 1024..65535 && port != MihomoControllerClient.CONTROLLER_PORT) {
+        fun normalizePort(
+            port: Int,
+            fallback: Int,
+        ): Int =
+            if (port in 1024..65535 && port != MihomoControllerClient.CONTROLLER_PORT) {
                 port
             } else {
                 fallback
             }
-        }
 
         fun normalizeLogLevelSetting(raw: String?): String {
             val clean = raw?.trim()?.lowercase()
@@ -237,10 +270,9 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
         @Volatile
         private var instance: SettingsRepository? = null
 
-        fun getInstance(context: Context): SettingsRepository {
-            return instance ?: synchronized(this) {
+        fun getInstance(context: Context): SettingsRepository =
+            instance ?: synchronized(this) {
                 instance ?: SettingsRepository(context.applicationContext).also { instance = it }
             }
-        }
     }
 }

@@ -42,56 +42,59 @@ data class ClashFluxExtendedColors(
     val latencyGood: Color = success,
     val latencyMedium: Color = warning,
     val latencyBad: Color = danger,
-    val latencyTimeout: Color = neutral
+    val latencyTimeout: Color = neutral,
 )
 
-internal val LightClashFluxExtendedColors = ClashFluxExtendedColors(
-    success = ClashLightSuccess,
-    warning = ClashLightWarning,
-    danger = ClashLightDanger,
-    neutral = ClashLightNeutral,
-    mutedText = ClashLightMutedText,
-    mutedIcon = ClashLightMutedIcon,
-    info = ClashLightInfo,
-    warningContainer = WarningBannerContainer,
-    brandGradientStart = BrandGradientStart,
-    brandGradientEnd = BrandGradientEnd,
-    onBrandGradient = BrandOnGradient,
-    trafficDownload = TrafficDownloadLight,
-    trafficUpload = TrafficUploadLight,
-    trafficUploadHatch = Color.White.copy(alpha = 0.55f),
-    statusConnected = StatusConnectedLight,
-    latencyGood = LatencyGoodLight,
-    latencyMedium = LatencyMediumLight,
-    latencyBad = LatencyBadLight,
-    latencyTimeout = LatencyTimeoutLight
-)
+internal val LightClashFluxExtendedColors =
+    ClashFluxExtendedColors(
+        success = ClashLightSuccess,
+        warning = ClashLightWarning,
+        danger = ClashLightDanger,
+        neutral = ClashLightNeutral,
+        mutedText = ClashLightMutedText,
+        mutedIcon = ClashLightMutedIcon,
+        info = ClashLightInfo,
+        warningContainer = WarningBannerContainer,
+        brandGradientStart = BrandGradientStart,
+        brandGradientEnd = BrandGradientEnd,
+        onBrandGradient = BrandOnGradient,
+        trafficDownload = TrafficDownloadLight,
+        trafficUpload = TrafficUploadLight,
+        trafficUploadHatch = Color.White.copy(alpha = 0.55f),
+        statusConnected = StatusConnectedLight,
+        latencyGood = LatencyGoodLight,
+        latencyMedium = LatencyMediumLight,
+        latencyBad = LatencyBadLight,
+        latencyTimeout = LatencyTimeoutLight,
+    )
 
-internal val DarkClashFluxExtendedColors = ClashFluxExtendedColors(
-    success = ClashDarkSuccess,
-    warning = ClashDarkWarning,
-    danger = ClashDarkDanger,
-    neutral = ClashDarkNeutral,
-    mutedText = ClashDarkMutedText,
-    mutedIcon = ClashDarkMutedIcon,
-    info = ClashDarkInfo,
-    warningContainer = WarningBannerContainer,
-    brandGradientStart = BrandGradientStart,
-    brandGradientEnd = BrandGradientEnd,
-    onBrandGradient = BrandOnGradient,
-    trafficDownload = TrafficDownload,
-    trafficUpload = TrafficUpload,
-    trafficUploadHatch = VergeDarkSurface.copy(alpha = 0.80f),
-    statusConnected = StatusConnected,
-    latencyGood = LatencyGood,
-    latencyMedium = LatencyMedium,
-    latencyBad = LatencyBad,
-    latencyTimeout = LatencyTimeout
-)
+internal val DarkClashFluxExtendedColors =
+    ClashFluxExtendedColors(
+        success = ClashDarkSuccess,
+        warning = ClashDarkWarning,
+        danger = ClashDarkDanger,
+        neutral = ClashDarkNeutral,
+        mutedText = ClashDarkMutedText,
+        mutedIcon = ClashDarkMutedIcon,
+        info = ClashDarkInfo,
+        warningContainer = WarningBannerContainer,
+        brandGradientStart = BrandGradientStart,
+        brandGradientEnd = BrandGradientEnd,
+        onBrandGradient = BrandOnGradient,
+        trafficDownload = TrafficDownload,
+        trafficUpload = TrafficUpload,
+        trafficUploadHatch = VergeDarkSurface.copy(alpha = 0.80f),
+        statusConnected = StatusConnected,
+        latencyGood = LatencyGood,
+        latencyMedium = LatencyMedium,
+        latencyBad = LatencyBad,
+        latencyTimeout = LatencyTimeout,
+    )
 
-internal val LocalClashFluxExtendedColors = staticCompositionLocalOf {
-    LightClashFluxExtendedColors
-}
+internal val LocalClashFluxExtendedColors =
+    staticCompositionLocalOf {
+        LightClashFluxExtendedColors
+    }
 
 object ClashFluxTheme {
     val colors: ClashFluxExtendedColors
@@ -100,39 +103,41 @@ object ClashFluxTheme {
         get() = LocalClashFluxExtendedColors.current
 }
 
-internal val DarkColorScheme = darkColorScheme(
-    primary = ClashDarkPrimary,
-    onPrimary = ClashDarkOnPrimary,
-    secondary = ClashDarkSecondary,
-    onSecondary = ClashDarkOnSecondary,
-    error = ClashDarkError,
-    onError = ClashDarkOnError,
-    background = VergeDarkBackground,
-    surface = VergeDarkSurface,
-    surfaceVariant = VergeDarkSurfaceVariant,
-    onBackground = VergeDarkTextPrimary,
-    onSurface = VergeDarkTextPrimary,
-    onSurfaceVariant = ClashDarkMutedText,
-    outline = ClashDarkOutline,
-    outlineVariant = VergeDarkBorder
-)
+internal val DarkColorScheme =
+    darkColorScheme(
+        primary = ClashDarkPrimary,
+        onPrimary = ClashDarkOnPrimary,
+        secondary = ClashDarkSecondary,
+        onSecondary = ClashDarkOnSecondary,
+        error = ClashDarkError,
+        onError = ClashDarkOnError,
+        background = VergeDarkBackground,
+        surface = VergeDarkSurface,
+        surfaceVariant = VergeDarkSurfaceVariant,
+        onBackground = VergeDarkTextPrimary,
+        onSurface = VergeDarkTextPrimary,
+        onSurfaceVariant = ClashDarkMutedText,
+        outline = ClashDarkOutline,
+        outlineVariant = VergeDarkBorder,
+    )
 
-internal val LightColorScheme = lightColorScheme(
-    primary = ClashLightPrimary,
-    onPrimary = ClashLightOnPrimary,
-    secondary = ClashLightSecondary,
-    onSecondary = ClashLightOnSecondary,
-    error = ClashLightError,
-    onError = ClashLightOnError,
-    background = VergeLightBackground,
-    surface = VergeLightSurface,
-    surfaceVariant = VergeLightSurfaceVariant,
-    onBackground = VergeLightTextPrimary,
-    onSurface = VergeLightTextPrimary,
-    onSurfaceVariant = ClashLightMutedText,
-    outline = ClashLightOutline,
-    outlineVariant = VergeLightBorder
-)
+internal val LightColorScheme =
+    lightColorScheme(
+        primary = ClashLightPrimary,
+        onPrimary = ClashLightOnPrimary,
+        secondary = ClashLightSecondary,
+        onSecondary = ClashLightOnSecondary,
+        error = ClashLightError,
+        onError = ClashLightOnError,
+        background = VergeLightBackground,
+        surface = VergeLightSurface,
+        surfaceVariant = VergeLightSurfaceVariant,
+        onBackground = VergeLightTextPrimary,
+        onSurface = VergeLightTextPrimary,
+        onSurfaceVariant = ClashLightMutedText,
+        outline = ClashLightOutline,
+        outlineVariant = VergeLightBorder,
+    )
 
 @Composable
 fun ClashFluxTheme(
@@ -140,14 +145,21 @@ fun ClashFluxTheme(
     dynamicColor: Boolean = false, // Default to true ClashFlux branding instead of generic dynamic color
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme =
+        when {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                val context = LocalContext.current
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+
+            darkTheme -> {
+                DarkColorScheme
+            }
+
+            else -> {
+                LightColorScheme
+            }
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
     val extendedColors = if (darkTheme) DarkClashFluxExtendedColors else LightClashFluxExtendedColors
 
     val view = LocalView.current
@@ -164,7 +176,7 @@ fun ClashFluxTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
-            content = content
+            content = content,
         )
     }
 }
@@ -178,6 +190,6 @@ fun clashFluxSwitchColors(): SwitchColors {
         checkedBorderColor = Color.Transparent,
         uncheckedThumbColor = if (isDark) SwitchDarkUncheckedThumb else SwitchLightUncheckedThumb,
         uncheckedTrackColor = if (isDark) SwitchDarkUncheckedTrack else SwitchLightUncheckedTrack,
-        uncheckedBorderColor = if (isDark) SwitchDarkUncheckedBorder else SwitchLightUncheckedBorder
+        uncheckedBorderColor = if (isDark) SwitchDarkUncheckedBorder else SwitchLightUncheckedBorder,
     )
 }

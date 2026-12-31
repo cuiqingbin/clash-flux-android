@@ -1,34 +1,34 @@
 package com.clashflux.android.core
 
-import java.io.ByteArrayOutputStream
-import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import java.io.ByteArrayOutputStream
+import java.util.Base64
 
 object VlessParser {
-
-    private val schemes = listOf(
-        "vless://",
-        "vmess://",
-        "ss://",
-        "trojan://",
-        "hysteria2://",
-        "hy2://",
-        "tuic://",
-        "wireguard://",
-        "wg://",
-        "socks://",
-        "socks5://"
-    )
+    private val schemes =
+        listOf(
+            "vless://",
+            "vmess://",
+            "ss://",
+            "trojan://",
+            "hysteria2://",
+            "hy2://",
+            "tuic://",
+            "wireguard://",
+            "wg://",
+            "socks://",
+            "socks5://",
+        )
 
     private data class ParsedUriParts(
         val authorityPart: String,
         val queryParams: Map<String, String>,
-        val remark: String
+        val remark: String,
     )
 
     private data class StandardUri(
@@ -36,7 +36,7 @@ object VlessParser {
         val server: String,
         val port: Int,
         val queryParams: Map<String, String>,
-        val remark: String
+        val remark: String,
     )
 
     private val doubleEncodedParamRegex = Regex("""^[A-Za-z0-9_-]+=.*$""")
@@ -55,7 +55,10 @@ object VlessParser {
      * Parses single or multiple node lines (or Base64-encoded subscription text) into a valid
      * Mihomo YAML configuration. If [text] is already a Clash YAML configuration, returns it directly.
      */
-    fun parseToClashYaml(text: String, defaultName: String = "订阅配置"): String {
+    fun parseToClashYaml(
+        text: String,
+        defaultName: String = "订阅配置",
+    ): String {
         val trimmed = ClashConfigEditor.sanitizeYaml(text).trim()
         if (trimmed.isEmpty()) return ""
 
@@ -93,39 +96,42 @@ object VlessParser {
 
         if (proxies.isEmpty()) return ""
 
-        val header = buildString {
-            appendLine("port: 7890")
-            appendLine("socks-port: 7891")
-            appendLine("mixed-port: 7892")
-            appendLine("allow-lan: false")
-            appendLine("mode: rule")
-            appendLine("log-level: info")
-            appendLine("unified-delay: true")
-            appendLine("tcp-concurrent: true")
-            appendLine(ClashConfigEditor.buildDefaultMobileDnsSection())
-            appendLine(ClashConfigEditor.buildDefaultMobileSnifferSection())
-        }
+        val header =
+            buildString {
+                appendLine("port: 7890")
+                appendLine("socks-port: 7891")
+                appendLine("mixed-port: 7892")
+                appendLine("allow-lan: false")
+                appendLine("mode: rule")
+                appendLine("log-level: info")
+                appendLine("unified-delay: true")
+                appendLine("tcp-concurrent: true")
+                appendLine(ClashConfigEditor.buildDefaultMobileDnsSection())
+                appendLine(ClashConfigEditor.buildDefaultMobileSnifferSection())
+            }
 
         val proxiesYaml = ClashConfigEditor.dumpYamlSection("proxies", proxies)
-        val proxyGroupsYaml = ClashConfigEditor.dumpYamlSection(
-            "proxy-groups",
-            listOf(
-                linkedMapOf(
-                    "name" to "🚀 节点选择",
-                    "type" to "select",
-                    "proxies" to (proxyNames + listOf("⚡ 自动选择", "DIRECT"))
+        val proxyGroupsYaml =
+            ClashConfigEditor.dumpYamlSection(
+                "proxy-groups",
+                listOf(
+                    linkedMapOf(
+                        "name" to "🚀 节点选择",
+                        "type" to "select",
+                        "proxies" to (proxyNames + listOf("⚡ 自动选择", "DIRECT")),
+                    ),
+                    linkedMapOf(
+                        "name" to "⚡ 自动选择",
+                        "type" to "url-test",
+                        "url" to "https://www.gstatic.com/generate_204",
+                        "interval" to 300,
+                        "proxies" to proxyNames,
+                    ),
                 ),
-                linkedMapOf(
-                    "name" to "⚡ 自动选择",
-                    "type" to "url-test",
-                    "url" to "https://www.gstatic.com/generate_204",
-                    "interval" to 300,
-                    "proxies" to proxyNames
-                )
             )
-        )
 
-        val rulesYaml = """
+        val rulesYaml =
+            """
             rules:
               - GEOIP,lan,DIRECT,no-resolve
               - GEOSITE,category-ads-all,REJECT
@@ -133,7 +139,7 @@ object VlessParser {
               - GEOSITE,cn,DIRECT
               - GEOIP,CN,DIRECT,no-resolve
               - MATCH,🚀 节点选择
-        """.trimIndent()
+            """.trimIndent()
 
         return listOf(header.trimEnd(), proxiesYaml, proxyGroupsYaml, rulesYaml).joinToString("\n\n") + "\n"
     }
@@ -151,13 +157,19 @@ object VlessParser {
             (hasProviders && (hasGroups || hasRules))
     }
 
-    private fun deduplicateName(baseName: String, seenCounts: MutableMap<String, Int>): String {
+    private fun deduplicateName(
+        baseName: String,
+        seenCounts: MutableMap<String, Int>,
+    ): String {
         val count = seenCounts.getOrDefault(baseName, 0) + 1
         seenCounts[baseName] = count
         return if (count == 1) baseName else "$baseName ($count)"
     }
 
-    private fun parseNode(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseNode(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         val trimmed = uriString.trim()
         return when {
             trimmed.startsWith("vless://", ignoreCase = true) -> parseVless(trimmed, index)
@@ -175,31 +187,30 @@ object VlessParser {
         }
     }
 
-    private fun isTruthyParam(value: String?): Boolean {
-        return value == "1" || value.equals("true", ignoreCase = true)
-    }
+    private fun isTruthyParam(value: String?): Boolean = value == "1" || value.equals("true", ignoreCase = true)
 
     private fun splitUriParts(
         uriString: String,
         schemePrefix: String,
-        defaultRemark: String
+        defaultRemark: String,
     ): ParsedUriParts? {
         if (uriString.length <= schemePrefix.length) return null
         val rawBody = uriString.substring(schemePrefix.length)
         val rawHashIdx = rawBody.indexOf('#')
-        val (mainPart, remark) = if (rawHashIdx != -1) {
-            rawBody.substring(0, rawHashIdx) to
-                percentDecodeUtf8(rawBody.substring(rawHashIdx + 1).trim()).ifEmpty { defaultRemark }
-        } else {
-            val searchStart = rawBody.indexOf('@').let { if (it >= 0) it + 1 else 0 }
-            val encHashIdx = rawBody.indexOf("%23", startIndex = searchStart)
-            if (encHashIdx != -1) {
-                rawBody.substring(0, encHashIdx) to
-                    percentDecodeUtf8(rawBody.substring(encHashIdx + 3).trim()).ifEmpty { defaultRemark }
+        val (mainPart, remark) =
+            if (rawHashIdx != -1) {
+                rawBody.substring(0, rawHashIdx) to
+                    percentDecodeUtf8(rawBody.substring(rawHashIdx + 1).trim()).ifEmpty { defaultRemark }
             } else {
-                rawBody to defaultRemark
+                val searchStart = rawBody.indexOf('@').let { if (it >= 0) it + 1 else 0 }
+                val encHashIdx = rawBody.indexOf("%23", startIndex = searchStart)
+                if (encHashIdx != -1) {
+                    rawBody.substring(0, encHashIdx) to
+                        percentDecodeUtf8(rawBody.substring(encHashIdx + 3).trim()).ifEmpty { defaultRemark }
+                } else {
+                    rawBody to defaultRemark
+                }
             }
-        }
 
         val qIdx = mainPart.indexOf('?')
         val authorityPart = if (qIdx != -1) mainPart.substring(0, qIdx) else mainPart
@@ -214,7 +225,7 @@ object VlessParser {
         uriString: String,
         schemePrefix: String,
         defaultRemark: String,
-        defaultPort: Int = 443
+        defaultPort: Int = 443,
     ): StandardUri? {
         val parts = splitUriParts(uriString, schemePrefix, defaultRemark) ?: return null
         val atIdx = parts.authorityPart.indexOf('@')
@@ -228,22 +239,23 @@ object VlessParser {
             server = server,
             port = port,
             queryParams = parts.queryParams,
-            remark = parts.remark
+            remark = parts.remark,
         )
     }
 
     private fun parseQueryParams(query: String): Map<String, String> {
         if (query.isBlank()) return emptyMap()
-        val effectiveQuery = if (!query.contains('&') && query.contains("%26")) {
-            val parts = query.split("%26")
-            if (parts.size >= 2 && parts.all { doubleEncodedParamRegex.matches(it) }) {
-                parts.joinToString("&")
+        val effectiveQuery =
+            if (!query.contains('&') && query.contains("%26")) {
+                val parts = query.split("%26")
+                if (parts.size >= 2 && parts.all { doubleEncodedParamRegex.matches(it) }) {
+                    parts.joinToString("&")
+                } else {
+                    query
+                }
             } else {
                 query
             }
-        } else {
-            query
-        }
         val params = linkedMapOf<String, String>()
         effectiveQuery.split("&").forEach { param ->
             val eqIdx = param.indexOf('=')
@@ -256,7 +268,10 @@ object VlessParser {
         return params
     }
 
-    private fun applyAlpnParam(map: MutableMap<String, Any>, rawAlpn: String?) {
+    private fun applyAlpnParam(
+        map: MutableMap<String, Any>,
+        rawAlpn: String?,
+    ) {
         val alpnRaw = rawAlpn?.takeIf { it.isNotEmpty() } ?: return
         map["alpn"] = alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
@@ -266,7 +281,7 @@ object VlessParser {
         type: String,
         path: String?,
         wsHost: String?,
-        grpcServiceName: String?
+        grpcServiceName: String?,
     ) {
         if (type.equals("ws", ignoreCase = true)) {
             val wsMap = linkedMapOf<String, Any>()
@@ -282,18 +297,21 @@ object VlessParser {
         map: MutableMap<String, Any>,
         type: String,
         queryParams: Map<String, String>,
-        fallbackHost: String?
+        fallbackHost: String?,
     ) {
         applyTransportOptions(
             map = map,
             type = type,
             path = queryParams["path"],
             wsHost = queryParams["host"]?.takeIf { it.isNotEmpty() } ?: fallbackHost,
-            grpcServiceName = queryParams["servicename"] ?: queryParams["service-name"]
+            grpcServiceName = queryParams["servicename"] ?: queryParams["service-name"],
         )
     }
 
-    private fun parseVless(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseVless(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parsed = parseStandardUri(uriString, "vless://", "VLESS 节点 $index") ?: return null
         val q = parsed.queryParams
         val type = q["type"] ?: "tcp"
@@ -306,14 +324,15 @@ object VlessParser {
         val pbk = q["pbk"]
         val sid = q["sid"]
 
-        val map = linkedMapOf<String, Any>(
-            "name" to parsed.remark,
-            "type" to "vless",
-            "server" to parsed.server,
-            "port" to parsed.port,
-            "uuid" to parsed.userInfo,
-            "udp" to true
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parsed.remark,
+                "type" to "vless",
+                "server" to parsed.server,
+                "port" to parsed.port,
+                "uuid" to parsed.userInfo,
+                "udp" to true,
+            )
 
         if (!encryption.isNullOrEmpty() && !encryption.equals("none", ignoreCase = true)) {
             map["encryption"] = encryption
@@ -343,21 +362,25 @@ object VlessParser {
         return map
     }
 
-    private fun parseTrojan(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseTrojan(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parsed = parseStandardUri(uriString, "trojan://", "Trojan 节点 $index") ?: return null
         val q = parsed.queryParams
         val sni = q["sni"] ?: q["peer"] ?: parsed.server
         val type = q["type"] ?: "tcp"
 
-        val map = linkedMapOf<String, Any>(
-            "name" to parsed.remark,
-            "type" to "trojan",
-            "server" to parsed.server,
-            "port" to parsed.port,
-            "password" to parsed.userInfo,
-            "udp" to true,
-            "sni" to sni
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parsed.remark,
+                "type" to "trojan",
+                "server" to parsed.server,
+                "port" to parsed.port,
+                "password" to parsed.userInfo,
+                "udp" to true,
+                "sni" to sni,
+            )
         if (type.isNotEmpty()) map["network"] = type
         if (isTruthyParam(q["allowinsecure"]) || isTruthyParam(q["insecure"])) {
             map["skip-cert-verify"] = true
@@ -367,20 +390,25 @@ object VlessParser {
         return map
     }
 
-    private fun parseHysteria2(uriString: String, schemePrefix: String, index: Int): Map<String, Any>? {
+    private fun parseHysteria2(
+        uriString: String,
+        schemePrefix: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parsed = parseStandardUri(uriString, schemePrefix, "Hysteria2 节点 $index") ?: return null
         val q = parsed.queryParams
         val sni = q["sni"] ?: q["peer"] ?: parsed.server
         val insecure = isTruthyParam(q["insecure"]) || isTruthyParam(q["allowinsecure"])
 
-        val map = linkedMapOf<String, Any>(
-            "name" to parsed.remark,
-            "type" to "hysteria2",
-            "server" to parsed.server,
-            "port" to parsed.port,
-            "password" to parsed.userInfo,
-            "sni" to sni
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parsed.remark,
+                "type" to "hysteria2",
+                "server" to parsed.server,
+                "port" to parsed.port,
+                "password" to parsed.userInfo,
+                "sni" to sni,
+            )
         if (insecure) map["skip-cert-verify"] = true
         q["obfs"]?.takeIf { it.isNotEmpty() && !it.equals("none", ignoreCase = true) }?.let { map["obfs"] = it }
         q["obfs-password"]?.takeIf { it.isNotEmpty() }?.let { map["obfs-password"] = it }
@@ -397,7 +425,10 @@ object VlessParser {
         return map
     }
 
-    private fun parseTuic(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseTuic(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parsed = parseStandardUri(uriString, "tuic://", "TUIC 节点 $index") ?: return null
         val q = parsed.queryParams
         val colonIdx = parsed.userInfo.indexOf(':')
@@ -412,14 +443,15 @@ object VlessParser {
         }
         if (uuid.isEmpty()) return null
 
-        val map = linkedMapOf<String, Any>(
-            "name" to parsed.remark,
-            "type" to "tuic",
-            "server" to parsed.server,
-            "port" to parsed.port,
-            "uuid" to uuid,
-            "udp" to true
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parsed.remark,
+                "type" to "tuic",
+                "server" to parsed.server,
+                "port" to parsed.port,
+                "uuid" to uuid,
+                "udp" to true,
+            )
         password?.takeIf { it.isNotEmpty() }?.let { map["password"] = it }
         (q["sni"] ?: q["peer"])?.takeIf { it.isNotEmpty() }?.let { map["sni"] = it }
         applyAlpnParam(map, q["alpn"])
@@ -441,30 +473,40 @@ object VlessParser {
         return map
     }
 
-    private fun parseWireguard(uriString: String, schemePrefix: String, index: Int): Map<String, Any>? {
+    private fun parseWireguard(
+        uriString: String,
+        schemePrefix: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parsed = parseStandardUri(uriString, schemePrefix, "WireGuard 节点 $index", defaultPort = 51820) ?: return null
         val q = parsed.queryParams
-        val publicKey = (q["publickey"] ?: q["public-key"] ?: q["peer_public_key"])?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: return null
+        val publicKey =
+            (q["publickey"] ?: q["public-key"] ?: q["peer_public_key"])
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
 
-        val map = linkedMapOf<String, Any>(
-            "name" to parsed.remark,
-            "type" to "wireguard",
-            "server" to parsed.server,
-            "port" to parsed.port,
-            "private-key" to parsed.userInfo,
-            "public-key" to publicKey,
-            "udp" to true
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parsed.remark,
+                "type" to "wireguard",
+                "server" to parsed.server,
+                "port" to parsed.port,
+                "private-key" to parsed.userInfo,
+                "public-key" to publicKey,
+                "udp" to true,
+            )
 
-        val addressEntries = (q["address"] ?: "")
-            .split(",")
-            .map { it.trim().substringBefore("/") }
-            .filter { it.isNotEmpty() }
-        val ipv4 = q["ip"]?.trim()?.substringBefore("/")?.takeIf { it.isNotEmpty() }
-            ?: addressEntries.firstOrNull { !it.contains(':') }
-        val ipv6 = q["ipv6"]?.trim()?.substringBefore("/")?.takeIf { it.isNotEmpty() }
-            ?: addressEntries.firstOrNull { it.contains(':') }
+        val addressEntries =
+            (q["address"] ?: "")
+                .split(",")
+                .map { it.trim().substringBefore("/") }
+                .filter { it.isNotEmpty() }
+        val ipv4 =
+            q["ip"]?.trim()?.substringBefore("/")?.takeIf { it.isNotEmpty() }
+                ?: addressEntries.firstOrNull { !it.contains(':') }
+        val ipv6 =
+            q["ipv6"]?.trim()?.substringBefore("/")?.takeIf { it.isNotEmpty() }
+                ?: addressEntries.firstOrNull { it.contains(':') }
         ipv4?.let { map["ip"] = it }
         ipv6?.let { map["ipv6"] = it }
 
@@ -479,7 +521,11 @@ object VlessParser {
         return map
     }
 
-    private fun parseSocks5(uriString: String, schemePrefix: String, index: Int): Map<String, Any>? {
+    private fun parseSocks5(
+        uriString: String,
+        schemePrefix: String,
+        index: Int,
+    ): Map<String, Any>? {
         val parts = splitUriParts(uriString, schemePrefix, "SOCKS5 节点 $index") ?: return null
         val q = parts.queryParams
         val authority = parts.authorityPart.trim()
@@ -493,11 +539,12 @@ object VlessParser {
         if (atIdx != -1) {
             val userPart = authority.substring(0, atIdx).trim()
             hostPortRaw = authority.substring(atIdx + 1).trim()
-            val decodedUser = if (!userPart.contains(':')) {
-                decodeBase64Utf8(userPart)?.takeIf { it.contains(':') } ?: percentDecodeUtf8(userPart)
-            } else {
-                percentDecodeUtf8(userPart)
-            }
+            val decodedUser =
+                if (!userPart.contains(':')) {
+                    decodeBase64Utf8(userPart)?.takeIf { it.contains(':') } ?: percentDecodeUtf8(userPart)
+                } else {
+                    percentDecodeUtf8(userPart)
+                }
             val colonIdx = decodedUser.indexOf(':')
             if (colonIdx != -1) {
                 username = decodedUser.substring(0, colonIdx)
@@ -524,13 +571,14 @@ object VlessParser {
         }
 
         val (server, port) = parseHostPort(hostPortRaw, defaultPort = 1080) ?: return null
-        val map = linkedMapOf<String, Any>(
-            "name" to parts.remark,
-            "type" to "socks5",
-            "server" to server,
-            "port" to port,
-            "udp" to true
-        )
+        val map =
+            linkedMapOf<String, Any>(
+                "name" to parts.remark,
+                "type" to "socks5",
+                "server" to server,
+                "port" to port,
+                "udp" to true,
+            )
         username?.takeIf { it.isNotEmpty() }?.let { map["username"] = it }
         password?.takeIf { it.isNotEmpty() }?.let { map["password"] = it }
         val useTls = isTruthyParam(q["tls"]) || q["security"].equals("tls", ignoreCase = true)
@@ -544,7 +592,10 @@ object VlessParser {
         return map
     }
 
-    private fun parseShadowsocks(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseShadowsocks(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         return try {
             val parts = splitUriParts(uriString, "ss://", "SS 节点 $index") ?: return null
             val mainPart = parts.authorityPart
@@ -558,8 +609,9 @@ object VlessParser {
 
             if (atIdx != -1) {
                 val userPart = mainPart.substring(0, atIdx)
-                val decodedUser = decodeBase64Utf8(userPart)?.takeIf { it.contains(':') }
-                    ?: percentDecodeUtf8(userPart)
+                val decodedUser =
+                    decodeBase64Utf8(userPart)?.takeIf { it.contains(':') }
+                        ?: percentDecodeUtf8(userPart)
                 val colon = decodedUser.indexOf(':')
                 if (colon == -1) return null
                 cipher = decodedUser.substring(0, colon)
@@ -581,15 +633,16 @@ object VlessParser {
                 port = p
             }
 
-            val map = linkedMapOf<String, Any>(
-                "name" to parts.remark,
-                "type" to "ss",
-                "server" to server,
-                "port" to port,
-                "cipher" to cipher,
-                "password" to password,
-                "udp" to true
-            )
+            val map =
+                linkedMapOf<String, Any>(
+                    "name" to parts.remark,
+                    "type" to "ss",
+                    "server" to server,
+                    "port" to port,
+                    "cipher" to cipher,
+                    "password" to password,
+                    "udp" to true,
+                )
             applyShadowsocksPlugin(map, queryParams["plugin"])
             map
         } catch (_: Exception) {
@@ -597,16 +650,20 @@ object VlessParser {
         }
     }
 
-    private fun applyShadowsocksPlugin(map: MutableMap<String, Any>, rawPlugin: String?) {
+    private fun applyShadowsocksPlugin(
+        map: MutableMap<String, Any>,
+        rawPlugin: String?,
+    ) {
         val pluginSpec = rawPlugin?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val parts = pluginSpec.split(";").map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return
 
         val rawName = parts.first().lowercase()
-        val normalizedPlugin = when (rawName) {
-            "obfs-local", "simple-obfs", "obfs" -> "obfs"
-            else -> rawName
-        }
+        val normalizedPlugin =
+            when (rawName) {
+                "obfs-local", "simple-obfs", "obfs" -> "obfs"
+                else -> rawName
+            }
 
         val pluginOpts = linkedMapOf<String, Any>()
         for (opt in parts.drop(1)) {
@@ -623,18 +680,33 @@ object VlessParser {
             if (value.isEmpty()) continue
 
             when (normalizedPlugin) {
-                "obfs" -> when (key) {
-                    "obfs", "mode" -> pluginOpts["mode"] = value
-                    "obfs-host", "host" -> pluginOpts["host"] = value
-                    else -> pluginOpts[key] = value
+                "obfs" -> {
+                    when (key) {
+                        "obfs", "mode" -> pluginOpts["mode"] = value
+                        "obfs-host", "host" -> pluginOpts["host"] = value
+                        else -> pluginOpts[key] = value
+                    }
                 }
-                "v2ray-plugin" -> when (key) {
-                    "tls" -> pluginOpts["tls"] = isTruthyParam(value)
-                    "skip-cert-verify", "allowinsecure" ->
-                        pluginOpts["skip-cert-verify"] = isTruthyParam(value)
-                    else -> pluginOpts[key] = value
+
+                "v2ray-plugin" -> {
+                    when (key) {
+                        "tls" -> {
+                            pluginOpts["tls"] = isTruthyParam(value)
+                        }
+
+                        "skip-cert-verify", "allowinsecure" -> {
+                            pluginOpts["skip-cert-verify"] = isTruthyParam(value)
+                        }
+
+                        else -> {
+                            pluginOpts[key] = value
+                        }
+                    }
                 }
-                else -> pluginOpts[key] = value
+
+                else -> {
+                    pluginOpts[key] = value
+                }
             }
         }
 
@@ -644,18 +716,27 @@ object VlessParser {
         }
     }
 
-    private fun parseVmess(uriString: String, index: Int): Map<String, Any>? {
+    private fun parseVmess(
+        uriString: String,
+        index: Int,
+    ): Map<String, Any>? {
         return try {
             val withoutScheme = uriString.substring(8).trim()
             val jsonStr = decodeBase64Utf8(withoutScheme) ?: return null
             val json: JsonObject = Json.parseToJsonElement(jsonStr).jsonObject
 
-            fun str(key: String, default: String = ""): String {
+            fun str(
+                key: String,
+                default: String = "",
+            ): String {
                 val el: JsonElement = json[key] ?: return default
                 return (el as? JsonPrimitive)?.content ?: default
             }
 
-            fun intVal(key: String, default: Int): Int {
+            fun intVal(
+                key: String,
+                default: Int,
+            ): Int {
                 val el = json[key] as? JsonPrimitive ?: return default
                 return el.intOrNull ?: el.content.toIntOrNull() ?: default
             }
@@ -675,16 +756,17 @@ object VlessParser {
             val path = str("path")
             val scy = str("scy").ifBlank { "auto" }
 
-            val map = linkedMapOf<String, Any>(
-                "name" to remarks,
-                "type" to "vmess",
-                "server" to server,
-                "port" to port,
-                "uuid" to uuid,
-                "alterId" to alterId,
-                "cipher" to scy,
-                "udp" to true
-            )
+            val map =
+                linkedMapOf<String, Any>(
+                    "name" to remarks,
+                    "type" to "vmess",
+                    "server" to server,
+                    "port" to port,
+                    "uuid" to uuid,
+                    "alterId" to alterId,
+                    "cipher" to scy,
+                    "udp" to true,
+                )
             if (net.isNotEmpty()) map["network"] = net
             if (tls.equals("tls", ignoreCase = true)) {
                 map["tls"] = true
@@ -695,7 +777,7 @@ object VlessParser {
                 type = net,
                 path = path,
                 wsHost = host,
-                grpcServiceName = path
+                grpcServiceName = path,
             )
             map
         } catch (_: Exception) {
@@ -703,7 +785,10 @@ object VlessParser {
         }
     }
 
-    private fun parseHostPort(hostPort: String, defaultPort: Int = 443): Pair<String, Int>? {
+    private fun parseHostPort(
+        hostPort: String,
+        defaultPort: Int = 443,
+    ): Pair<String, Int>? {
         if (hostPort.isBlank()) return null
         val cleaned = hostPort.substringBefore("/").substringBefore("?").trim()
         if (cleaned.isEmpty()) return null
@@ -713,15 +798,22 @@ object VlessParser {
             val host = cleaned.substring(1, closeBracket).trim()
             if (host.isEmpty()) return null
             val remainder = cleaned.substring(closeBracket + 1)
-            val port = when {
-                remainder.isEmpty() -> defaultPort
-                remainder.startsWith(":") -> {
-                    val portStr = remainder.substring(1)
-                    if (portStr.isEmpty()) return null
-                    portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val port =
+                when {
+                    remainder.isEmpty() -> {
+                        defaultPort
+                    }
+
+                    remainder.startsWith(":") -> {
+                        val portStr = remainder.substring(1)
+                        if (portStr.isEmpty()) return null
+                        portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+                    }
+
+                    else -> {
+                        return null
+                    }
                 }
-                else -> return null
-            }
             Pair(host, port)
         } else {
             val colonIdx = cleaned.lastIndexOf(':')
@@ -742,11 +834,12 @@ object VlessParser {
         val compact = input.trim().filterNot { it.isWhitespace() }
         if (compact.isEmpty()) return null
         val standard = compact.replace('-', '+').replace('_', '/')
-        val padded = when (standard.length % 4) {
-            2 -> "$standard=="
-            3 -> "$standard="
-            else -> standard
-        }
+        val padded =
+            when (standard.length % 4) {
+                2 -> "$standard=="
+                3 -> "$standard="
+                else -> standard
+            }
         return try {
             String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
         } catch (_: Exception) {

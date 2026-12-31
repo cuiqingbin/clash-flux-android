@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -42,6 +44,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.clashflux.android.R
 import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.theme.ClashFluxTheme
@@ -51,16 +54,16 @@ import com.clashflux.android.ui.profiles.ProfilesScreen
 import com.clashflux.android.ui.proxies.ProxiesScreen
 import com.clashflux.android.ui.settings.PerAppProxyScreen
 import com.clashflux.android.ui.settings.SettingsScreen
-import androidx.annotation.DrawableRes
-import androidx.compose.ui.res.painterResource
-import com.clashflux.android.R
 
-enum class VergeTab(val label: String, @param:DrawableRes val icon: Int) {
+enum class VergeTab(
+    val label: String,
+    @param:DrawableRes val icon: Int,
+) {
     Dashboard("仪表盘", R.drawable.ic_dashboard),
     Proxies("代理", R.drawable.ic_public),
     Profiles("订阅", R.drawable.ic_dns),
     Connections("连接", R.drawable.ic_sensors),
-    Settings("设置", R.drawable.ic_settings)
+    Settings("设置", R.drawable.ic_settings),
 }
 
 internal const val CONNECTIONS_SUB_TAB_RECORDS = 0
@@ -70,32 +73,35 @@ internal const val VPN_PERMISSION_UNAVAILABLE_MESSAGE = "当前设备或系统�
 
 internal enum class PendingVpnPermissionAction {
     START,
-    RESTART
+    RESTART,
 }
 
-internal val PendingVpnPermissionActionSaver: Saver<PendingVpnPermissionAction?, String> = Saver(
-    save = { action -> action?.name },
-    restore = { saved -> PendingVpnPermissionAction.entries.firstOrNull { it.name == saved } }
-)
+internal val PendingVpnPermissionActionSaver: Saver<PendingVpnPermissionAction?, String> =
+    Saver(
+        save = { action -> action?.name },
+        restore = { saved -> PendingVpnPermissionAction.entries.firstOrNull { it.name == saved } },
+    )
 
 internal enum class VpnPermissionOutcome {
     START_VPN,
     RESTART_VPN,
     CANCEL_CONNECTING,
-    NONE
+    NONE,
 }
 
 internal fun resolveVpnPermissionResult(
     isGranted: Boolean,
-    pendingAction: PendingVpnPermissionAction?
-): VpnPermissionOutcome = when (pendingAction) {
-    PendingVpnPermissionAction.START, null -> {
-        if (isGranted) VpnPermissionOutcome.START_VPN else VpnPermissionOutcome.CANCEL_CONNECTING
+    pendingAction: PendingVpnPermissionAction?,
+): VpnPermissionOutcome =
+    when (pendingAction) {
+        PendingVpnPermissionAction.START, null -> {
+            if (isGranted) VpnPermissionOutcome.START_VPN else VpnPermissionOutcome.CANCEL_CONNECTING
+        }
+
+        PendingVpnPermissionAction.RESTART -> {
+            if (isGranted) VpnPermissionOutcome.RESTART_VPN else VpnPermissionOutcome.NONE
+        }
     }
-    PendingVpnPermissionAction.RESTART -> {
-        if (isGranted) VpnPermissionOutcome.RESTART_VPN else VpnPermissionOutcome.NONE
-    }
-}
 
 internal fun <T> dispatchVpnPermissionRequest(
     action: PendingVpnPermissionAction,
@@ -104,15 +110,16 @@ internal fun <T> dispatchVpnPermissionRequest(
     launchPermissionIntent: (T) -> Unit,
     onStartVpn: () -> Unit,
     onRestartVpn: () -> Unit,
-    onPermissionRequestFailed: (PendingVpnPermissionAction, Throwable) -> Unit
+    onPermissionRequestFailed: (PendingVpnPermissionAction, Throwable) -> Unit,
 ) {
-    val intent = try {
-        prepareVpnIntent()
-    } catch (e: Throwable) {
-        setPendingAction(null)
-        onPermissionRequestFailed(action, e)
-        return
-    }
+    val intent =
+        try {
+            prepareVpnIntent()
+        } catch (e: Throwable) {
+            setPendingAction(null)
+            onPermissionRequestFailed(action, e)
+            return
+        }
     if (intent != null) {
         setPendingAction(action)
         try {
@@ -133,26 +140,28 @@ internal fun shouldMonitorConnections(
     isLifecycleStarted: Boolean,
     inPerAppProxyScreen: Boolean,
     currentTab: VergeTab,
-    connectionsSubTab: Int
-): Boolean = isLifecycleStarted &&
-    !inPerAppProxyScreen &&
-    currentTab == VergeTab.Connections &&
-    connectionsSubTab == CONNECTIONS_SUB_TAB_RECORDS
+    connectionsSubTab: Int,
+): Boolean =
+    isLifecycleStarted &&
+        !inPerAppProxyScreen &&
+        currentTab == VergeTab.Connections &&
+        connectionsSubTab == CONNECTIONS_SUB_TAB_RECORDS
 
 internal fun shouldMonitorLogs(
     isLifecycleStarted: Boolean,
     inPerAppProxyScreen: Boolean,
     currentTab: VergeTab,
-    connectionsSubTab: Int
-): Boolean = isLifecycleStarted &&
-    !inPerAppProxyScreen &&
-    currentTab == VergeTab.Connections &&
-    connectionsSubTab == CONNECTIONS_SUB_TAB_LOGS
+    connectionsSubTab: Int,
+): Boolean =
+    isLifecycleStarted &&
+        !inPerAppProxyScreen &&
+        currentTab == VergeTab.Connections &&
+        connectionsSubTab == CONNECTIONS_SUB_TAB_LOGS
 
 @Composable
 fun MainScreen(
     modifier: Modifier = Modifier,
-    viewModel: MainViewModel = viewModel()
+    viewModel: MainViewModel = viewModel(),
 ) {
     var currentTab by rememberSaveable { mutableStateOf(VergeTab.Dashboard) }
     var inPerAppProxyScreen by rememberSaveable { mutableStateOf(false) }
@@ -164,9 +173,10 @@ fun MainScreen(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
     DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, _ ->
-            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-        }
+        val observer =
+            LifecycleEventObserver { _, _ ->
+                isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -175,36 +185,39 @@ fun MainScreen(
         }
     }
     LaunchedEffect(isLifecycleStarted, currentTab, inPerAppProxyScreen, connectionsSubTab) {
-        val connectionsActive = shouldMonitorConnections(
-            isLifecycleStarted = isLifecycleStarted,
-            inPerAppProxyScreen = inPerAppProxyScreen,
-            currentTab = currentTab,
-            connectionsSubTab = connectionsSubTab
-        )
-        val logsActive = shouldMonitorLogs(
-            isLifecycleStarted = isLifecycleStarted,
-            inPerAppProxyScreen = inPerAppProxyScreen,
-            currentTab = currentTab,
-            connectionsSubTab = connectionsSubTab
-        )
+        val connectionsActive =
+            shouldMonitorConnections(
+                isLifecycleStarted = isLifecycleStarted,
+                inPerAppProxyScreen = inPerAppProxyScreen,
+                currentTab = currentTab,
+                connectionsSubTab = connectionsSubTab,
+            )
+        val logsActive =
+            shouldMonitorLogs(
+                isLifecycleStarted = isLifecycleStarted,
+                inPerAppProxyScreen = inPerAppProxyScreen,
+                currentTab = currentTab,
+                connectionsSubTab = connectionsSubTab,
+            )
         viewModel.setConnectionsMonitoringActive(connectionsActive)
         viewModel.setLogsMonitoringActive(logsActive)
     }
     var pendingVpnAction by rememberSaveable(stateSaver = PendingVpnPermissionActionSaver) {
         mutableStateOf<PendingVpnPermissionAction?>(null)
     }
-    val vpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val action = pendingVpnAction
-        pendingVpnAction = null
-        when (resolveVpnPermissionResult(result.resultCode == Activity.RESULT_OK, action)) {
-            VpnPermissionOutcome.START_VPN -> viewModel.startVpnService()
-            VpnPermissionOutcome.RESTART_VPN -> viewModel.restartVpnIfRunning()
-            VpnPermissionOutcome.CANCEL_CONNECTING -> viewModel.cancelConnecting()
-            VpnPermissionOutcome.NONE -> Unit
+    val vpnPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            val action = pendingVpnAction
+            pendingVpnAction = null
+            when (resolveVpnPermissionResult(result.resultCode == Activity.RESULT_OK, action)) {
+                VpnPermissionOutcome.START_VPN -> viewModel.startVpnService()
+                VpnPermissionOutcome.RESTART_VPN -> viewModel.restartVpnIfRunning()
+                VpnPermissionOutcome.CANCEL_CONNECTING -> viewModel.cancelConnecting()
+                VpnPermissionOutcome.NONE -> Unit
+            }
         }
-    }
 
     val requestVpnActionWithPermissionCheck = { action: PendingVpnPermissionAction ->
         dispatchVpnPermissionRequest(
@@ -222,7 +235,7 @@ fun MainScreen(
                 runCatching {
                     Toast.makeText(context, VPN_PERMISSION_UNAVAILABLE_MESSAGE, Toast.LENGTH_LONG).show()
                 }
-            }
+            },
         )
     }
 
@@ -236,16 +249,20 @@ fun MainScreen(
         }
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        // Proceed regardless: VPN runs cleanly even if notification is denied, though status notification may be hidden
-        startWithVpnPermissionCheck()
-    }
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) {
+            // Proceed regardless: VPN runs cleanly even if notification is denied, though status notification may be hidden
+            startWithVpnPermissionCheck()
+        }
 
     val handleToggleConnection = {
         when (viewModel.status.value) {
-            ConnectionStatus.Connected, ConnectionStatus.Connecting -> viewModel.stopVpnService()
+            ConnectionStatus.Connected, ConnectionStatus.Connecting -> {
+                viewModel.stopVpnService()
+            }
+
             ConnectionStatus.Disconnected -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -256,7 +273,10 @@ fun MainScreen(
                     startWithVpnPermissionCheck()
                 }
             }
-            ConnectionStatus.Disconnecting -> Unit
+
+            ConnectionStatus.Disconnecting -> {
+                Unit
+            }
         }
     }
 
@@ -266,7 +286,7 @@ fun MainScreen(
             if (!inPerAppProxyScreen) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp
+                    tonalElevation = 8.dp,
                 ) {
                     VergeTab.entries.forEach { tab ->
                         val isSelected = currentTab == tab
@@ -276,68 +296,80 @@ fun MainScreen(
                             icon = {
                                 Icon(
                                     painter = painterResource(tab.icon),
-                                    contentDescription = null
+                                    contentDescription = null,
                                 )
                             },
                             label = {
                                 Text(
                                     text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelSmall,
                                 )
                             },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                unselectedIconColor = ClashFluxTheme.colors.mutedIcon,
-                                unselectedTextColor = ClashFluxTheme.colors.mutedText
-                            )
+                            colors =
+                                NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                    unselectedIconColor = ClashFluxTheme.colors.mutedIcon,
+                                    unselectedTextColor = ClashFluxTheme.colors.mutedText,
+                                ),
                         )
                     }
                 }
             }
-        }
+        },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             if (inPerAppProxyScreen) {
                 PerAppProxyRoute(
                     viewModel = viewModel,
                     onRestartVpn = restartWithVpnPermissionCheck,
-                    onNavigateBack = { inPerAppProxyScreen = false }
+                    onNavigateBack = { inPerAppProxyScreen = false },
                 )
             } else {
                 AnimatedContent(
                     targetState = currentTab,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "tabTransition"
+                    label = "tabTransition",
                 ) { tab ->
                     when (tab) {
-                        VergeTab.Dashboard -> DashboardRoute(
-                            viewModel = viewModel,
-                            onToggleConnection = handleToggleConnection,
-                            onNavigateToProxies = { currentTab = VergeTab.Proxies },
-                            onNavigateToProfiles = { currentTab = VergeTab.Profiles }
-                        )
+                        VergeTab.Dashboard -> {
+                            DashboardRoute(
+                                viewModel = viewModel,
+                                onToggleConnection = handleToggleConnection,
+                                onNavigateToProxies = { currentTab = VergeTab.Proxies },
+                                onNavigateToProfiles = { currentTab = VergeTab.Profiles },
+                            )
+                        }
 
-                        VergeTab.Proxies -> ProxiesRoute(viewModel = viewModel)
+                        VergeTab.Proxies -> {
+                            ProxiesRoute(viewModel = viewModel)
+                        }
 
-                        VergeTab.Profiles -> ProfilesRoute(viewModel = viewModel)
+                        VergeTab.Profiles -> {
+                            ProfilesRoute(viewModel = viewModel)
+                        }
 
-                        VergeTab.Connections -> ConnectionsRoute(
-                            viewModel = viewModel,
-                            selectedTab = connectionsSubTab,
-                            onSelectTab = { connectionsSubTab = it }
-                        )
+                        VergeTab.Connections -> {
+                            ConnectionsRoute(
+                                viewModel = viewModel,
+                                selectedTab = connectionsSubTab,
+                                onSelectTab = { connectionsSubTab = it },
+                            )
+                        }
 
-                        VergeTab.Settings -> SettingsRoute(
-                            viewModel = viewModel,
-                            onRestartVpn = restartWithVpnPermissionCheck,
-                            onNavigateToPerAppProxy = { inPerAppProxyScreen = true }
-                        )
+                        VergeTab.Settings -> {
+                            SettingsRoute(
+                                viewModel = viewModel,
+                                onRestartVpn = restartWithVpnPermissionCheck,
+                                onNavigateToPerAppProxy = { inPerAppProxyScreen = true },
+                            )
+                        }
                     }
                 }
             }
@@ -350,7 +382,7 @@ private fun DashboardRoute(
     viewModel: MainViewModel,
     onToggleConnection: () -> Unit,
     onNavigateToProxies: () -> Unit,
-    onNavigateToProfiles: () -> Unit
+    onNavigateToProfiles: () -> Unit,
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
     val isTelemetryPaused by viewModel.isTelemetryPaused.collectAsStateWithLifecycle()
@@ -359,18 +391,22 @@ private fun DashboardRoute(
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
 
-    val currentProfileName = remember(profiles) {
-        profiles.find { it.isSelected }?.name ?: ""
-    }
-    val primaryGroup = remember(groups) {
-        YamlProxyGroupParser.selectPrimaryGroup(groups)
-    }
-    val currentNodeName = remember(primaryGroup) {
-        primaryGroup?.now ?: ""
-    }
-    val currentNodeDelay = remember(primaryGroup, currentNodeName) {
-        primaryGroup?.all?.find { it.name == currentNodeName }?.delay ?: -1
-    }
+    val currentProfileName =
+        remember(profiles) {
+            profiles.find { it.isSelected }?.name ?: ""
+        }
+    val primaryGroup =
+        remember(groups) {
+            YamlProxyGroupParser.selectPrimaryGroup(groups)
+        }
+    val currentNodeName =
+        remember(primaryGroup) {
+            primaryGroup?.now ?: ""
+        }
+    val currentNodeDelay =
+        remember(primaryGroup, currentNodeName) {
+            primaryGroup?.all?.find { it.name == currentNodeName }?.delay ?: -1
+        }
 
     DashboardScreen(
         status = status,
@@ -395,10 +431,10 @@ private fun DashboardRoute(
                     currentSpeed = viewModel.currentSpeed.value,
                     sessionTraffic = viewModel.sessionTraffic.value,
                     totalTraffic = viewModel.totalTraffic.value,
-                    speedHistory = viewModel.speedHistory.value
-                )
+                    speedHistory = viewModel.speedHistory.value,
+                ),
             )
-        }
+        },
     )
 }
 
@@ -407,9 +443,10 @@ private fun ProxiesRoute(viewModel: MainViewModel) {
     val groups by viewModel.proxyGroups.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
 
-    val activeProfile = remember(profiles) {
-        profiles.find { it.isSelected }
-    }
+    val activeProfile =
+        remember(profiles) {
+            profiles.find { it.isSelected }
+        }
     val currentProfileName = activeProfile?.name ?: ""
     val activeProfileId = activeProfile?.id
 
@@ -427,7 +464,7 @@ private fun ProxiesRoute(viewModel: MainViewModel) {
         currentProfileName = currentProfileName,
         activeProfileId = activeProfileId,
         loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
-        onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) }
+        onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) },
     )
 }
 
@@ -455,7 +492,7 @@ private fun ProfilesRoute(viewModel: MainViewModel) {
         loadProfileRulesData = { viewModel.loadProfileRulesData(it) },
         onSaveProfileRules = { id, rules -> viewModel.saveProfileRules(id, rules) },
         loadProfileProxies = { viewModel.loadProfileProxies(it) },
-        onSaveProfileProxies = { id, proxiesList -> viewModel.saveProfileProxies(id, proxiesList) }
+        onSaveProfileProxies = { id, proxiesList -> viewModel.saveProfileProxies(id, proxiesList) },
     )
 }
 
@@ -463,7 +500,7 @@ private fun ProfilesRoute(viewModel: MainViewModel) {
 private fun ConnectionsRoute(
     viewModel: MainViewModel,
     selectedTab: Int,
-    onSelectTab: (Int) -> Unit
+    onSelectTab: (Int) -> Unit,
 ) {
     val isConnectionsPaused by viewModel.isConnectionsPaused.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -479,7 +516,7 @@ private fun ConnectionsRoute(
         selectedTab = selectedTab,
         onSelectTab = onSelectTab,
         isConnectionsPaused = isConnectionsPaused,
-        onToggleConnectionsPaused = { viewModel.toggleConnectionsPaused() }
+        onToggleConnectionsPaused = { viewModel.toggleConnectionsPaused() },
     )
 }
 
@@ -487,7 +524,7 @@ private fun ConnectionsRoute(
 private fun SettingsRoute(
     viewModel: MainViewModel,
     onRestartVpn: () -> Unit,
-    onNavigateToPerAppProxy: () -> Unit
+    onNavigateToPerAppProxy: () -> Unit,
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -512,7 +549,7 @@ private fun SettingsRoute(
         onUpdateGeoDatabase = { viewModel.updateGeoDatabase() },
         onThemeModeChange = { viewModel.setThemeMode(it) },
         onDynamicColorChange = { viewModel.setDynamicColor(it) },
-        onRestartVpn = onRestartVpn
+        onRestartVpn = onRestartVpn,
     )
 }
 
@@ -520,7 +557,7 @@ private fun SettingsRoute(
 private fun PerAppProxyRoute(
     viewModel: MainViewModel,
     onRestartVpn: () -> Unit,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -536,6 +573,6 @@ private fun PerAppProxyRoute(
         onSetPackages = { viewModel.setPerAppPackages(it) },
         onHideSystemAppsChange = { viewModel.setHideSystemApps(it) },
         onRestartVpn = onRestartVpn,
-        onNavigateBack = onNavigateBack
+        onNavigateBack = onNavigateBack,
     )
 }

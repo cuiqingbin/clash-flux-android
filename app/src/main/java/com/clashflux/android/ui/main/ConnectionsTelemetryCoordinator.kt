@@ -22,7 +22,7 @@ internal class ConnectionsTelemetryCoordinator(
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
     private val serviceState: StateFlow<ConnectionStatus>,
-    private val connectionEnv: ConnectionControlEnvironment
+    private val connectionEnv: ConnectionControlEnvironment,
 ) {
     private val _connections = MutableStateFlow<List<ConnectionItem>>(emptyList())
     val connections: StateFlow<List<ConnectionItem>> = _connections.asStateFlow()
@@ -43,7 +43,7 @@ internal class ConnectionsTelemetryCoordinator(
             combine(
                 serviceState,
                 connectionsMonitoringActive,
-                _isConnectionsPaused
+                _isConnectionsPaused,
             ) { state, monitoring, paused ->
                 state == ConnectionStatus.Connected && monitoring && !paused
             }.collectLatest { shouldPoll ->
@@ -72,7 +72,10 @@ internal class ConnectionsTelemetryCoordinator(
         _isConnectionsPaused.update { !it }
     }
 
-    fun setTelemetryPaused(paused: Boolean, snapshot: TelemetrySnapshot? = null) {
+    fun setTelemetryPaused(
+        paused: Boolean,
+        snapshot: TelemetrySnapshot? = null,
+    ) {
         _isTelemetryPaused.value = paused
         _pausedTelemetrySnapshot.value = if (paused) snapshot else null
     }

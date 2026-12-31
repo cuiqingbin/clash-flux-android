@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.dashboard
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.clashflux.android.R
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.TrafficStats
@@ -38,9 +41,6 @@ import com.clashflux.android.ui.components.SegmentedModeSelector
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.semanticHeading
 import com.clashflux.android.ui.main.TelemetrySnapshot
-import androidx.annotation.DrawableRes
-import androidx.compose.ui.res.painterResource
-import com.clashflux.android.R
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -62,7 +62,7 @@ fun DashboardScreen(
     currentNodeDelay: Int = -1,
     isTelemetryPaused: Boolean = false,
     pausedTelemetrySnapshot: TelemetrySnapshot? = null,
-    onToggleTelemetryPaused: (() -> Unit)? = null
+    onToggleTelemetryPaused: (() -> Unit)? = null,
 ) {
     DashboardScreenLayout(
         status = status,
@@ -84,7 +84,7 @@ fun DashboardScreen(
                 currentNodeName = currentNodeName,
                 onToggleConnection = onToggleConnection,
                 onNavigateToProxies = onNavigateToProxies,
-                connectedDurationSecondsFlow = connectedDurationSecondsFlow
+                connectedDurationSecondsFlow = connectedDurationSecondsFlow,
             )
         },
         telemetryCard = {
@@ -95,9 +95,9 @@ fun DashboardScreen(
                 speedHistoryFlow = speedHistoryFlow,
                 isTelemetryPaused = isTelemetryPaused,
                 pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                onToggleTelemetryPaused = onToggleTelemetryPaused
+                onToggleTelemetryPaused = onToggleTelemetryPaused,
             )
-        }
+        },
     )
 }
 
@@ -119,7 +119,7 @@ fun DashboardScreen(
     connectedDurationSeconds: Long = 0L,
     currentNodeDelay: Int = -1,
     isTelemetryPaused: Boolean = false,
-    onToggleTelemetryPaused: (() -> Unit)? = null
+    onToggleTelemetryPaused: (() -> Unit)? = null,
 ) {
     DashboardScreenLayout(
         status = status,
@@ -141,7 +141,7 @@ fun DashboardScreen(
                 currentNodeName = currentNodeName,
                 connectedDurationSeconds = connectedDurationSeconds,
                 onToggleConnection = onToggleConnection,
-                onNavigateToProxies = onNavigateToProxies
+                onNavigateToProxies = onNavigateToProxies,
             )
         },
         telemetryCard = {
@@ -151,9 +151,9 @@ fun DashboardScreen(
                 totalTraffic = totalTraffic,
                 speedHistory = speedHistory,
                 isTelemetryPaused = isTelemetryPaused,
-                onToggleTelemetryPaused = onToggleTelemetryPaused
+                onToggleTelemetryPaused = onToggleTelemetryPaused,
             )
-        }
+        },
     )
 }
 
@@ -170,7 +170,7 @@ private fun DashboardScreenLayout(
     modifier: Modifier,
     currentNodeDelay: Int,
     heroCard: @Composable (isConnected: Boolean, isConnecting: Boolean) -> Unit,
-    telemetryCard: @Composable () -> Unit
+    telemetryCard: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
     val isConnected = status == ConnectionStatus.Connected
@@ -178,42 +178,45 @@ private fun DashboardScreenLayout(
     val extendedColors = ClashFluxTheme.colors
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         heroCard(isConnected, isConnecting)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val isLargeFont = LocalDensity.current.fontScale >= 1.5f
-            val modeDesc = when (selectedMode) {
-                ProxyMode.Rule -> "按规则智能分流国内外流量"
-                ProxyMode.Global -> "全部流量通过选定节点代理"
-                ProxyMode.Direct -> "全部流量直接连接不走代理"
-            }
+            val modeDesc =
+                when (selectedMode) {
+                    ProxyMode.Rule -> "按规则智能分流国内外流量"
+                    ProxyMode.Global -> "全部流量通过选定节点代理"
+                    ProxyMode.Direct -> "全部流量直接连接不走代理"
+                }
             if (isLargeFont) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = "代理转发模式",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.semanticHeading()
+                        modifier = Modifier.semanticHeading(),
                     )
                     Text(
                         text = modeDesc,
                         style = MaterialTheme.typography.labelSmall,
                         color = extendedColors.mutedText,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             } else {
@@ -225,7 +228,7 @@ private fun DashboardScreenLayout(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.semanticHeading()
+                            modifier = Modifier.semanticHeading(),
                         )
                     },
                     trailing = {
@@ -234,15 +237,15 @@ private fun DashboardScreenLayout(
                             style = MaterialTheme.typography.labelSmall,
                             color = extendedColors.mutedText,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
+                    },
                 )
             }
 
             SegmentedModeSelector(
                 selectedMode = selectedMode,
-                onModeSelected = onModeSelected
+                onModeSelected = onModeSelected,
             )
         }
 
@@ -257,7 +260,7 @@ private fun DashboardScreenLayout(
                 label = "当前配置订阅",
                 value = currentProfileName.ifEmpty { "未选择配置" },
                 actionHint = "点击管理配置与分流规则",
-                onClick = onNavigateToProfiles
+                onClick = onNavigateToProfiles,
             )
         }
         val proxyShortcut: @Composable (Modifier) -> Unit = { cardModifier ->
@@ -275,14 +278,14 @@ private fun DashboardScreenLayout(
                     } else {
                         ShortcutChevronIcon()
                     }
-                }
+                },
             )
         }
 
         if (stackShortcuts) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 profileShortcut(Modifier.fillMaxWidth())
                 proxyShortcut(Modifier.fillMaxWidth())
@@ -290,7 +293,7 @@ private fun DashboardScreenLayout(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 profileShortcut(Modifier.weight(1f))
                 proxyShortcut(Modifier.weight(1f))
@@ -308,31 +311,32 @@ private fun DashboardShortcutCard(
     actionHint: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingContent: @Composable () -> Unit = { ShortcutChevronIcon() }
+    trailingContent: @Composable () -> Unit = { ShortcutChevronIcon() },
 ) {
     val extendedColors = ClashFluxTheme.colors
     VergeCard(
         modifier = modifier,
         contentPadding = PaddingValues(15.dp),
-        onClick = onClick
+        onClick = onClick,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+                modifier =
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(icon),
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(19.dp),
                 )
             }
 
@@ -345,7 +349,7 @@ private fun DashboardShortcutCard(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = extendedColors.mutedText
+            color = extendedColors.mutedText,
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
@@ -354,7 +358,7 @@ private fun DashboardShortcutCard(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(5.dp))
         Text(
@@ -363,7 +367,7 @@ private fun DashboardShortcutCard(
             color = accentColor,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -371,17 +375,18 @@ private fun DashboardShortcutCard(
 @Composable
 private fun ShortcutChevronIcon() {
     Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center
+        modifier =
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = ClashFluxTheme.colors.mutedIcon,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(16.dp),
         )
     }
 }

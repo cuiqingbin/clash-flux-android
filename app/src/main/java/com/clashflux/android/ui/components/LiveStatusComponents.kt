@@ -44,19 +44,20 @@ fun LiveStatusText(
     style: TextStyle = LocalTextStyle.current,
     fontWeight: FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     Text(
         text = text,
-        modifier = modifier.semantics {
-            liveRegion = mode
-        },
+        modifier =
+            modifier.semantics {
+                liveRegion = mode
+            },
         color = color,
         fontSize = fontSize,
         style = style,
         fontWeight = fontWeight,
         maxLines = maxLines,
-        overflow = overflow
+        overflow = overflow,
     )
 }
 
@@ -74,11 +75,12 @@ fun StatusBanner(
     mode: LiveRegionMode = LiveRegionMode.Polite,
     useCardContainer: Boolean = false,
     onClick: (() -> Unit)? = null,
-    action: (@Composable RowScope.() -> Unit)? = null
+    action: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val bannerSemantics = Modifier.semantics(mergeDescendants = false) {
-        liveRegion = mode
-    }
+    val bannerSemantics =
+        Modifier.semantics(mergeDescendants = false) {
+            liveRegion = mode
+        }
 
     val innerContent: @Composable () -> Unit = {
         val textBlock: @Composable () -> Unit = {
@@ -88,14 +90,14 @@ fun StatusBanner(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = titleColor
+                        color = titleColor,
                     )
                 }
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (title.isNullOrBlank()) FontWeight.Medium else FontWeight.Normal,
-                    color = contentColor
+                    color = contentColor,
                 )
             }
         }
@@ -105,7 +107,7 @@ fun StatusBanner(
                 leading = textBlock,
                 trailing = action,
                 spacing = 12.dp,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             )
         } else {
             textBlock()
@@ -114,44 +116,43 @@ fun StatusBanner(
 
     if (useCardContainer) {
         VergeCard(
-            modifier = modifier
-                .fillMaxWidth()
-                .then(
-                    if (onClick != null) {
-                        Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-                    } else {
-                        Modifier
-                    }
-                )
-                .then(bannerSemantics),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onClick != null) {
+                            Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                        } else {
+                            Modifier
+                        },
+                    ).then(bannerSemantics),
             contentPadding = PaddingValues(16.dp),
             onClick = onClick,
-            role = Role.Button
+            role = Role.Button,
         ) {
             innerContent()
         }
     } else {
         Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .then(
-                    if (onClick != null) {
-                        Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-                    } else {
-                        Modifier
-                    }
-                )
-                .then(bannerSemantics)
-                .clip(RoundedCornerShape(10.dp))
-                .background(containerColor)
-                .then(
-                    if (onClick != null) {
-                        Modifier.clickable(role = Role.Button, onClick = onClick)
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onClick != null) {
+                            Modifier.minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                        } else {
+                            Modifier
+                        },
+                    ).then(bannerSemantics)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(containerColor)
+                    .then(
+                        if (onClick != null) {
+                            Modifier.clickable(role = Role.Button, onClick = onClick)
+                        } else {
+                            Modifier
+                        },
+                    ).padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             innerContent()
         }
@@ -167,14 +168,15 @@ fun LiveProgressIndicator(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     strokeWidth: Dp = 2.dp,
-    mode: LiveRegionMode = LiveRegionMode.Polite
+    mode: LiveRegionMode = LiveRegionMode.Polite,
 ) {
     CircularProgressIndicator(
-        modifier = modifier.semantics {
-            liveRegion = mode
-            stateDescription = stateDescriptionText
-        },
+        modifier =
+            modifier.semantics {
+                liveRegion = mode
+                stateDescription = stateDescriptionText
+            },
         color = color,
-        strokeWidth = strokeWidth
+        strokeWidth = strokeWidth,
     )
 }

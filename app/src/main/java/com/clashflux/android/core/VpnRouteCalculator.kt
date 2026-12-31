@@ -10,16 +10,15 @@ import java.net.InetAddress
  * API levels (`minSdk 26` complement routes as well as `API 33+` exclusion prefixes).
  */
 object VpnRouteCalculator {
-
     data class CidrRoute(
         val address: InetAddress,
-        val prefixLength: Int
+        val prefixLength: Int,
     )
 
     private data class BitRange(
         val network: BigInteger,
         val prefixLength: Int,
-        val bitWidth: Int
+        val bitWidth: Int,
     ) {
         val start: BigInteger get() = network
         val end: BigInteger get() = network.add(rangeSize(prefixLength, bitWidth)).subtract(BigInteger.ONE)
@@ -37,22 +36,24 @@ object VpnRouteCalculator {
     private val IPV4_TUN_PORTAL_SUBNET = TunNetworkConfig.IPV4_SUBNET
     private val IPV6_TUN_PORTAL_SUBNET = TunNetworkConfig.IPV6_SUBNET
 
-    private val IPV4_PRIVATE_EXCLUSIONS = listOf(
-        "0.0.0.0/8",
-        "10.0.0.0/8",
-        "127.0.0.0/8",
-        "169.254.0.0/16",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "224.0.0.0/4",
-        "240.0.0.0/4"
-    )
+    private val IPV4_PRIVATE_EXCLUSIONS =
+        listOf(
+            "0.0.0.0/8",
+            "10.0.0.0/8",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+        )
 
-    private val IPV6_PRIVATE_EXCLUSIONS = listOf(
-        "fc00::/7",
-        "fe80::/10",
-        "ff00::/8"
-    )
+    private val IPV6_PRIVATE_EXCLUSIONS =
+        listOf(
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8",
+        )
 
     /**
      * Exact IPv4 prefixes to exclude on Android 13+ (`VpnService.Builder.excludeRoute`) when
@@ -71,10 +72,11 @@ object VpnRouteCalculator {
      */
     fun ipv4IncludeRoutesForLegacyBypass(): List<CidrRoute> {
         val full = listOf(parseBitRange("0.0.0.0/0", 32))
-        val effectiveExcludes = subtractLists(
-            IPV4_PRIVATE_EXCLUSIONS.map { parseBitRange(it, 32) },
-            listOf(parseBitRange(IPV4_TUN_PORTAL_SUBNET, 32))
-        )
+        val effectiveExcludes =
+            subtractLists(
+                IPV4_PRIVATE_EXCLUSIONS.map { parseBitRange(it, 32) },
+                listOf(parseBitRange(IPV4_TUN_PORTAL_SUBNET, 32)),
+            )
         return subtractLists(full, effectiveExcludes).map { it.toCidrRoute() }
     }
 
@@ -92,14 +94,16 @@ object VpnRouteCalculator {
      * Compact IPv6 inclusion routes for Android 8–12 when IPv6 and LAN bypass are both enabled:
      * covers all global unicast addresses (`2000::/3`) plus the local IPv6 TUN DNS subnet.
      */
-    fun ipv6IncludeRoutesForLegacyBypass(): List<CidrRoute> {
-        return listOf(
+    fun ipv6IncludeRoutesForLegacyBypass(): List<CidrRoute> =
+        listOf(
             parseBitRange("2000::/3", 128).toCidrRoute(),
-            parseBitRange(IPV6_TUN_PORTAL_SUBNET, 128).toCidrRoute()
+            parseBitRange(IPV6_TUN_PORTAL_SUBNET, 128).toCidrRoute(),
         )
-    }
 
-    internal fun ipv4Contains(routes: List<CidrRoute>, host: String): Boolean {
+    internal fun ipv4Contains(
+        routes: List<CidrRoute>,
+        host: String,
+    ): Boolean {
         val target = toUnsignedInt(InetAddress.getByName(host))
         return routes.any { route ->
             if (route.address !is Inet4Address) return@any false
@@ -110,7 +114,10 @@ object VpnRouteCalculator {
         }
     }
 
-    internal fun ipv6Contains(routes: List<CidrRoute>, host: String): Boolean {
+    internal fun ipv6Contains(
+        routes: List<CidrRoute>,
+        host: String,
+    ): Boolean {
         val target = toUnsignedInt(InetAddress.getByName(host))
         return routes.any { route ->
             if (route.address !is Inet6Address) return@any false
@@ -121,7 +128,10 @@ object VpnRouteCalculator {
         }
     }
 
-    private fun subtractLists(bases: List<BitRange>, excludes: List<BitRange>): List<BitRange> {
+    private fun subtractLists(
+        bases: List<BitRange>,
+        excludes: List<BitRange>,
+    ): List<BitRange> {
         var current = bases
         for (ex in excludes) {
             current = current.flatMap { base -> subtractSingle(base, ex) }
@@ -129,7 +139,10 @@ object VpnRouteCalculator {
         return current
     }
 
-    private fun subtractSingle(base: BitRange, exclude: BitRange): List<BitRange> {
+    private fun subtractSingle(
+        base: BitRange,
+        exclude: BitRange,
+    ): List<BitRange> {
         if (exclude.end < base.start || exclude.start > base.end) {
             return listOf(base)
         }
@@ -146,7 +159,10 @@ object VpnRouteCalculator {
         return subtractSingle(left, exclude) + subtractSingle(right, exclude)
     }
 
-    private fun parseBitRange(cidr: String, expectedBits: Int): BitRange {
+    private fun parseBitRange(
+        cidr: String,
+        expectedBits: Int,
+    ): BitRange {
         val slashIdx = cidr.indexOf('/')
         require(slashIdx > 0) { "Invalid CIDR: $cidr" }
         val addr = InetAddress.getByName(cidr.substring(0, slashIdx))
@@ -158,17 +174,21 @@ object VpnRouteCalculator {
         return BitRange(toUnsignedInt(addr).and(mask), prefix, expectedBits)
     }
 
-    private fun toUnsignedInt(addr: InetAddress): BigInteger {
-        return BigInteger(1, addr.address)
-    }
+    private fun toUnsignedInt(addr: InetAddress): BigInteger = BigInteger(1, addr.address)
 
-    private fun prefixMask(prefixLength: Int, bitWidth: Int): BigInteger {
+    private fun prefixMask(
+        prefixLength: Int,
+        bitWidth: Int,
+    ): BigInteger {
         if (prefixLength == 0) return BigInteger.ZERO
-        return BigInteger.ONE.shiftLeft(bitWidth).subtract(BigInteger.ONE)
+        return BigInteger.ONE
+            .shiftLeft(bitWidth)
+            .subtract(BigInteger.ONE)
             .xor(BigInteger.ONE.shiftLeft(bitWidth - prefixLength).subtract(BigInteger.ONE))
     }
 
-    private fun rangeSize(prefixLength: Int, bitWidth: Int): BigInteger {
-        return BigInteger.ONE.shiftLeft(bitWidth - prefixLength)
-    }
+    private fun rangeSize(
+        prefixLength: Int,
+        bitWidth: Int,
+    ): BigInteger = BigInteger.ONE.shiftLeft(bitWidth - prefixLength)
 }

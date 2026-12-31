@@ -1,11 +1,11 @@
 package com.clashflux.android.theme
 
 import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 /**
  * Verifies WCAG 2.2 AA contrast ratios across Light and Dark theme palettes:
@@ -13,7 +13,6 @@ import org.junit.Test
  * - SC 1.4.11 Non-text Contrast: >= 3.0:1 for UI controls, icons, and boundaries
  */
 class ColorContrastTest {
-
     private fun linearizeChannel(c: Float): Double {
         val v = c.toDouble()
         return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
@@ -26,18 +25,24 @@ class ColorContrastTest {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    private fun compositeOver(foreground: Color, background: Color): Color {
+    private fun compositeOver(
+        foreground: Color,
+        background: Color,
+    ): Color {
         val alpha = foreground.alpha
         val inv = 1f - alpha
         return Color(
             red = foreground.red * alpha + background.red * inv,
             green = foreground.green * alpha + background.green * inv,
             blue = foreground.blue * alpha + background.blue * inv,
-            alpha = 1f
+            alpha = 1f,
         )
     }
 
-    private fun contrastRatio(foreground: Color, background: Color): Double {
+    private fun contrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
         val fg = if (foreground.alpha < 1f) compositeOver(foreground, background) else foreground
         val l1 = relativeLuminance(fg)
         val l2 = relativeLuminance(background)
@@ -48,12 +53,12 @@ class ColorContrastTest {
         label: String,
         foreground: Color,
         background: Color,
-        minRatio: Double
+        minRatio: Double,
     ) {
         val ratio = contrastRatio(foreground, background)
         assertTrue(
             "%s contrast ratio %.2f:1 is below required %.1f:1".format(label, ratio, minRatio),
-            ratio >= minRatio
+            ratio >= minRatio,
         )
     }
 
@@ -72,7 +77,7 @@ class ColorContrastTest {
             "Light primary on 16% primary chip",
             scheme.primary,
             compositeOver(scheme.primary.copy(alpha = 0.16f), scheme.surface),
-            4.5
+            4.5,
         )
         assertContrastAtLeast("Light mutedText/background", ext.mutedText, scheme.background, 4.5)
         assertContrastAtLeast("Light mutedText/surface", ext.mutedText, scheme.surface, 4.5)
@@ -95,7 +100,7 @@ class ColorContrastTest {
             "Dark primary on 16% primary chip",
             scheme.primary,
             compositeOver(scheme.primary.copy(alpha = 0.16f), scheme.surface),
-            4.5
+            4.5,
         )
         assertContrastAtLeast("Dark mutedText/background", ext.mutedText, scheme.background, 4.5)
         assertContrastAtLeast("Dark mutedText/surface", ext.mutedText, scheme.surface, 4.5)
@@ -107,14 +112,14 @@ class ColorContrastTest {
     fun latencyBadgeAndSemanticStatusTokens_meetWcagAaOnTintedPills() {
         listOf(
             "Light" to (LightColorScheme to LightClashFluxExtendedColors),
-            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors)
+            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors),
         ).forEach { (mode, pair) ->
             val (scheme, ext) = pair
             listOf(
                 "success" to ext.success,
                 "warning" to ext.warning,
                 "danger" to ext.danger,
-                "neutral" to ext.neutral
+                "neutral" to ext.neutral,
             ).forEach { (name, token) ->
                 val pillOverSurface = compositeOver(token.copy(alpha = 0.15f), scheme.surface)
                 assertContrastAtLeast("$mode $name on 15% pill/surface", token, pillOverSurface, 4.5)
@@ -172,13 +177,13 @@ class ColorContrastTest {
             "Light trafficUploadHatch/trafficUpload",
             LightClashFluxExtendedColors.trafficUploadHatch,
             LightClashFluxExtendedColors.trafficUpload,
-            3.0
+            3.0,
         )
         assertContrastAtLeast(
             "Dark trafficUploadHatch/trafficUpload",
             DarkClashFluxExtendedColors.trafficUploadHatch,
             DarkClashFluxExtendedColors.trafficUpload,
-            3.0
+            3.0,
         )
 
         // StatusBanner default warning container & content tokens (SC 1.4.3 >= 4.5:1)
@@ -186,40 +191,41 @@ class ColorContrastTest {
             "Light StatusBanner warning/surface",
             LightClashFluxExtendedColors.warning,
             compositeOver(LightClashFluxExtendedColors.warningContainer, LightColorScheme.surface),
-            4.5
+            4.5,
         )
         assertContrastAtLeast(
             "Light StatusBanner warning/background",
             LightClashFluxExtendedColors.warning,
             compositeOver(LightClashFluxExtendedColors.warningContainer, LightColorScheme.background),
-            4.5
+            4.5,
         )
         assertContrastAtLeast(
             "Dark StatusBanner warning/surface",
             DarkClashFluxExtendedColors.warning,
             compositeOver(DarkClashFluxExtendedColors.warningContainer, DarkColorScheme.surface),
-            4.5
+            4.5,
         )
         assertContrastAtLeast(
             "Dark StatusBanner warning/background",
             DarkClashFluxExtendedColors.warning,
             compositeOver(DarkClashFluxExtendedColors.warningContainer, DarkColorScheme.background),
-            4.5
+            4.5,
         )
     }
 
     @Test
     fun lightAndDarkChartAndTrafficSemanticColors_meetWcagAa() {
         val lightSurfaces = listOf(VergeLightSurface, VergeLightSurfaceVariant)
-        val lightSemanticColors = listOf(
-            "TrafficDownloadLight" to TrafficDownloadLight,
-            "TrafficUploadLight" to TrafficUploadLight,
-            "StatusConnectedLight" to StatusConnectedLight,
-            "LatencyGoodLight" to LatencyGoodLight,
-            "LatencyMediumLight" to LatencyMediumLight,
-            "LatencyBadLight" to LatencyBadLight,
-            "LatencyTimeoutLight" to LatencyTimeoutLight
-        )
+        val lightSemanticColors =
+            listOf(
+                "TrafficDownloadLight" to TrafficDownloadLight,
+                "TrafficUploadLight" to TrafficUploadLight,
+                "StatusConnectedLight" to StatusConnectedLight,
+                "LatencyGoodLight" to LatencyGoodLight,
+                "LatencyMediumLight" to LatencyMediumLight,
+                "LatencyBadLight" to LatencyBadLight,
+                "LatencyTimeoutLight" to LatencyTimeoutLight,
+            )
 
         for ((name, fg) in lightSemanticColors) {
             for (bg in lightSurfaces) {
@@ -228,15 +234,16 @@ class ColorContrastTest {
         }
 
         val darkSurfaces = listOf(VergeDarkSurface, VergeDarkSurfaceVariant)
-        val darkSemanticColors = listOf(
-            "TrafficDownload" to TrafficDownload,
-            "TrafficUpload" to TrafficUpload,
-            "StatusConnected" to StatusConnected,
-            "LatencyGood" to LatencyGood,
-            "LatencyMedium" to LatencyMedium,
-            "LatencyBad" to LatencyBad,
-            "LatencyTimeout" to LatencyTimeout
-        )
+        val darkSemanticColors =
+            listOf(
+                "TrafficDownload" to TrafficDownload,
+                "TrafficUpload" to TrafficUpload,
+                "StatusConnected" to StatusConnected,
+                "LatencyGood" to LatencyGood,
+                "LatencyMedium" to LatencyMedium,
+                "LatencyBad" to LatencyBad,
+                "LatencyTimeout" to LatencyTimeout,
+            )
 
         for ((name, fg) in darkSemanticColors) {
             for (bg in darkSurfaces) {

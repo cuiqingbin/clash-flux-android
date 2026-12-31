@@ -1,13 +1,12 @@
 package com.clashflux.android.core
 
-import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.net.InetAddress
 
 class MihomoSocketAndTrafficCodecTest {
-
     @Test
     fun `decodeScaledTraffic decodes raw bytes KiB MiB and GiB scale tags`() {
         assertEquals(0L, MihomoSocketAndTrafficCodec.decodeScaledTraffic(0L))
@@ -64,27 +63,28 @@ class MihomoSocketAndTrafficCodecTest {
 
     @Test
     fun `parseInetSocketAddress rejects invalid ports malformed endpoints and domain names`() {
-        val invalidEndpoints = listOf(
-            "",
-            "   ",
-            "127.0.0.1",
-            ":8080",
-            "127.0.0.1:",
-            "127.0.0.1:-1",
-            "127.0.0.1:65536",
-            "127.0.0.1:abc",
-            "[::1]:-1",
-            "[::1]:65536",
-            "[::1]:notaport",
-            "[]:80",
-            "[:]:80",
-            "[::1]443",
-            "[127.0.0.1]:80",
-            "2001:db8::1:443",
-            "127.0.0.1]:80",
-            "example.com:443",
-            "[example.com]:443"
-        )
+        val invalidEndpoints =
+            listOf(
+                "",
+                "   ",
+                "127.0.0.1",
+                ":8080",
+                "127.0.0.1:",
+                "127.0.0.1:-1",
+                "127.0.0.1:65536",
+                "127.0.0.1:abc",
+                "[::1]:-1",
+                "[::1]:65536",
+                "[::1]:notaport",
+                "[]:80",
+                "[:]:80",
+                "[::1]443",
+                "[127.0.0.1]:80",
+                "2001:db8::1:443",
+                "127.0.0.1]:80",
+                "example.com:443",
+                "[example.com]:443",
+            )
         invalidEndpoints.forEach { endpoint ->
             assertNull("Expected null for invalid endpoint '$endpoint'", MihomoSocketAndTrafficCodec.parseInetSocketAddress(endpoint))
         }
@@ -98,8 +98,8 @@ class MihomoSocketAndTrafficCodecTest {
                 cm = null,
                 protocol = 6,
                 source = "127.0.0.1:12345",
-                target = "1.1.1.1:443"
-            )
+                target = "1.1.1.1:443",
+            ),
         )
         assertEquals(
             -1,
@@ -107,8 +107,8 @@ class MihomoSocketAndTrafficCodecTest {
                 cm = null,
                 protocol = 17,
                 source = "malformed",
-                target = "also-malformed"
-            )
+                target = "also-malformed",
+            ),
         )
     }
 }

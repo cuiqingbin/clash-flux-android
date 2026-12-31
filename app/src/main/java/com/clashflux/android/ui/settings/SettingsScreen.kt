@@ -30,12 +30,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import com.clashflux.android.BuildConfig
 import com.clashflux.android.R
 import com.clashflux.android.core.MihomoControllerClient
@@ -53,7 +53,7 @@ import com.clashflux.android.ui.components.StatusBanner
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
-import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -75,10 +75,10 @@ fun SettingsScreen(
     onUpdateGeoDatabase: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onDynamicColorChange: (Boolean) -> Unit = {},
-    onRestartVpn: () -> Unit = {}
+    onRestartVpn: () -> Unit = {},
 ) {
     val coreVersion by produceState(
-        initialValue = MihomoCoreManager.getCachedCoreVersion() ?: MihomoCoreManager.FALLBACK_CORE_VERSION
+        initialValue = MihomoCoreManager.getCachedCoreVersion() ?: MihomoCoreManager.FALLBACK_CORE_VERSION,
     ) {
         value = MihomoCoreManager.getCoreVersionAsync()
     }
@@ -87,18 +87,20 @@ fun SettingsScreen(
     var showPortsDialog by remember { mutableStateOf(false) }
     var isSavingPorts by remember { mutableStateOf(false) }
 
-    val perAppSummary = when (settings.perAppMode) {
-        PerAppMode.ALL -> "当前模式: 全部应用走代理"
-        PerAppMode.BYPASS_SELECTED -> "黑名单模式: 已排除 ${settings.perAppPackages.size} 个应用"
-        PerAppMode.PROXY_SELECTED -> "白名单模式: 仅代理 ${settings.perAppPackages.size} 个应用"
-    }
+    val perAppSummary =
+        when (settings.perAppMode) {
+            PerAppMode.ALL -> "当前模式: 全部应用走代理"
+            PerAppMode.BYPASS_SELECTED -> "黑名单模式: 已排除 ${settings.perAppPackages.size} 个应用"
+            PerAppMode.PROXY_SELECTED -> "白名单模式: 仅代理 ${settings.perAppPackages.size} 个应用"
+        }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column {
             Text(
@@ -106,12 +108,12 @@ fun SettingsScreen(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.semanticHeading()
+                modifier = Modifier.semanticHeading(),
             )
             Text(
                 text = "网络、分应用代理与系统集成",
                 fontSize = 12.sp,
-                color = ClashFluxTheme.colors.mutedText
+                color = ClashFluxTheme.colors.mutedText,
             )
         }
 
@@ -126,21 +128,22 @@ fun SettingsScreen(
                     Button(
                         onClick = onRestartVpn,
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_refresh),
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("立即重连", fontSize = 12.sp)
                     }
-                }
+                },
             )
         }
 
@@ -149,7 +152,7 @@ fun SettingsScreen(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semanticHeading()
+            modifier = Modifier.semanticHeading(),
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -157,7 +160,7 @@ fun SettingsScreen(
                 icon = R.drawable.ic_apps,
                 title = "分应用代理",
                 subtitle = perAppSummary,
-                onClick = onNavigateToPerAppProxy
+                onClick = onNavigateToPerAppProxy,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -167,7 +170,7 @@ fun SettingsScreen(
                 title = "开机自启连接",
                 subtitle = "设备重启完成后自动拉起 VPN 服务（需已授权 VPN）",
                 checked = settings.startOnBoot,
-                onCheckedChange = onStartOnBootChange
+                onCheckedChange = onStartOnBootChange,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -177,7 +180,7 @@ fun SettingsScreen(
                 title = "绕过局域网与私有网络",
                 subtitle = if (isVpnRunning) "局域网流量直接直连（变更路由后重连生效）" else "局域网及私有 IP 流量直接直连",
                 checked = settings.bypassLan,
-                onCheckedChange = onBypassLanChange
+                onCheckedChange = onBypassLanChange,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -187,7 +190,7 @@ fun SettingsScreen(
                 title = "启动时自动更新订阅",
                 subtitle = "应用启动且距离上次更新超过 6 小时时自动同步远程订阅",
                 checked = settings.autoUpdateProfiles,
-                onCheckedChange = onAutoUpdateProfilesChange
+                onCheckedChange = onAutoUpdateProfilesChange,
             )
         }
 
@@ -197,46 +200,47 @@ fun SettingsScreen(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semanticHeading()
+            modifier = Modifier.semanticHeading(),
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
             SettingClickableInfoItem(
                 title = "混合端口 (Mixed Port)",
                 value = "${settings.mixedPort} (点击修改)",
-                onClick = { showPortsDialog = true }
+                onClick = { showPortsDialog = true },
             )
             Spacer(modifier = Modifier.height(10.dp))
             SettingClickableInfoItem(
                 title = "HTTP / SOCKS5 端口",
                 value = "${settings.httpPort} / ${settings.socksPort}",
-                onClick = { showPortsDialog = true }
+                onClick = { showPortsDialog = true },
             )
             Spacer(modifier = Modifier.height(10.dp))
             SettingInfoItem(
                 title = "控制端口 (Controller)",
-                value = MihomoControllerClient.CONTROLLER_PORT.toString()
+                value = MihomoControllerClient.CONTROLLER_PORT.toString(),
             )
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-                    .clickable(enabled = !isUpdatingGeo, role = Role.Button) { onUpdateGeoDatabase() }
-                    .padding(vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+                        .clickable(enabled = !isUpdatingGeo, role = Role.Button) { onUpdateGeoDatabase() }
+                        .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_cloud_download),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(24.dp),
                     )
                     Spacer(modifier = Modifier.size(12.dp))
                     Column {
@@ -244,12 +248,12 @@ fun SettingsScreen(
                             text = "更新 GeoIP / GeoSite 数据库",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (isUpdatingGeo) "正在后台更新规则数据库..." else "通过内核控制器拉取最新地理分流库",
                             fontSize = 11.sp,
-                            color = ClashFluxTheme.colors.mutedText
+                            color = ClashFluxTheme.colors.mutedText,
                         )
                     }
                 }
@@ -258,14 +262,14 @@ fun SettingsScreen(
                         stateDescriptionText = stringResource(R.string.cd_loading_geo_update),
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Icon(
                         painter = painterResource(R.drawable.ic_chevron_right),
                         contentDescription = null,
                         tint = ClashFluxTheme.colors.mutedIcon,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -276,7 +280,7 @@ fun SettingsScreen(
                 title = "允许局域网共享 (Allow LAN)",
                 subtitle = "允许局域网设备连接本机的 HTTP/SOCKS 代理",
                 checked = settings.allowLan,
-                onCheckedChange = onAllowLanChange
+                onCheckedChange = onAllowLanChange,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -286,7 +290,7 @@ fun SettingsScreen(
                 title = "IPv6 开关",
                 subtitle = "启用 Mihomo 内核与 TUN 隧道的 IPv6 流量分流",
                 checked = settings.ipv6Enabled,
-                onCheckedChange = onIpv6Change
+                onCheckedChange = onIpv6Change,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -298,7 +302,7 @@ fun SettingsScreen(
                 selectedValue = settings.logLevel,
                 options = SettingsRepository.VALID_LOG_LEVELS,
                 onOptionSelected = onLogLevelChange,
-                formatLabel = { it.uppercase() }
+                formatLabel = { it.uppercase() },
             )
         }
 
@@ -308,7 +312,7 @@ fun SettingsScreen(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semanticHeading()
+            modifier = Modifier.semanticHeading(),
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -316,21 +320,21 @@ fun SettingsScreen(
                 text = "主题模式",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
             ResponsiveChipGroup(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalSpacing = 8.dp,
                 verticalSpacing = 6.dp,
-                selectableGroup = true
+                selectableGroup = true,
             ) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = settings.themeMode == mode
                     AccessibleFilterChip(
                         selected = selected,
                         onClick = { onThemeModeChange(mode) },
-                        label = { Text(mode.label, fontSize = 12.sp) }
+                        label = { Text(mode.label, fontSize = 12.sp) },
                     )
                 }
             }
@@ -342,7 +346,7 @@ fun SettingsScreen(
                     title = "动态取色 (Material You)",
                     subtitle = "跟随系统壁纸自动生成界面配色",
                     checked = settings.dynamicColor,
-                    onCheckedChange = onDynamicColorChange
+                    onCheckedChange = onDynamicColorChange,
                 )
             }
         }
@@ -353,7 +357,7 @@ fun SettingsScreen(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semanticHeading()
+            modifier = Modifier.semanticHeading(),
         )
 
         VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -385,7 +389,7 @@ fun SettingsScreen(
                         isSavingPorts = false
                     }
                 }
-            }
+            },
         )
     }
 }

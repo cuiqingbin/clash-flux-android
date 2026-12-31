@@ -11,13 +11,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PerAppProxyLogicTest {
-
-    private val sampleApps = listOf(
-        AppInfo(packageName = "com.android.settings", appName = "Settings", isSystemApp = true),
-        AppInfo(packageName = "org.mozilla.firefox", appName = "Firefox", isSystemApp = false),
-        AppInfo(packageName = "com.android.chrome", appName = "chrome", isSystemApp = false),
-        AppInfo(packageName = "com.google.android.gms", appName = "Google Play Services", isSystemApp = true)
-    )
+    private val sampleApps =
+        listOf(
+            AppInfo(packageName = "com.android.settings", appName = "Settings", isSystemApp = true),
+            AppInfo(packageName = "org.mozilla.firefox", appName = "Firefox", isSystemApp = false),
+            AppInfo(packageName = "com.android.chrome", appName = "chrome", isSystemApp = false),
+            AppInfo(packageName = "com.google.android.gms", appName = "Google Play Services", isSystemApp = true),
+        )
 
     @Test
     fun `hasPendingPerAppVpnChanges only reports true when VPN is running and mode or packages differ`() {
@@ -27,8 +27,8 @@ class PerAppProxyLogicTest {
                 currentMode = PerAppMode.PROXY_SELECTED,
                 currentPackages = setOf("com.a"),
                 baselineMode = PerAppMode.ALL,
-                baselinePackages = emptySet()
-            )
+                baselinePackages = emptySet(),
+            ),
         )
         assertFalse(
             hasPendingPerAppVpnChanges(
@@ -36,8 +36,8 @@ class PerAppProxyLogicTest {
                 currentMode = PerAppMode.BYPASS_SELECTED,
                 currentPackages = setOf("com.a"),
                 baselineMode = PerAppMode.BYPASS_SELECTED,
-                baselinePackages = setOf("com.a")
-            )
+                baselinePackages = setOf("com.a"),
+            ),
         )
         assertTrue(
             hasPendingPerAppVpnChanges(
@@ -45,8 +45,8 @@ class PerAppProxyLogicTest {
                 currentMode = PerAppMode.PROXY_SELECTED,
                 currentPackages = setOf("com.a"),
                 baselineMode = PerAppMode.BYPASS_SELECTED,
-                baselinePackages = setOf("com.a")
-            )
+                baselinePackages = setOf("com.a"),
+            ),
         )
         assertTrue(
             hasPendingPerAppVpnChanges(
@@ -54,8 +54,8 @@ class PerAppProxyLogicTest {
                 currentMode = PerAppMode.BYPASS_SELECTED,
                 currentPackages = setOf("com.a", "com.b"),
                 baselineMode = PerAppMode.BYPASS_SELECTED,
-                baselinePackages = setOf("com.a")
-            )
+                baselinePackages = setOf("com.a"),
+            ),
         )
     }
 
@@ -64,7 +64,7 @@ class PerAppProxyLogicTest {
         val sorted = sortInstalledApps(sampleApps)
         assertEquals(
             listOf("chrome", "Firefox", "Google Play Services", "Settings"),
-            sorted.map { it.appName }
+            sorted.map { it.appName },
         )
     }
 
@@ -84,65 +84,75 @@ class PerAppProxyLogicTest {
     }
 
     @Test
-    fun `loadInstalledAppsSafely propagates CancellationException and falls back to emptyList on failure`() = runTest {
-        var caughtCancel = false
-        try {
-            loadInstalledAppsSafely {
-                throw CancellationException("scan cancelled")
+    fun `loadInstalledAppsSafely propagates CancellationException and falls back to emptyList on failure`() =
+        runTest {
+            var caughtCancel = false
+            try {
+                loadInstalledAppsSafely {
+                    throw CancellationException("scan cancelled")
+                }
+            } catch (_: CancellationException) {
+                caughtCancel = true
             }
-        } catch (_: CancellationException) {
-            caughtCancel = true
-        }
-        assertTrue("CancellationException must propagate", caughtCancel)
+            assertTrue("CancellationException must propagate", caughtCancel)
 
-        val fallback = loadInstalledAppsSafely {
-            throw SecurityException("pm unavailable")
+            val fallback =
+                loadInstalledAppsSafely {
+                    throw SecurityException("pm unavailable")
+                }
+            assertTrue(fallback.isEmpty())
         }
-        assertTrue(fallback.isEmpty())
-    }
 
     @Test
-    fun `loadAppIconSafely propagates CancellationException and falls back to null on failure`() = runTest {
-        var caughtCancel = false
-        try {
-            loadAppIconSafely<String> {
-                throw CancellationException("icon cancelled")
+    fun `loadAppIconSafely propagates CancellationException and falls back to null on failure`() =
+        runTest {
+            var caughtCancel = false
+            try {
+                loadAppIconSafely<String> {
+                    throw CancellationException("icon cancelled")
+                }
+            } catch (_: CancellationException) {
+                caughtCancel = true
             }
-        } catch (_: CancellationException) {
-            caughtCancel = true
-        }
-        assertTrue("CancellationException must propagate", caughtCancel)
+            assertTrue("CancellationException must propagate", caughtCancel)
 
-        val fallback = loadAppIconSafely<String> {
-            throw IllegalStateException("icon missing")
+            val fallback =
+                loadAppIconSafely<String> {
+                    throw IllegalStateException("icon missing")
+                }
+            assertNull(fallback)
         }
-        assertNull(fallback)
-    }
 
     @Test
     fun `buildInstalledApps skips system app label resolution when includeSystemApps is false and excludes self`() {
-        data class RawApp(val pkg: String, val label: String, val isSystem: Boolean)
-
-        val candidates = listOf(
-            RawApp("com.clashflux.android", "ClashFlux", isSystem = false),
-            RawApp("com.android.settings", "Settings", isSystem = true),
-            RawApp("org.mozilla.firefox", "Firefox", isSystem = false),
-            RawApp("com.google.android.gms", "Google Play Services", isSystem = true),
-            RawApp("com.android.chrome", "chrome", isSystem = false)
+        data class RawApp(
+            val pkg: String,
+            val label: String,
+            val isSystem: Boolean,
         )
+
+        val candidates =
+            listOf(
+                RawApp("com.clashflux.android", "ClashFlux", isSystem = false),
+                RawApp("com.android.settings", "Settings", isSystem = true),
+                RawApp("org.mozilla.firefox", "Firefox", isSystem = false),
+                RawApp("com.google.android.gms", "Google Play Services", isSystem = true),
+                RawApp("com.android.chrome", "chrome", isSystem = false),
+            )
         val resolvedPackages = mutableListOf<String>()
 
-        val userApps = buildInstalledApps(
-            candidates = candidates,
-            packageNameOf = { it.pkg },
-            isSystemAppOf = { it.isSystem },
-            selfPackageName = "com.clashflux.android",
-            includeSystemApps = false,
-            resolveLabel = {
-                resolvedPackages.add(it.pkg)
-                it.label
-            }
-        )
+        val userApps =
+            buildInstalledApps(
+                candidates = candidates,
+                packageNameOf = { it.pkg },
+                isSystemAppOf = { it.isSystem },
+                selfPackageName = "com.clashflux.android",
+                includeSystemApps = false,
+                resolveLabel = {
+                    resolvedPackages.add(it.pkg)
+                    it.label
+                },
+            )
 
         assertEquals(listOf("com.android.chrome", "org.mozilla.firefox"), userApps.map { it.packageName })
         assertEquals(setOf("org.mozilla.firefox", "com.android.chrome"), resolvedPackages.toSet())
@@ -153,57 +163,66 @@ class PerAppProxyLogicTest {
 
     @Test
     fun `buildInstalledApps onlySystemApps and mergeInstalledApps deduplicate and match full sort`() {
-        data class RawApp(val pkg: String, val label: String, val isSystem: Boolean)
-
-        val candidates = listOf(
-            RawApp("com.android.settings", "Settings", isSystem = true),
-            RawApp("org.mozilla.firefox", "Firefox", isSystem = false),
-            RawApp("com.android.chrome", "chrome", isSystem = false),
-            RawApp("com.google.android.gms", "Google Play Services", isSystem = true)
+        data class RawApp(
+            val pkg: String,
+            val label: String,
+            val isSystem: Boolean,
         )
 
-        val userApps = buildInstalledApps(
-            candidates = candidates,
-            packageNameOf = { it.pkg },
-            isSystemAppOf = { it.isSystem },
-            selfPackageName = "com.clashflux.android",
-            includeSystemApps = false,
-            resolveLabel = { it.label }
-        )
+        val candidates =
+            listOf(
+                RawApp("com.android.settings", "Settings", isSystem = true),
+                RawApp("org.mozilla.firefox", "Firefox", isSystem = false),
+                RawApp("com.android.chrome", "chrome", isSystem = false),
+                RawApp("com.google.android.gms", "Google Play Services", isSystem = true),
+            )
+
+        val userApps =
+            buildInstalledApps(
+                candidates = candidates,
+                packageNameOf = { it.pkg },
+                isSystemAppOf = { it.isSystem },
+                selfPackageName = "com.clashflux.android",
+                includeSystemApps = false,
+                resolveLabel = { it.label },
+            )
 
         val systemResolved = mutableListOf<String>()
-        val systemApps = buildInstalledApps(
-            candidates = candidates,
-            packageNameOf = { it.pkg },
-            isSystemAppOf = { it.isSystem },
-            selfPackageName = "com.clashflux.android",
-            includeSystemApps = true,
-            onlySystemApps = true,
-            resolveLabel = {
-                systemResolved.add(it.pkg)
-                it.label
-            }
-        )
+        val systemApps =
+            buildInstalledApps(
+                candidates = candidates,
+                packageNameOf = { it.pkg },
+                isSystemAppOf = { it.isSystem },
+                selfPackageName = "com.clashflux.android",
+                includeSystemApps = true,
+                onlySystemApps = true,
+                resolveLabel = {
+                    systemResolved.add(it.pkg)
+                    it.label
+                },
+            )
 
         assertEquals(setOf("com.android.settings", "com.google.android.gms"), systemResolved.toSet())
 
         // Include a duplicate entry to verify deduplication
-        val merged = mergeInstalledApps(
-            existing = userApps,
-            additional = systemApps + AppInfo(packageName = "org.mozilla.firefox", appName = "Firefox", isSystemApp = false)
-        )
+        val merged =
+            mergeInstalledApps(
+                existing = userApps,
+                additional = systemApps + AppInfo(packageName = "org.mozilla.firefox", appName = "Firefox", isSystemApp = false),
+            )
         assertEquals(sortInstalledApps(sampleApps), merged)
     }
 
     @Test
     fun `AppInfo precomputed normalized fields preserve sorting and filtering equivalence on large lists`() {
-        val largeApps = (1..2000).map { idx ->
-            AppInfo(
-                packageName = "com.example.App$idx",
-                appName = if (idx % 2 == 0) "Beta App $idx" else "Alpha App $idx",
-                isSystemApp = idx % 5 == 0
-            )
-        }
+        val largeApps =
+            (1..2000).map { idx ->
+                AppInfo(
+                    packageName = "com.example.App$idx",
+                    appName = if (idx % 2 == 0) "Beta App $idx" else "Alpha App $idx",
+                    isSystemApp = idx % 5 == 0,
+                )
+            }
 
         val sample = largeApps.first()
         assertEquals("alpha app 1", sample.normalizedAppName)

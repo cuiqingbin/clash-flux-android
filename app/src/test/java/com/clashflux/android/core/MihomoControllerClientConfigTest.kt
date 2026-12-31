@@ -12,19 +12,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MihomoControllerClientConfigTest {
-
     @Test
     fun buildOverrideJson_includesConfiguredPortsAllowLanIpv6AndDnsIpv6() {
         val altMode = ProxyMode.entries.firstOrNull { it != ProxyMode.Rule } ?: ProxyMode.Rule
-        val settings = AppSettings(
-            allowLan = true,
-            ipv6Enabled = true,
-            logLevel = "debug",
-            proxyMode = altMode,
-            mixedPort = 9002,
-            httpPort = 9000,
-            socksPort = 9001
-        )
+        val settings =
+            AppSettings(
+                allowLan = true,
+                ipv6Enabled = true,
+                logLevel = "debug",
+                proxyMode = altMode,
+                mixedPort = 9002,
+                httpPort = 9000,
+                socksPort = 9001,
+            )
 
         val root = Json.parseToJsonElement(MihomoControllerClient.buildOverrideJson(settings)).jsonObject
 
@@ -48,9 +48,11 @@ class MihomoControllerClientConfigTest {
         assertEquals("strict", root["find-process-mode"]!!.jsonPrimitive.content)
         assertEquals(true, root["dns"]!!.jsonObject["ipv6"]!!.jsonPrimitive.boolean)
 
-        val localOnlyRoot = Json.parseToJsonElement(
-            MihomoControllerClient.buildOverrideJson(settings.copy(allowLan = false))
-        ).jsonObject
+        val localOnlyRoot =
+            Json
+                .parseToJsonElement(
+                    MihomoControllerClient.buildOverrideJson(settings.copy(allowLan = false)),
+                ).jsonObject
         assertEquals(MihomoControllerClient.CONTROLLER_HOST, localOnlyRoot["bind-address"]!!.jsonPrimitive.content)
     }
 }

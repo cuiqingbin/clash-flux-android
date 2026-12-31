@@ -8,7 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionChainFormatTest {
-
     @Test
     fun resolveFinalOutbound_returnsLeafOutboundInsteadOfEntryGroup() {
         // Mihomo reports chains as [final_outbound, ..., entry_group]
@@ -23,7 +22,7 @@ class ConnectionChainFormatTest {
         assertEquals("GLOBAL ➔ DIRECT", formatConnectionChain(listOf("DIRECT", "GLOBAL")))
         assertEquals(
             "🚀 节点选择 ➔ ⚡ 自动选择 ➔ TW-Taiwan-GCP",
-            formatConnectionChain(listOf("TW-Taiwan-GCP", "⚡ 自动选择", "🚀 节点选择"))
+            formatConnectionChain(listOf("TW-Taiwan-GCP", "⚡ 自动选择", "🚀 节点选择")),
         )
         assertEquals("DIRECT", formatConnectionChain(emptyList()))
     }
@@ -35,37 +34,37 @@ class ConnectionChainFormatTest {
             "Chrome (com.android.chrome)",
             formatProcessLabel(
                 ConnectionMetadata(process = "com.android.chrome"),
-                uidAppLabel = "Chrome"
-            )
+                uidAppLabel = "Chrome",
+            ),
         )
         // App label equals process (case-insensitive) -> app label only
         assertEquals(
             "Chrome",
             formatProcessLabel(
                 ConnectionMetadata(process = "chrome"),
-                uidAppLabel = "Chrome"
-            )
+                uidAppLabel = "Chrome",
+            ),
         )
         // Blank process falls back to processPath tail
         assertEquals(
             "Telegram (tg-daemon)",
             formatProcessLabel(
                 ConnectionMetadata(process = "", processPath = "/data/local/bin/tg-daemon"),
-                uidAppLabel = "Telegram"
-            )
+                uidAppLabel = "Telegram",
+            ),
         )
         // Blank app label returns process or processPath tail
         assertEquals(
             "curl",
             formatProcessLabel(
                 ConnectionMetadata(process = "", processPath = "/usr/bin/curl"),
-                uidAppLabel = ""
-            )
+                uidAppLabel = "",
+            ),
         )
         // Both blank returns empty string
         assertEquals(
             "",
-            formatProcessLabel(ConnectionMetadata(), uidAppLabel = "")
+            formatProcessLabel(ConnectionMetadata(), uidAppLabel = ""),
         )
     }
 
@@ -73,46 +72,50 @@ class ConnectionChainFormatTest {
     fun sumConnectionTraffic_accumulatesDownloadAndUploadInSinglePass() {
         assertEquals(0L to 0L, sumConnectionTraffic(emptyList()))
 
-        val entries = listOf(
-            ConnectionItem(id = "1", download = 1_500L, upload = 500L) to "Chrome",
-            ConnectionItem(id = "2", download = 2_500L, upload = 1_200L) to "Telegram",
-            ConnectionItem(id = "3", download = 10_000_000_000L, upload = 3_000_000_000L) to ""
-        )
+        val entries =
+            listOf(
+                ConnectionItem(id = "1", download = 1_500L, upload = 500L) to "Chrome",
+                ConnectionItem(id = "2", download = 2_500L, upload = 1_200L) to "Telegram",
+                ConnectionItem(id = "3", download = 10_000_000_000L, upload = 3_000_000_000L) to "",
+            )
         assertEquals(10_000_004_000L to 3_000_001_700L, sumConnectionTraffic(entries))
     }
 
     @Test
     fun computeConnectionsDisplayState_filtersAcrossFieldsMapsUidLabelsAndSumsTraffic() {
-        val connections = listOf(
-            ConnectionItem(
-                id = "c1",
-                metadata = ConnectionMetadata(
-                    network = "tcp",
-                    host = "api.github.com",
-                    destinationIP = "140.82.114.6",
-                    process = "com.android.chrome",
-                    uid = 10042
+        val connections =
+            listOf(
+                ConnectionItem(
+                    id = "c1",
+                    metadata =
+                        ConnectionMetadata(
+                            network = "tcp",
+                            host = "api.github.com",
+                            destinationIP = "140.82.114.6",
+                            process = "com.android.chrome",
+                            uid = 10042,
+                        ),
+                    download = 4_096L,
+                    upload = 1_024L,
+                    chains = listOf("HK-01", "Proxy"),
+                    rule = "DOMAIN-SUFFIX",
                 ),
-                download = 4_096L,
-                upload = 1_024L,
-                chains = listOf("HK-01", "Proxy"),
-                rule = "DOMAIN-SUFFIX"
-            ),
-            ConnectionItem(
-                id = "c2",
-                metadata = ConnectionMetadata(
-                    network = "udp",
-                    host = "",
-                    destinationIP = "8.8.8.8",
-                    process = "dnsd",
-                    uid = 10099
+                ConnectionItem(
+                    id = "c2",
+                    metadata =
+                        ConnectionMetadata(
+                            network = "udp",
+                            host = "",
+                            destinationIP = "8.8.8.8",
+                            process = "dnsd",
+                            uid = 10099,
+                        ),
+                    download = 512L,
+                    upload = 256L,
+                    chains = listOf("DIRECT"),
+                    rule = "IP-CIDR",
                 ),
-                download = 512L,
-                upload = 256L,
-                chains = listOf("DIRECT"),
-                rule = "IP-CIDR"
             )
-        )
         val uidLabels = mapOf(10042 to "Chrome")
 
         val allState = computeConnectionsDisplayState(connections, uidLabels, searchQuery = "  ")
@@ -144,12 +147,13 @@ class ConnectionChainFormatTest {
 
     @Test
     fun filterLogs_filtersByLevelAndKeywordCaseInsensitively() {
-        val logs = listOf(
-            LogEntry(type = "info", payload = "Connected to HK-01"),
-            LogEntry(type = "warning", payload = "DNS lookup slow for example.com"),
-            LogEntry(type = "error", payload = "TLS handshake failed"),
-            LogEntry(type = "debug", payload = "Route matched DIRECT")
-        )
+        val logs =
+            listOf(
+                LogEntry(type = "info", payload = "Connected to HK-01"),
+                LogEntry(type = "warning", payload = "DNS lookup slow for example.com"),
+                LogEntry(type = "error", payload = "TLS handshake failed"),
+                LogEntry(type = "debug", payload = "Route matched DIRECT"),
+            )
 
         val allLogs = filterLogs(logs, selectedLogLevel = "ALL", searchQuery = "  ")
         assertEquals(4, allLogs.items.size)

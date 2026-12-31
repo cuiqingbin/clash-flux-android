@@ -18,26 +18,27 @@ import com.clashflux.android.ui.main.MainScreen
 import com.clashflux.android.ui.main.MainViewModel
 
 class MainActivity : ComponentActivity() {
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-    enableEdgeToEdge()
-    setContent {
-      val mainViewModel: MainViewModel = viewModel()
-      val settings by mainViewModel.settingsState.collectAsState()
-      val isDarkTheme = when (settings.themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-      }
-      ClashFluxTheme(darkTheme = isDarkTheme, dynamicColor = settings.dynamicColor) {
-        Surface(
-          modifier = Modifier.fillMaxSize(),
-          color = MaterialTheme.colorScheme.background
-        ) {
-          MainScreen(viewModel = mainViewModel)
+        enableEdgeToEdge()
+        setContent {
+            val mainViewModel: MainViewModel = viewModel()
+            val settings by mainViewModel.settingsState.collectAsState()
+            val isDarkTheme =
+                when (settings.themeMode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                }
+            ClashFluxTheme(darkTheme = isDarkTheme, dynamicColor = settings.dynamicColor) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    MainScreen(viewModel = mainViewModel)
+                }
+            }
         }
-      }
     }
-  }
 }

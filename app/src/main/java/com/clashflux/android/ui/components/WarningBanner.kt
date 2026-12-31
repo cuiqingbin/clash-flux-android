@@ -40,34 +40,33 @@ fun WarningBanner(
     onBannerClick: (() -> Unit)? = null,
     liveRegionMode: LiveRegionMode? = LiveRegionMode.Polite,
     fontSize: TextUnit = 12.sp,
-    lineHeight: TextUnit = 16.sp
+    lineHeight: TextUnit = 16.sp,
 ) {
     val extendedColors = ClashFluxTheme.colors
-    val rowModifier = modifier
-        .fillMaxWidth()
-        .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
-        .clip(RoundedCornerShape(10.dp))
-        .background(extendedColors.warningContainer)
-        .then(
-            if (liveRegionMode != null) {
-                Modifier.semantics { liveRegion = liveRegionMode }
-            } else {
-                Modifier
-            }
-        )
-        .then(
-            if (onBannerClick != null) {
-                Modifier.clickable(role = Role.Button, onClick = onBannerClick)
-            } else {
-                Modifier
-            }
-        )
-        .padding(horizontal = 12.dp, vertical = 8.dp)
+    val rowModifier =
+        modifier
+            .fillMaxWidth()
+            .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
+            .clip(RoundedCornerShape(10.dp))
+            .background(extendedColors.warningContainer)
+            .then(
+                if (liveRegionMode != null) {
+                    Modifier.semantics { liveRegion = liveRegionMode }
+                } else {
+                    Modifier
+                },
+            ).then(
+                if (onBannerClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onBannerClick)
+                } else {
+                    Modifier
+                },
+            ).padding(horizontal = 12.dp, vertical = 8.dp)
 
     Row(
         modifier = rowModifier,
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = message,
@@ -75,20 +74,20 @@ fun WarningBanner(
             lineHeight = lineHeight,
             fontWeight = FontWeight.Medium,
             color = extendedColors.warning,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
         )
         if (!actionLabel.isNullOrBlank()) {
             Spacer(modifier = Modifier.width(8.dp))
             if (onActionClick != null && onBannerClick == null) {
                 TextButton(
                     onClick = onActionClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
                     Text(
                         text = actionLabel,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             } else {
@@ -96,7 +95,7 @@ fun WarningBanner(
                     text = actionLabel,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
