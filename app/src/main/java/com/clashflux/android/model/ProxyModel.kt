@@ -8,9 +8,7 @@ data class ProxyNode(
     val type: String,
     val delay: Int? = null,
     val isTesting: Boolean = false
-) {
-    fun isAlive(): Boolean = delay != null && delay > 0
-}
+)
 
 @Serializable
 data class ProxyGroup(

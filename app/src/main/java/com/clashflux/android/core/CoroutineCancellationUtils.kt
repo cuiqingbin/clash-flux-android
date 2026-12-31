@@ -1,7 +1,6 @@
 package com.clashflux.android.core
 
 import java.io.IOException
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -45,8 +44,7 @@ internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutin
                     runCatching { response.close() }
                     return
                 }
-                @Suppress("DEPRECATION")
-                continuation.resume(response) {
+                continuation.resume(response) { _, _, _ ->
                     runCatching { response.close() }
                 }
             }

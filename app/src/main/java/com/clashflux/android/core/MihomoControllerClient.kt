@@ -33,6 +33,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 /**
  * REST client for Mihomo's embedded external controller (`127.0.0.1:9090`) protected by a
@@ -309,19 +310,15 @@ object MihomoControllerClient {
     internal suspend fun executeGetProxiesRequest(
         request: Request,
         httpClient: OkHttpClient = controlClient
-    ): Map<String, LiveProxyInfo>? {
-        return try {
-            httpClient.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
-                body.byteStream().use { stream ->
-                    parseProxiesStream(stream)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+    ): Map<String, LiveProxyInfo>? = executeRequest(
+        request = request,
+        httpClient = httpClient,
+        onError = { null }
+    ) { response ->
+        if (!response.isSuccessful) return@executeRequest null
+        val body = response.body ?: return@executeRequest null
+        body.byteStream().use { stream ->
+            parseProxiesStream(stream)
         }
     }
 
@@ -361,20 +358,20 @@ object MihomoControllerClient {
     internal suspend fun executeProxyDelayRequest(
         request: Request,
         httpClient: OkHttpClient = probeClient
-    ): ProxyDelayResult {
-        return try {
-            httpClient.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) return ProxyDelayResult.ProbeFailed
-                val body = response.body?.string() ?: return ProxyDelayResult.ProbeFailed
-                parseProxyDelayResult(body)
+    ): ProxyDelayResult = executeRequest(
+        request = request,
+        httpClient = httpClient,
+        onError = { e ->
+            if (e is IOException) {
+                ProxyDelayResult.ControllerUnreachable
+            } else {
+                ProxyDelayResult.ProbeFailed
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: IOException) {
-            ProxyDelayResult.ControllerUnreachable
-        } catch (_: Exception) {
-            ProxyDelayResult.ProbeFailed
         }
+    ) { response ->
+        if (!response.isSuccessful) return@executeRequest ProxyDelayResult.ProbeFailed
+        val body = response.body?.string() ?: return@executeRequest ProxyDelayResult.ProbeFailed
+        parseProxyDelayResult(body)
     }
 
     internal fun parseProxyDelayResult(body: String): ProxyDelayResult {
@@ -421,25 +418,21 @@ object MihomoControllerClient {
     internal suspend fun executeGroupDelayRequest(
         request: Request,
         httpClient: OkHttpClient = probeClient
-    ): Map<String, Int>? {
-        return try {
-            httpClient.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                val obj = json.parseToJsonElement(body).jsonObject
-                buildMap {
-                    obj.forEach { (nodeName, value) ->
-                        val delay = (value as? JsonPrimitive)?.intOrNull
-                        if (delay != null && delay in 1..65534) {
-                            put(nodeName, delay)
-                        }
-                    }
+    ): Map<String, Int>? = executeRequest(
+        request = request,
+        httpClient = httpClient,
+        onError = { null }
+    ) { response ->
+        if (!response.isSuccessful) return@executeRequest null
+        val body = response.body?.string() ?: return@executeRequest null
+        val obj = json.parseToJsonElement(body).jsonObject
+        buildMap {
+            obj.forEach { (nodeName, value) ->
+                val delay = (value as? JsonPrimitive)?.intOrNull
+                if (delay != null && delay in 1..65534) {
+                    put(nodeName, delay)
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -460,19 +453,15 @@ object MihomoControllerClient {
     internal suspend fun executeGetConnectionsRequest(
         request: Request,
         httpClient: OkHttpClient = controlClient
-    ): List<ConnectionItem>? {
-        return try {
-            httpClient.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
-                body.byteStream().use { stream ->
-                    parseConnectionsStream(stream)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+    ): List<ConnectionItem>? = executeRequest(
+        request = request,
+        httpClient = httpClient,
+        onError = { null }
+    ) { response ->
+        if (!response.isSuccessful) return@executeRequest null
+        val body = response.body ?: return@executeRequest null
+        body.byteStream().use { stream ->
+            parseConnectionsStream(stream)
         }
     }
 
@@ -509,13 +498,24 @@ object MihomoControllerClient {
     internal suspend fun executeSuccess(
         request: Request,
         httpClient: OkHttpClient = controlClient
-    ): Boolean {
+    ): Boolean = executeRequest(
+        request = request,
+        httpClient = httpClient,
+        onError = { false }
+    ) { it.isSuccessful }
+
+    private suspend inline fun <T> executeRequest(
+        request: Request,
+        httpClient: OkHttpClient,
+        onError: (Exception) -> T,
+        onResponse: (Response) -> T
+    ): T {
         return try {
-            httpClient.newCall(request).awaitResponse().use { it.isSuccessful }
+            httpClient.newCall(request).awaitResponse().use(onResponse)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            onError(e)
         }
     }
 

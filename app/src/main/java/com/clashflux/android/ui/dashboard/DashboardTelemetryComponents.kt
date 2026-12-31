@@ -184,117 +184,76 @@ private fun TrafficTelemetryCardContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        val downloadRateCard: @Composable (Modifier) -> Unit = { cardModifier ->
+            TelemetryRateCard(
+                iconRes = R.drawable.ic_arrow_downward,
+                title = "下行速率",
+                accentColor = downloadColor,
+                usedContent = {
+                    TelemetryUsedBytesText(
+                        sessionTrafficFlow = sessionTrafficFlow,
+                        fallbackSessionTraffic = fallbackSessionTraffic,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        isUpload = false,
+                        accentColor = downloadColor
+                    )
+                },
+                speedContent = {
+                    TelemetryCurrentSpeedText(
+                        currentSpeedFlow = currentSpeedFlow,
+                        fallbackCurrentSpeed = fallbackCurrentSpeed,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        isUpload = false
+                    )
+                },
+                modifier = cardModifier
+            )
+        }
+        val uploadRateCard: @Composable (Modifier) -> Unit = { cardModifier ->
+            TelemetryRateCard(
+                iconRes = R.drawable.ic_arrow_upward,
+                title = "上行速率",
+                accentColor = uploadColor,
+                usedContent = {
+                    TelemetryUsedBytesText(
+                        sessionTrafficFlow = sessionTrafficFlow,
+                        fallbackSessionTraffic = fallbackSessionTraffic,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        isUpload = true,
+                        accentColor = uploadColor
+                    )
+                },
+                speedContent = {
+                    TelemetryCurrentSpeedText(
+                        currentSpeedFlow = currentSpeedFlow,
+                        fallbackCurrentSpeed = fallbackCurrentSpeed,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        isUpload = true
+                    )
+                },
+                modifier = cardModifier
+            )
+        }
+
         if (isLargeFont) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TelemetryRateCard(
-                    iconRes = R.drawable.ic_arrow_downward,
-                    title = "下行速率",
-                    accentColor = downloadColor,
-                    usedContent = {
-                        TelemetryUsedBytesText(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = false,
-                            accentColor = downloadColor
-                        )
-                    },
-                    speedContent = {
-                        TelemetryCurrentSpeedText(
-                            currentSpeedFlow = currentSpeedFlow,
-                            fallbackCurrentSpeed = fallbackCurrentSpeed,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = false
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TelemetryRateCard(
-                    iconRes = R.drawable.ic_arrow_upward,
-                    title = "上行速率",
-                    accentColor = uploadColor,
-                    usedContent = {
-                        TelemetryUsedBytesText(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = true,
-                            accentColor = uploadColor
-                        )
-                    },
-                    speedContent = {
-                        TelemetryCurrentSpeedText(
-                            currentSpeedFlow = currentSpeedFlow,
-                            fallbackCurrentSpeed = fallbackCurrentSpeed,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = true
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                downloadRateCard(Modifier.fillMaxWidth())
+                uploadRateCard(Modifier.fillMaxWidth())
             }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TelemetryRateCard(
-                    iconRes = R.drawable.ic_arrow_downward,
-                    title = "下行速率",
-                    accentColor = downloadColor,
-                    usedContent = {
-                        TelemetryUsedBytesText(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = false,
-                            accentColor = downloadColor
-                        )
-                    },
-                    speedContent = {
-                        TelemetryCurrentSpeedText(
-                            currentSpeedFlow = currentSpeedFlow,
-                            fallbackCurrentSpeed = fallbackCurrentSpeed,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = false
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetryRateCard(
-                    iconRes = R.drawable.ic_arrow_upward,
-                    title = "上行速率",
-                    accentColor = uploadColor,
-                    usedContent = {
-                        TelemetryUsedBytesText(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = true,
-                            accentColor = uploadColor
-                        )
-                    },
-                    speedContent = {
-                        TelemetryCurrentSpeedText(
-                            currentSpeedFlow = currentSpeedFlow,
-                            fallbackCurrentSpeed = fallbackCurrentSpeed,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            isUpload = true
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+                downloadRateCard(Modifier.weight(1f))
+                uploadRateCard(Modifier.weight(1f))
             }
         }
 
@@ -361,73 +320,82 @@ private fun TrafficTelemetryCardContent(
                     }
                 )
 
+                val totalTile: @Composable (Modifier) -> Unit = { tileModifier ->
+                    TelemetryStatTile(
+                        sessionTrafficFlow = sessionTrafficFlow,
+                        fallbackSessionTraffic = fallbackSessionTraffic,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        field = SessionMetricField.TOTAL,
+                        modifier = tileModifier
+                    ) {
+                        Text(
+                            text = "本次总消耗",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extendedColors.mutedText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                val downloadTile: @Composable (Modifier) -> Unit = { tileModifier ->
+                    TelemetryStatTile(
+                        sessionTrafficFlow = sessionTrafficFlow,
+                        fallbackSessionTraffic = fallbackSessionTraffic,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        field = SessionMetricField.DOWNLOAD,
+                        modifier = tileModifier
+                    ) {
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.DOWNLOAD,
+                            valueText = "下行已用",
+                            color = downloadColor,
+                            textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            iconSize = 12.dp,
+                            maxLines = 2,
+                            mergeSemantics = false
+                        )
+                    }
+                }
+                val uploadTile: @Composable (Modifier) -> Unit = { tileModifier ->
+                    TelemetryStatTile(
+                        sessionTrafficFlow = sessionTrafficFlow,
+                        fallbackSessionTraffic = fallbackSessionTraffic,
+                        isTelemetryPaused = isTelemetryPaused,
+                        pausedTelemetrySnapshot = pausedTelemetrySnapshot,
+                        field = SessionMetricField.UPLOAD,
+                        modifier = tileModifier
+                    ) {
+                        TrafficDirectionCounter(
+                            direction = TrafficDirection.UPLOAD,
+                            valueText = "上行已用",
+                            color = uploadColor,
+                            textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            iconSize = 12.dp,
+                            maxLines = 2,
+                            mergeSemantics = false
+                        )
+                    }
+                }
+
                 if (isLargeFont) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SessionTotalTile(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            mutedTextColor = extendedColors.mutedText,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        SessionDirectionTile(
-                            direction = TrafficDirection.DOWNLOAD,
-                            label = "下行已用",
-                            color = downloadColor,
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        SessionDirectionTile(
-                            direction = TrafficDirection.UPLOAD,
-                            label = "上行已用",
-                            color = uploadColor,
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        totalTile(Modifier.fillMaxWidth())
+                        downloadTile(Modifier.fillMaxWidth())
+                        uploadTile(Modifier.fillMaxWidth())
                     }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SessionTotalTile(
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            mutedTextColor = extendedColors.mutedText,
-                            modifier = Modifier.weight(1f)
-                        )
-                        SessionDirectionTile(
-                            direction = TrafficDirection.DOWNLOAD,
-                            label = "下行已用",
-                            color = downloadColor,
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            modifier = Modifier.weight(1f)
-                        )
-                        SessionDirectionTile(
-                            direction = TrafficDirection.UPLOAD,
-                            label = "上行已用",
-                            color = uploadColor,
-                            sessionTrafficFlow = sessionTrafficFlow,
-                            fallbackSessionTraffic = fallbackSessionTraffic,
-                            isTelemetryPaused = isTelemetryPaused,
-                            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-                            modifier = Modifier.weight(1f)
-                        )
+                        totalTile(Modifier.weight(1f))
+                        downloadTile(Modifier.weight(1f))
+                        uploadTile(Modifier.weight(1f))
                     }
                 }
 
@@ -547,13 +515,14 @@ private fun HistoricalTotalText(
 private enum class SessionMetricField { TOTAL, DOWNLOAD, UPLOAD }
 
 @Composable
-private fun SessionTotalTile(
+private fun TelemetryStatTile(
     sessionTrafficFlow: StateFlow<TrafficStats>?,
     fallbackSessionTraffic: TrafficStats,
     isTelemetryPaused: Boolean,
     pausedTelemetrySnapshot: TelemetrySnapshot?,
-    mutedTextColor: Color,
-    modifier: Modifier = Modifier
+    field: SessionMetricField,
+    modifier: Modifier = Modifier,
+    headerContent: @Composable () -> Unit
 ) {
     Column(
         modifier = modifier
@@ -562,58 +531,14 @@ private fun SessionTotalTile(
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = 9.dp, vertical = 6.dp)
     ) {
-        Text(
-            text = "本次总消耗",
-            style = MaterialTheme.typography.labelSmall,
-            color = mutedTextColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+        headerContent()
         Spacer(modifier = Modifier.height(2.dp))
         SessionTrafficValueText(
             sessionTrafficFlow = sessionTrafficFlow,
             fallbackSessionTraffic = fallbackSessionTraffic,
             isTelemetryPaused = isTelemetryPaused,
             pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-            field = SessionMetricField.TOTAL
-        )
-    }
-}
-
-@Composable
-private fun SessionDirectionTile(
-    direction: TrafficDirection,
-    label: String,
-    color: Color,
-    sessionTrafficFlow: StateFlow<TrafficStats>?,
-    fallbackSessionTraffic: TrafficStats,
-    isTelemetryPaused: Boolean,
-    pausedTelemetrySnapshot: TelemetrySnapshot?,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 9.dp, vertical = 6.dp)
-    ) {
-        TrafficDirectionCounter(
-            direction = direction,
-            valueText = label,
-            color = color,
-            textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            iconSize = 12.dp,
-            maxLines = 2,
-            mergeSemantics = false
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        SessionTrafficValueText(
-            sessionTrafficFlow = sessionTrafficFlow,
-            fallbackSessionTraffic = fallbackSessionTraffic,
-            isTelemetryPaused = isTelemetryPaused,
-            pausedTelemetrySnapshot = pausedTelemetrySnapshot,
-            field = if (direction == TrafficDirection.UPLOAD) SessionMetricField.UPLOAD else SessionMetricField.DOWNLOAD
+            field = field
         )
     }
 }

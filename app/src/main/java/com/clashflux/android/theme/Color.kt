@@ -2,11 +2,6 @@ package com.clashflux.android.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Verge Core Palette (legacy constants kept for backward compatibility)
-val VergePrimary = Color(0xFF4338CA)
-val VergePrimaryDark = Color(0xFF3730A3)
-val VergeAccent = Color(0xFF6D28D9)
-
 // WCAG 2.2 AA Theme Primary / Secondary / Error Tokens
 val ClashLightPrimary = Color(0xFF4338CA)
 val ClashLightOnPrimary = Color(0xFFFFFFFF)
@@ -65,19 +60,15 @@ val ClashDarkOutline = Color(0xFF7C8AA0)
 val VergeDarkBackground = Color(0xFF0F1117)
 val VergeDarkSurface = Color(0xFF161922)
 val VergeDarkSurfaceVariant = Color(0xFF1E2230)
-val VergeDarkCard = Color(0xFF181C26)
 val VergeDarkBorder = Color(0xFF282E40)
 val VergeDarkTextPrimary = Color(0xFFF3F4F6)
-val VergeDarkTextSecondary = Color(0xFF9CA3AF)
 
 // Light Theme Surfaces
 val VergeLightBackground = Color(0xFFF3F6FC)
 val VergeLightSurface = Color(0xFFFFFFFF)
 val VergeLightSurfaceVariant = Color(0xFFEAEFF8)
-val VergeLightCard = Color(0xFFFFFFFF)
 val VergeLightBorder = Color(0xFFDCE3F0)
 val VergeLightTextPrimary = Color(0xFF0F172A)
-val VergeLightTextSecondary = Color(0xFF475569)
 
 // Traffic & Status Colors (Dark / Light high-contrast tokens)
 val TrafficDownload = ClashDarkSuccess
@@ -86,8 +77,6 @@ val TrafficDownloadLight = ClashLightSuccess
 val TrafficUploadLight = ClashLightWarning
 val StatusConnected = ClashDarkSuccess
 val StatusConnectedLight = ClashLightSuccess
-val StatusDisconnected = ClashLightNeutral
-val StatusConnecting = ClashLightInfo
 
 // Latency Colors (Dark / Light high-contrast tokens)
 val LatencyGood = ClashDarkSuccess

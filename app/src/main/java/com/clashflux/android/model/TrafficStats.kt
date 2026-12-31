@@ -13,7 +13,6 @@ data class TrafficStats(
     fun totalBytes(): Long = (up.coerceAtLeast(0L) + down.coerceAtLeast(0L))
     fun formatUpSpeed(): String = formatBytes(up) + "/s"
     fun formatDownSpeed(): String = formatBytes(down) + "/s"
-    fun formatTotal(): String = formatBytes(totalBytes())
 
     companion object {
         fun formatBytes(bytes: Long): String {
