@@ -63,132 +63,173 @@ class ClashVpnService : VpnService() {
 
     private val stateMachine = VpnTransitionStateMachine(
         scope = serviceScope,
-        externalState = VpnServiceStateBus.serviceState,
-        externalLastError = VpnServiceStateBus.lastError,
-        onStateChanged = { next -> VpnServiceStateBus.updateServiceState(next) },
-        onErrorChanged = { err -> VpnServiceStateBus.setLastError(err) },
-        isServiceInstanceActive = { VpnServiceStateBus.isServiceInstanceActive(serviceInstanceId) },
-        markInstanceDestroyedIfActive = { VpnServiceStateBus.markInstanceDestroyedIfActive(serviceInstanceId) },
-        onEnsureTotalTrafficLoaded = { ensureTotalTrafficLoaded(applicationContext) },
-        onPromoteForeground = { title, body -> promoteToForeground(title, body) },
-        onUpdateConnectedNotification = {
-            VpnNotificationHelper.updateForegroundNotification(this@ClashVpnService, "正在运行", "已连接代理服务器")
+        stateStore = object : VpnStateStore {
+            override val state: StateFlow<ConnectionStatus> = VpnServiceStateBus.serviceState
+            override val lastError: StateFlow<String?> = VpnServiceStateBus.lastError
+            override fun updateState(next: ConnectionStatus) = VpnServiceStateBus.updateServiceState(next)
+            override fun updateError(error: String?) = VpnServiceStateBus.setLastError(error)
         },
-        onRemoveForegroundNotification = {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        },
-        initCore = { MihomoCoreManager.initCore(applicationContext) },
-        lastCoreError = { MihomoCoreManager.lastLoadError },
-        onCoreInitialized = {
-            MihomoCoreManager.syncTimeZone()
-            systemEventMonitor.registerPackageChangeReceiver()
-            systemEventMonitor.scheduleInstalledAppsSync(delayMs = 0L)
-        },
-        resolveProfile = {
-            resolveActiveProfileConfig(applicationContext)?.let { (profileId, file) ->
-                profileId to file.absolutePath
+        serviceCallbacks = object : VpnServiceCallbacks {
+            override fun isServiceInstanceActive(): Boolean =
+                VpnServiceStateBus.isServiceInstanceActive(serviceInstanceId)
+
+            override fun markInstanceDestroyedIfActive() =
+                VpnServiceStateBus.markInstanceDestroyedIfActive(serviceInstanceId)
+
+            override fun promoteForeground(title: String, body: String): Boolean =
+                promoteToForeground(title, body)
+
+            override fun updateConnectedNotification() {
+                VpnNotificationHelper.updateForegroundNotification(this@ClashVpnService, "正在运行", "已连接代理服务器")
+            }
+
+            override fun removeForegroundNotification() {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            }
+
+            override fun stopSelf(startId: Int) {
+                if (startId > 0) {
+                    stopSelfResult(startId)
+                } else {
+                    this@ClashVpnService.stopSelf()
+                }
+            }
+
+            override fun requestTileUpdate() {
+                ClashTileService.requestTileUpdate(this@ClashVpnService)
+            }
+
+            override fun logStartFailure(error: Exception) {
+                Log.e(TAG, "startVpn failed", error)
             }
         },
-        loadConfig = { configPath -> MihomoCoreManager.loadConfig(applicationContext, configPath) },
-        onConfigLoaded = { profileId, configPath ->
-            val appContext = applicationContext
-            VpnSelectorRestorer.applySavedSelectorsToCore(appContext, profileId, File(configPath))
-            val settings = SettingsRepository.getInstance(appContext).getSnapshot()
-            pendingStartSettings = settings
-            val cm = getSystemService(ConnectivityManager::class.java)
-            pendingInitialPhysicalNetwork = cm?.let { networkMonitor.findInitialPhysicalNetwork(it) }
-        },
-        establishTun = {
-            val settings = pendingStartSettings ?: SettingsRepository.getInstance(applicationContext).getSnapshot()
-            val pfd = VpnTunnelBuilder.configureBuilder(Builder(), packageName, settings).establish()
-            if (pfd == null) {
-                Log.e(TAG, "VpnBuilder.establish() returned null")
-                false
-            } else {
-                vpnInterface = pfd
-                true
+        coreTunBridge = object : VpnCoreTunBridge {
+            override suspend fun initCore(): Boolean = MihomoCoreManager.initCore(applicationContext)
+
+            override fun lastCoreError(): String? = MihomoCoreManager.lastLoadError
+
+            override fun onCoreInitialized() {
+                MihomoCoreManager.syncTimeZone()
+                systemEventMonitor.registerPackageChangeReceiver()
+                systemEventMonitor.scheduleInstalledAppsSync(delayMs = 0L)
+            }
+
+            override suspend fun resolveProfile(): Pair<String?, String>? =
+                resolveActiveProfileConfig(applicationContext)?.let { (profileId, file) ->
+                    profileId to file.absolutePath
+                }
+
+            override suspend fun loadConfig(configPath: String): Boolean =
+                MihomoCoreManager.loadConfig(applicationContext, configPath)
+
+            override suspend fun onConfigLoaded(profileId: String?, configPath: String) {
+                val appContext = applicationContext
+                VpnSelectorRestorer.applySavedSelectorsToCore(appContext, profileId, File(configPath))
+                val settings = SettingsRepository.getInstance(appContext).getSnapshot()
+                pendingStartSettings = settings
+                val cm = getSystemService(ConnectivityManager::class.java)
+                pendingInitialPhysicalNetwork = cm?.let { networkMonitor.findInitialPhysicalNetwork(it) }
+            }
+
+            override suspend fun establishTun(): Boolean {
+                val settings = pendingStartSettings ?: SettingsRepository.getInstance(applicationContext).getSnapshot()
+                val pfd = VpnTunnelBuilder.configureBuilder(Builder(), packageName, settings).establish()
+                return if (pfd == null) {
+                    Log.e(TAG, "VpnBuilder.establish() returned null")
+                    false
+                } else {
+                    vpnInterface = pfd
+                    true
+                }
+            }
+
+            override fun duplicateTunFd(): Int? = vpnInterface?.dup()?.detachFd()
+
+            override fun onDuplicateTunFdFailed() {
+                Log.e(TAG, "Failed to duplicate TUN file descriptor; aborting VPN start")
+            }
+
+            override fun startTun(tunFd: Int): Long {
+                val ipv6Enabled = pendingStartSettings?.ipv6Enabled ?: false
+                return MihomoCoreManager.startTun(this@ClashVpnService, tunFd, ipv6Enabled)
+            }
+
+            override fun closeDetachedTunFd(tunFd: Int) {
+                runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
+            }
+
+            override fun stopTun(token: Long): Boolean = MihomoCoreManager.stopTun(expectedToken = token)
+
+            override fun closeVpnInterface() {
+                val current = vpnInterface
+                vpnInterface = null
+                if (current != null) {
+                    runCatching { current.close() }
+                }
+            }
+
+            override fun suspendCore(suspend: Boolean) {
+                MihomoCoreManager.suspendCore(suspend)
             }
         },
-        duplicateTunFd = {
-            vpnInterface?.dup()?.detachFd()
-        },
-        onDuplicateTunFdFailed = {
-            Log.e(TAG, "Failed to duplicate TUN file descriptor; aborting VPN start")
-        },
-        startTun = { tunFd ->
-            val ipv6Enabled = pendingStartSettings?.ipv6Enabled ?: false
-            MihomoCoreManager.startTun(this@ClashVpnService, tunFd, ipv6Enabled)
-        },
-        closeDetachedTunFd = { tunFd ->
-            runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
-        },
-        stopTun = { token -> MihomoCoreManager.stopTun(expectedToken = token) },
-        closeVpnInterface = {
-            val current = vpnInterface
-            vpnInterface = null
-            if (current != null) {
-                runCatching { current.close() }
+        monitorCallbacks = object : VpnMonitorCallbacks {
+            override fun ensureTotalTrafficLoaded() {
+                ensureTotalTrafficLoaded(applicationContext)
             }
-        },
-        queryBaselineTraffic = { MihomoCoreManager.queryTotalTraffic() },
-        onSessionCountersReset = { baseUp, baseDown ->
-            VpnServiceStateBus.resetSessionCounters(
-                baseUp = baseUp,
-                baseDown = baseDown,
-                connectedAtElapsedMs = SystemClock.elapsedRealtime()
-            )
-        },
-        onRegisterNetworkMonitor = { clearGlobalState ->
-            val settings = pendingStartSettings ?: AppSettings()
-            networkMonitor.register(
-                initialPhysicalNetwork = pendingInitialPhysicalNetwork,
-                ipv6Enabled = settings.ipv6Enabled,
-                clearGlobalStateOnReset = clearGlobalState
-            )
-        },
-        onRegisterPowerStateReceiver = {
-            systemEventMonitor.registerPowerStateReceiver()
-        },
-        onApplyRouteSnapshot = {
-            val settings = pendingStartSettings
-            if (settings != null) {
-                VpnServiceStateBus.setAppliedRouteSnapshot(
-                    VpnRouteSnapshot(
-                        perAppMode = settings.perAppMode,
-                        perAppPackages = settings.perAppPackages,
-                        ipv6Enabled = settings.ipv6Enabled,
-                        bypassLan = settings.bypassLan
+
+            override fun queryBaselineTraffic(): Pair<Long, Long> = MihomoCoreManager.queryTotalTraffic()
+
+            override fun resetSessionCounters(baseUp: Long, baseDown: Long) {
+                VpnServiceStateBus.resetSessionCounters(
+                    baseUp = baseUp,
+                    baseDown = baseDown,
+                    connectedAtElapsedMs = SystemClock.elapsedRealtime()
+                )
+            }
+
+            override fun registerNetworkMonitor(clearGlobalState: Boolean) {
+                val settings = pendingStartSettings ?: AppSettings()
+                networkMonitor.register(
+                    initialPhysicalNetwork = pendingInitialPhysicalNetwork,
+                    ipv6Enabled = settings.ipv6Enabled,
+                    clearGlobalStateOnReset = clearGlobalState
+                )
+            }
+
+            override fun registerPowerStateReceiver() {
+                systemEventMonitor.registerPowerStateReceiver()
+            }
+
+            override fun applyRouteSnapshot() {
+                val settings = pendingStartSettings
+                if (settings != null) {
+                    VpnServiceStateBus.setAppliedRouteSnapshot(
+                        VpnRouteSnapshot(
+                            perAppMode = settings.perAppMode,
+                            perAppPackages = settings.perAppPackages,
+                            ipv6Enabled = settings.ipv6Enabled,
+                            bypassLan = settings.bypassLan
+                        )
                     )
+                }
+            }
+
+            override fun syncCoreSuspend() {
+                systemEventMonitor.syncCoreSuspendWithPowerManager()
+            }
+
+            override fun startTrafficTicker() {
+                trafficTracker.startTicker(
+                    scope = serviceScope,
+                    isScreenInteractiveFlow = systemEventMonitor.isScreenInteractiveFlow
                 )
             }
-        },
-        onSyncCoreSuspend = {
-            systemEventMonitor.syncCoreSuspendWithPowerManager()
-        },
-        onStartTrafficTicker = {
-            trafficTracker.startTicker(
-                scope = serviceScope,
-                isScreenInteractiveFlow = systemEventMonitor.isScreenInteractiveFlow
-            )
-        },
-        onStopTrafficTicker = {
-            trafficTracker.stopTicker()
-        },
-        onSyncTrafficOnTeardown = {
-            runCatching {
-                trafficTracker.syncTrafficSnapshot(
-                    includeInstantSpeed = false,
-                    forceFlush = true,
-                    lastPersistElapsedMs = 0L
-                )
+
+            override fun stopTrafficTicker() {
+                trafficTracker.stopTicker()
             }
-        },
-        onPersistTrafficOnTeardown = {
-            if (shouldSyncTrafficOnDestroy(
-                    wasActiveOnDestroy = wasActiveOnDestroy,
-                    hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
-                )
-            ) {
+
+            override fun syncTrafficOnTeardown() {
                 runCatching {
                     trafficTracker.syncTrafficSnapshot(
                         includeInstantSpeed = false,
@@ -196,49 +237,59 @@ class ClashVpnService : VpnService() {
                         lastPersistElapsedMs = 0L
                     )
                 }
-            } else {
-                runCatching {
-                    trafficTracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+            }
+
+            override fun persistTrafficOnTeardown() {
+                if (shouldSyncTrafficOnDestroy(
+                        wasActiveOnDestroy = wasActiveOnDestroy,
+                        hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
+                    )
+                ) {
+                    runCatching {
+                        trafficTracker.syncTrafficSnapshot(
+                            includeInstantSpeed = false,
+                            forceFlush = true,
+                            lastPersistElapsedMs = 0L
+                        )
+                    }
+                } else {
+                    runCatching {
+                        trafficTracker.persistTotalTraffic(forceFlush = true, lastPersistElapsedMs = 0L)
+                    }
                 }
             }
-        },
-        onUnregisterMonitors = { clearGlobalState ->
-            pendingStartSettings = null
-            pendingInitialPhysicalNetwork = null
-            networkMonitor.unregister(clearGlobalState = clearGlobalState)
-            systemEventMonitor.unregisterPackageChangeReceiver()
-            systemEventMonitor.unregisterPowerStateReceiver()
-        },
-        onCloseCollaborators = { clearGlobalState ->
-            pendingStartSettings = null
-            pendingInitialPhysicalNetwork = null
-            val effectiveClearGlobal = clearGlobalState || shouldSyncTrafficOnDestroy(
-                wasActiveOnDestroy = wasActiveOnDestroy,
-                hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
-            )
-            runCatching { trafficTracker.close() }
-            runCatching { networkMonitor.close(clearGlobalState = effectiveClearGlobal) }
-            runCatching { systemEventMonitor.close() }
-            if (effectiveClearGlobal && !clearGlobalState) {
-                runCatching { MihomoCoreManager.suspendCore(false) }
+
+            override fun unregisterMonitors(clearGlobalState: Boolean) {
+                pendingStartSettings = null
+                pendingInitialPhysicalNetwork = null
+                networkMonitor.unregister(clearGlobalState = clearGlobalState)
+                systemEventMonitor.unregisterPackageChangeReceiver()
+                systemEventMonitor.unregisterPowerStateReceiver()
             }
-        },
-        onClearAppliedRouteSnapshot = {
-            VpnServiceStateBus.setAppliedRouteSnapshot(null)
-        },
-        onResetDisconnectCounters = {
-            VpnServiceStateBus.resetDisconnectCounters()
-        },
-        onSuspendCore = { suspend -> MihomoCoreManager.suspendCore(suspend) },
-        onStopSelf = { effectiveStartId ->
-            if (effectiveStartId > 0) {
-                stopSelfResult(effectiveStartId)
-            } else {
-                stopSelf()
+
+            override fun closeCollaborators(clearGlobalState: Boolean) {
+                pendingStartSettings = null
+                pendingInitialPhysicalNetwork = null
+                val effectiveClearGlobal = clearGlobalState || shouldSyncTrafficOnDestroy(
+                    wasActiveOnDestroy = wasActiveOnDestroy,
+                    hasNewActiveServiceInstance = VpnServiceStateBus.hasActiveServiceInstance
+                )
+                runCatching { trafficTracker.close() }
+                runCatching { networkMonitor.close(clearGlobalState = effectiveClearGlobal) }
+                runCatching { systemEventMonitor.close() }
+                if (effectiveClearGlobal && !clearGlobalState) {
+                    runCatching { MihomoCoreManager.suspendCore(false) }
+                }
             }
-        },
-        onTileUpdate = { ClashTileService.requestTileUpdate(this@ClashVpnService) },
-        onStartFailureLog = { e -> Log.e(TAG, "startVpn failed", e) }
+
+            override fun clearAppliedRouteSnapshot() {
+                VpnServiceStateBus.setAppliedRouteSnapshot(null)
+            }
+
+            override fun resetDisconnectCounters() {
+                VpnServiceStateBus.resetDisconnectCounters()
+            }
+        }
     )
 
     companion object {
