@@ -744,4 +744,25 @@ class ClashVpnServiceStateMachineTest {
         assertEquals("boom", loggedErrors.single().message)
         assertEquals(listOf(8), stoppedIds)
     }
+
+    @Test
+    fun `back-to-back restart followed by stop before coroutine dispatch cancels earlier start jobs and converges to Disconnected`() = runTest {
+        val h = Harness(this)
+
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = 1))
+        val firstStartJob = h.stateMachine.transitionJob
+        assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = true, startId = 2))
+        val secondStartJob = h.stateMachine.transitionJob
+        h.stateMachine.enqueueStop(stopStartId = 3)
+
+        // Both superseded start jobs must be cancelled synchronously before any coroutine body runs
+        assertTrue(firstStartJob?.isCancelled == true)
+        assertTrue(secondStartJob?.isCancelled == true)
+
+        advanceUntilIdle()
+
+        assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+        assertFalse(h.stateMachine.hasVpnInterface)
+        assertEquals(MihomoCoreManager.INVALID_TUN_SESSION_TOKEN, h.stateMachine.activeTunSessionToken)
+    }
 }
