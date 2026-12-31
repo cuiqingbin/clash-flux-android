@@ -663,4 +663,82 @@ class MihomoControllerClientTest {
         assertEquals(null, MihomoControllerClient.getConnectionsInternal(httpClient = brokenJsonClient))
         assertEquals(null, MihomoControllerClient.getProxiesInternal(httpClient = brokenJsonClient))
     }
+
+    @Test
+    fun `isControllerReachableInternal probes GET version with auth handles errors and propagates cancellation`() = runBlocking {
+        var capturedMethod = ""
+        var capturedPath = ""
+        var capturedAuth: String? = null
+
+        fun response(req: Request, code: Int, body: String = """{"version":"v1.19"}"""): Response = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code in 200..299) "OK" else "Error")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+        val authedOkClient = with(MihomoControllerClient) {
+            OkHttpClient.Builder().build().withSessionAuth()
+        }.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedMethod = req.method
+                capturedPath = req.url.encodedPath
+                capturedAuth = req.header("Authorization")
+                response(req, 200)
+            }
+            .build()
+
+        assertTrue(MihomoControllerClient.isControllerReachableInternal(httpClient = authedOkClient))
+        assertEquals("GET", capturedMethod)
+        assertEquals("/version", capturedPath)
+        assertEquals("Bearer ${MihomoControllerClient.sessionSecret}", capturedAuth)
+
+        val errorClient = OkHttpClient.Builder()
+            .addInterceptor { chain -> response(chain.request(), 503, "{}") }
+            .build()
+        assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = errorClient))
+
+        val ioErrorClient = OkHttpClient.Builder()
+            .addInterceptor { throw IOException("Connection refused") }
+            .build()
+        assertTrue(!MihomoControllerClient.isControllerReachableInternal(httpClient = ioErrorClient))
+
+        val started = CountDownLatch(1)
+        val callCanceled = AtomicBoolean(false)
+        val hangingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                started.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (chain.call().isCanceled()) {
+                    callCanceled.set(true)
+                    throw IOException("Canceled")
+                }
+                response(chain.request(), 200)
+            }
+            .build()
+
+        var caughtCancellation = false
+        val job = launch(Dispatchers.IO) {
+            try {
+                MihomoControllerClient.isControllerReachableInternal(httpClient = hangingClient)
+            } catch (e: CancellationException) {
+                caughtCancellation = true
+                throw e
+            }
+        }
+        assertTrue("Reachability probe should start", started.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        job.join()
+        assertTrue("Expected CancellationException to propagate", caughtCancellation)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!callCanceled.get() && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Expected OkHttp Call to be cancelled", callCanceled.get())
+    }
 }

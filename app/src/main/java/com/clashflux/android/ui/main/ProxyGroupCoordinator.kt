@@ -6,6 +6,7 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyGroup
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 负责代理组解析、选择器同步、实时代理组状态合并以及延迟测速委派。
@@ -31,6 +34,8 @@ internal class ProxyGroupCoordinator(
     val proxyGroups: StateFlow<List<ProxyGroup>> = _proxyGroups.asStateFlow()
 
     private val nodeHostPortMap = ConcurrentHashMap<String, Pair<String, Int>>()
+    private val selectMutex = Mutex()
+    private val groupSelectSeq = ConcurrentHashMap<String, AtomicLong>()
 
     private val delayCoordinator = ProxyDelayCoordinator(
         scope = scope,
@@ -38,7 +43,6 @@ internal class ProxyGroupCoordinator(
         serviceState = serviceState,
         delayEnv = delayEnv,
         feedbackEnv = feedbackEnv,
-        queryLiveProxies = proxyEnv::queryLiveProxies,
         proxyGroups = _proxyGroups,
         nodeHostPortMap = nodeHostPortMap
     )
@@ -66,31 +70,38 @@ internal class ProxyGroupCoordinator(
             }
             return
         }
-        proxyEnv.putSelectorChoice(YamlProxyGroupParser.scopedSelectorKey(activeProfileId, groupName), nodeName)
         _proxyGroups.update { groups ->
             groups.map { group ->
                 if (group.name == groupName) group.copy(now = nodeName) else group
             }
         }
+        val selectorKey = YamlProxyGroupParser.scopedSelectorKey(activeProfileId, groupName)
         val primaryName = YamlProxyGroupParser.selectPrimaryGroup(_proxyGroups.value)?.name
         val shouldSyncGlobal = groupName.equals(YamlProxyGroupParser.GLOBAL_GROUP_NAME, ignoreCase = true) ||
             groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
+        val groupSeq = groupSelectSeq.computeIfAbsent(groupName) { AtomicLong(0L) }.incrementAndGet()
         scope.launch(ioDispatcher) {
-            val nativeOk = runSuspendCatching {
-                proxyEnv.patchNativeSelector(groupName, nodeName)
-            }.getOrDefault(false)
-            if (!nativeOk) {
-                proxyEnv.selectControllerProxy(groupName, nodeName)
-            }
-            if (shouldSyncGlobal) {
-                syncGlobalSelectorToCore()
-            }
-            if (epoch == delayCoordinator.currentEpoch()) {
-                syncSelectedGroupSnapshotFromCore(
-                    groupName = groupName,
-                    includeGlobal = shouldSyncGlobal
-                )
+            selectMutex.withLock {
+                if (groupSeq != groupSelectSeq[groupName]?.get() || epoch != delayCoordinator.currentEpoch()) {
+                    return@withLock
+                }
+                proxyEnv.putSelectorChoice(selectorKey, nodeName)
+                val nativeOk = runSuspendCatching {
+                    proxyEnv.patchNativeSelector(groupName, nodeName)
+                }.getOrDefault(false)
+                if (!nativeOk) {
+                    proxyEnv.selectControllerProxy(groupName, nodeName)
+                }
+                if (shouldSyncGlobal) {
+                    syncGlobalSelectorToCore()
+                }
+                if (epoch == delayCoordinator.currentEpoch() && groupSeq == groupSelectSeq[groupName]?.get()) {
+                    syncSelectedGroupSnapshotFromCore(
+                        groupName = groupName,
+                        includeGlobal = shouldSyncGlobal
+                    )
+                }
             }
         }
     }

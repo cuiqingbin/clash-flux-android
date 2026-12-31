@@ -62,6 +62,7 @@ interface ProxyControlEnvironment {
  * 代理组与单节点延迟测速探针窄接口。
  */
 interface ProxyDelayEnvironment {
+    suspend fun isControllerReachable(): Boolean = false
     suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>?
     suspend fun testControllerProxyDelay(proxyName: String): MihomoControllerClient.ProxyDelayResult
     suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int>

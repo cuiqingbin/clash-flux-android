@@ -174,48 +174,86 @@ fun ResponsiveHeaderRow(
     trailingSpacing: Dp = 0.dp,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     stackThreshold: Dp = 300.dp,
-    fontScaleStackThreshold: Float = 1.5f
+    fontScaleStackThreshold: Float = 1.5f,
+    shouldStackOverride: Boolean? = null
 ) {
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val shouldStack = shouldStackResponsiveHeader(
-            availableWidth = maxWidth,
-            stackThreshold = stackThreshold,
-            fontScale = fontScale,
-            fontScaleStackThreshold = fontScaleStackThreshold
+    if (shouldStackOverride != null) {
+        ResponsiveHeaderRowContent(
+            shouldStack = shouldStackOverride,
+            leading = leading,
+            trailing = trailing,
+            modifier = modifier.fillMaxWidth(),
+            spacing = spacing,
+            verticalSpacing = verticalSpacing,
+            trailingSpacing = trailingSpacing,
+            verticalAlignment = verticalAlignment
         )
-        if (shouldStack) {
-            Column(
+    } else {
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+            val shouldStack = shouldStackResponsiveHeader(
+                availableWidth = maxWidth,
+                stackThreshold = stackThreshold,
+                fontScale = fontScale,
+                fontScaleStackThreshold = fontScaleStackThreshold
+            )
+            ResponsiveHeaderRowContent(
+                shouldStack = shouldStack,
+                leading = leading,
+                trailing = trailing,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(verticalSpacing)
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    leading()
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
-                    verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    content = trailing
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                spacing = spacing,
+                verticalSpacing = verticalSpacing,
+                trailingSpacing = trailingSpacing,
                 verticalAlignment = verticalAlignment
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    leading()
-                }
-                Spacer(modifier = Modifier.width(spacing))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = trailing
-                )
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ResponsiveHeaderRowContent(
+    shouldStack: Boolean,
+    leading: @Composable () -> Unit,
+    trailing: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    verticalSpacing: Dp = 6.dp,
+    trailingSpacing: Dp = 0.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically
+) {
+    if (shouldStack) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                leading()
             }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                content = trailing
+            )
+        }
+    } else {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = verticalAlignment
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                leading()
+            }
+            Spacer(modifier = Modifier.width(spacing))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(trailingSpacing),
+                verticalAlignment = Alignment.CenterVertically,
+                content = trailing
+            )
         }
     }
 }

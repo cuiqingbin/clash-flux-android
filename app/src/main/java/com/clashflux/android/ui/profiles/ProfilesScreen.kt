@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
@@ -258,28 +259,54 @@ fun ProfilesScreen(
         }
 
         profileToRestore?.let { restoreTarget ->
+            var isRestoringBackup by remember(restoreTarget.id) { mutableStateOf(false) }
             AlertDialog(
-                onDismissRequest = { profileToRestoreId = null },
+                onDismissRequest = { if (!isRestoringBackup) profileToRestoreId = null },
+                properties = DialogProperties(
+                    dismissOnBackPress = !isRestoringBackup,
+                    dismissOnClickOutside = !isRestoringBackup
+                ),
                 title = { Text("恢复上次备份", fontWeight = FontWeight.Bold) },
                 text = { Text("确定要将「${restoreTarget.name}」回滚到上一次修改/更新前的 YAML 备份吗？") },
                 confirmButton = {
                     Button(
                         onClick = {
-                            profileToRestoreId = null
+                            if (isRestoringBackup) return@Button
+                            isRestoringBackup = true
                             scope.launch {
-                                onRestoreProfileBackup(restoreTarget.id)
+                                try {
+                                    onRestoreProfileBackup(restoreTarget.id)
+                                } finally {
+                                    isRestoringBackup = false
+                                    profileToRestoreId = null
+                                }
                             }
                         },
+                        enabled = !isRestoringBackup,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Text("确认恢复")
+                        if (isRestoringBackup) {
+                            LiveProgressIndicator(
+                                stateDescriptionText = stringResource(R.string.cd_loading_save_profile),
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("恢复中...")
+                        } else {
+                            Text("确认恢复")
+                        }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { profileToRestoreId = null }) {
+                    TextButton(
+                        onClick = { profileToRestoreId = null },
+                        enabled = !isRestoringBackup
+                    ) {
                         Text("取消")
                     }
                 }

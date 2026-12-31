@@ -80,6 +80,7 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     var showPortsDialog by remember { mutableStateOf(false) }
+    var isSavingPorts by remember { mutableStateOf(false) }
 
     val perAppSummary = when (settings.perAppMode) {
         PerAppMode.ALL -> "当前模式: 全部应用走代理"
@@ -364,12 +365,19 @@ fun SettingsScreen(
             initialMixed = settings.mixedPort,
             initialHttp = settings.httpPort,
             initialSocks = settings.socksPort,
-            onDismiss = { showPortsDialog = false },
+            isSaving = isSavingPorts,
+            onDismiss = { if (!isSavingPorts) showPortsDialog = false },
             onSave = { mixed, http, socks ->
+                if (isSavingPorts) return@EditProxyPortsDialog
+                isSavingPorts = true
                 scope.launch {
-                    val res = onSaveProxyPorts(mixed, http, socks)
-                    if (res.isSuccess) {
-                        showPortsDialog = false
+                    try {
+                        val res = onSaveProxyPorts(mixed, http, socks)
+                        if (res.isSuccess) {
+                            showPortsDialog = false
+                        }
+                    } finally {
+                        isSavingPorts = false
                     }
                 }
             }

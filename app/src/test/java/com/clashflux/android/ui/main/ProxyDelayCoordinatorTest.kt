@@ -38,6 +38,7 @@ class ProxyDelayCoordinatorTest {
         override val logEvents = MutableSharedFlow<LogEntry>()
         override val isVpnRunning: Boolean get() = serviceStateFlow.value == ConnectionStatus.Connected
 
+        var controllerReachableHandler: suspend () -> Boolean = { false }
         var controllerGroupDelayHandler: suspend (String) -> Map<String, Int>? = { null }
         var nativeHealthCheckHandler: suspend (String) -> Map<String, Int> = { emptyMap() }
         var directHttpDelayHandler: suspend () -> Int = { -1 }
@@ -46,6 +47,8 @@ class ProxyDelayCoordinatorTest {
         }
         var tcpDelayHandler: suspend (String, Int) -> Int = { _, _ -> -1 }
         var liveProxies: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+        val liveProxiesCalls = AtomicInteger(0)
+        val reachabilityCalls = AtomicInteger(0)
         val toasts = mutableListOf<String>()
 
         override fun clearServiceError() = Unit
@@ -61,10 +64,17 @@ class ProxyDelayCoordinatorTest {
         override fun getSelectorChoice(groupName: String): String? = null
         override fun putSelectorChoice(groupName: String, nodeName: String) = Unit
         override fun patchNativeSelector(groupName: String, nodeName: String): Boolean = true
-        override suspend fun queryLiveProxies() = liveProxies
+        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? {
+            liveProxiesCalls.incrementAndGet()
+            return liveProxies
+        }
         override suspend fun queryNativeGroupNames(): List<String> = emptyList()
         override suspend fun queryNativeGroupSnapshot(groupName: String) = null
         override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
+        override suspend fun isControllerReachable(): Boolean {
+            reachabilityCalls.incrementAndGet()
+            return controllerReachableHandler()
+        }
         override suspend fun testControllerGroupDelay(groupName: String) = controllerGroupDelayHandler(groupName)
         override suspend fun testControllerProxyDelay(proxyName: String) = proxyDelayHandler(proxyName)
         override suspend fun nativeHealthCheckGroup(groupName: String) = nativeHealthCheckHandler(groupName)
@@ -400,5 +410,211 @@ class ProxyDelayCoordinatorTest {
         coordinator.warmUpPrimaryGroupDelays()
 
         assertSame(afterFirstWarmup, groups.value)
+    }
+
+    @Test
+    fun `testGroupDelay fallback skips queryLiveProxies and per-node controller probes when controller is unreachable offline`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeControllerCalls = AtomicInteger(0)
+        val tcpCalls = AtomicInteger(0)
+
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "SubAuto",
+                    all = listOf(
+                        ProxyNode("SubAuto", "url-test"),
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("DIRECT", "direct"),
+                        ProxyNode("REJECT", "reject")
+                    )
+                ),
+                ProxyGroup(
+                    name = "SubAuto",
+                    type = "url-test",
+                    now = "HK-01",
+                    all = listOf(ProxyNode("HK-01", "vless"))
+                )
+            )
+        )
+        val hostPorts = ConcurrentHashMap<String, Pair<String, Int>>().apply {
+            put("HK-01", "hk.example.com" to 443)
+        }
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Disconnected
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { emptyMap() }
+            controllerReachableHandler = { false }
+            proxyDelayHandler = {
+                perNodeControllerCalls.incrementAndGet()
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            }
+            directHttpDelayHandler = { 21 }
+            tcpDelayHandler = { _, _ ->
+                tcpCalls.incrementAndGet()
+                48
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
+
+        coordinator.testGroupDelay("Proxy") {}
+        advanceUntilIdle()
+
+        assertEquals(1, env.reachabilityCalls.get())
+        assertEquals("queryLiveProxies must not be called in delay fallback", 0, env.liveProxiesCalls.get())
+        assertEquals("Per-node controller probes must be skipped when unreachable", 0, perNodeControllerCalls.get())
+        assertTrue(tcpCalls.get() >= 1)
+
+        val proxyGroup = groups.value.first { it.name == "Proxy" }
+        assertEquals(48, proxyGroup.all.first { it.name == "HK-01" }.delay)
+        assertEquals(48, proxyGroup.all.first { it.name == "SubAuto" }.delay)
+        assertEquals(21, proxyGroup.all.first { it.name == "DIRECT" }.delay)
+        assertEquals(-1, proxyGroup.all.first { it.name == "REJECT" }.delay)
+    }
+
+    @Test
+    fun `testGroupDelay fallback skips raw TCP when connected and controller is unreachable`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeControllerCalls = AtomicInteger(0)
+        val tcpCalls = AtomicInteger(0)
+
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all = listOf(
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("DIRECT", "direct")
+                    )
+                )
+            )
+        )
+        val hostPorts = ConcurrentHashMap<String, Pair<String, Int>>().apply {
+            put("HK-01", "hk.example.com" to 443)
+        }
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { emptyMap() }
+            controllerReachableHandler = { false }
+            proxyDelayHandler = {
+                perNodeControllerCalls.incrementAndGet()
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            }
+            directHttpDelayHandler = { 19 }
+            tcpDelayHandler = { _, _ ->
+                tcpCalls.incrementAndGet()
+                50
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
+
+        coordinator.testGroupDelay("Proxy") {}
+        advanceUntilIdle()
+
+        assertEquals(0, env.liveProxiesCalls.get())
+        assertEquals(0, perNodeControllerCalls.get())
+        assertEquals("Connected VPN must never bypass via raw TCP fallback", 0, tcpCalls.get())
+        val proxyGroup = groups.value.single()
+        assertEquals(-1, proxyGroup.all.first { it.name == "HK-01" }.delay)
+        assertEquals(19, proxyGroup.all.first { it.name == "DIRECT" }.delay)
+    }
+
+    @Test
+    fun `testGroupDelay fallback still probes per node via controller when controller is reachable`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeControllerCalls = AtomicInteger(0)
+
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all = listOf(
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("JP-02", "trojan")
+                    )
+                )
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Connected
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { emptyMap() }
+            controllerReachableHandler = { true }
+            proxyDelayHandler = { nodeName ->
+                perNodeControllerCalls.incrementAndGet()
+                if (nodeName == "HK-01") {
+                    MihomoControllerClient.ProxyDelayResult.Success(37)
+                } else {
+                    MihomoControllerClient.ProxyDelayResult.ProbeFailed
+                }
+            }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
+
+        coordinator.testGroupDelay("Proxy") {}
+        advanceUntilIdle()
+
+        assertEquals(0, env.liveProxiesCalls.get())
+        assertEquals(2, perNodeControllerCalls.get())
+        val proxyGroup = groups.value.single()
+        assertEquals(37, proxyGroup.all.first { it.name == "HK-01" }.delay)
+        assertEquals(-1, proxyGroup.all.first { it.name == "JP-02" }.delay)
+    }
+
+    @Test
+    fun `testGroupDelay large subscription fallback avoids queryLiveProxies and per-node controller probes`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val perNodeControllerCalls = AtomicInteger(0)
+        val nodeCount = 500
+        val groupCount = 30
+        val leafNodes = (1..nodeCount).map { ProxyNode("Node-$it", "vless") }
+        val hostPorts = ConcurrentHashMap<String, Pair<String, Int>>().apply {
+            (1..nodeCount).forEach { put("Node-$it", "n$it.example.com" to 443) }
+        }
+        val subGroups = (1 until groupCount).map { g ->
+            ProxyGroup(
+                name = "SubGroup-$g",
+                type = "url-test",
+                now = "Node-$g",
+                all = listOf(ProxyNode("Node-$g", "vless"))
+            )
+        }
+        val mainGroup = ProxyGroup(
+            name = "Main",
+            type = "select",
+            now = "Node-1",
+            all = leafNodes + subGroups.map { ProxyNode(it.name, "url-test") }
+        )
+        val groups = MutableStateFlow(listOf(mainGroup) + subGroups)
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Disconnected
+            controllerGroupDelayHandler = { null }
+            nativeHealthCheckHandler = { emptyMap() }
+            controllerReachableHandler = { false }
+            proxyDelayHandler = {
+                perNodeControllerCalls.incrementAndGet()
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            }
+            tcpDelayHandler = { _, _ -> 40 }
+        }
+        val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, hostPorts)
+
+        coordinator.testGroupDelay("Main") {}
+        advanceUntilIdle()
+
+        assertEquals(1, env.reachabilityCalls.get())
+        assertEquals(0, env.liveProxiesCalls.get())
+        assertEquals(0, perNodeControllerCalls.get())
+        val updatedMain = groups.value.first { it.name == "Main" }
+        assertEquals(40, updatedMain.all.first { it.name == "Node-500" }.delay)
+        assertEquals(40, updatedMain.all.first { it.name == "SubGroup-29" }.delay)
+        assertTrue(updatedMain.all.none { it.isTesting })
     }
 }

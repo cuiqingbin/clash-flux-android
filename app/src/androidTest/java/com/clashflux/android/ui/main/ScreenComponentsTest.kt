@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -171,6 +172,9 @@ class ScreenComponentsTest {
             }
         }
 
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("Proxy").fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithText("Proxy").assertIsDisplayed()
         composeTestRule.onNodeWithText("JP-02").performClick()
         assertEquals("Proxy" to "JP-02", selectedPair)
@@ -204,17 +208,29 @@ class ScreenComponentsTest {
             }
         }
 
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("Proxy").fetchSemanticsNodes().isNotEmpty()
+        }
         // Collapse group hides nodes
         composeTestRule.onNodeWithText("Proxy").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("JP-02").fetchSemanticsNodes().isEmpty()
+        }
         composeTestRule.onNodeWithText("JP-02").assertDoesNotExist()
 
         // Search auto-expands matching group
         composeTestRule.onNodeWithText("搜索节点或策略组").performTextInput("JP-02")
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("JP-02").fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithText("JP-02").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("清空搜索").performClick()
 
         // Expand back
         composeTestRule.onNodeWithText("Proxy").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("HK-01").fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithText("HK-01").assertIsDisplayed()
 
         // Sort toggle and delay callbacks
@@ -255,6 +271,9 @@ class ScreenComponentsTest {
             }
         }
 
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("Node-0").fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithText("Node-0").assertIsDisplayed()
         composeTestRule.onNodeWithText("Node-999").assertDoesNotExist()
 
@@ -527,6 +546,9 @@ class ScreenComponentsTest {
             }
         }
 
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithText("HK-01").fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithText("代理节点").assert(isHeading())
 
         composeTestRule.onNodeWithText("按延迟排序")

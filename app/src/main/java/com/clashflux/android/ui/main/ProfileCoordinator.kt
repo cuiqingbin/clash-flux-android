@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -206,11 +207,11 @@ internal class ProfileCoordinator(
 
     suspend fun hasProfileBackup(profileId: String): Boolean = profileStore.hasProfileBackup(profileId)
 
-    suspend fun restoreProfileBackup(profileId: String): Boolean = withContext(ioDispatcher) {
+    suspend fun restoreProfileBackup(profileId: String): Boolean = scope.async(ioDispatcher) {
         val result = profileStore.restoreProfileBackup(profileId)
         val restored = result.getOrElse { err ->
             feedbackEnv.showToast(err.message ?: "恢复备份失败", long = true)
-            return@withContext false
+            return@async false
         }
         val applied = if (restored.isSelected) {
             applyActiveProfilePath(restored.filePath, profileId = restored.id, toastOnFailure = true)
@@ -221,19 +222,19 @@ internal class ProfileCoordinator(
             feedbackEnv.showToast("已恢复「${restored.name}」到上次备份")
         }
         applied
-    }
+    }.await()
 
     suspend fun loadProfileYaml(profileId: String): String = profileStore.readProfileYaml(profileId)
 
-    suspend fun saveProfileYaml(profileId: String, content: String): Boolean = withContext(ioDispatcher) {
+    suspend fun saveProfileYaml(profileId: String, content: String): Boolean = scope.async(ioDispatcher) {
         val sanitized = ClashConfigEditor.sanitizeYaml(content)
         val syntaxErr = ClashConfigEditor.validateYamlSyntax(sanitized)
         if (syntaxErr != null) {
             feedbackEnv.showToast(syntaxErr, long = true)
-            return@withContext false
+            return@async false
         }
         persistAndApplyProfileYaml(profileId, sanitized)
-    }
+    }.await()
 
     suspend fun loadProfileRulesData(profileId: String): Pair<List<ClashRule>, List<String>> =
         withContext(ioDispatcher) {
@@ -249,9 +250,9 @@ internal class ProfileCoordinator(
         }
 
     suspend fun saveProfileRules(profileId: String, rules: List<ClashRule>): Boolean =
-        withContext(ioDispatcher) {
+        scope.async(ioDispatcher) {
             val yaml = profileStore.readProfileYaml(profileId)
-            if (yaml.isBlank()) return@withContext false
+            if (yaml.isBlank()) return@async false
             val (updatedYaml, renderedRulesSection) = ClashConfigEditor.saveRulesWithSection(yaml, rules)
             val syntaxErr = if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
                 ClashConfigEditor.validateYamlSectionSyntax(renderedRulesSection)
@@ -260,10 +261,10 @@ internal class ProfileCoordinator(
             }
             if (syntaxErr != null) {
                 feedbackEnv.showToast(syntaxErr, long = true)
-                return@withContext false
+                return@async false
             }
             persistAndApplyProfileYaml(profileId, updatedYaml)
-        }
+        }.await()
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
@@ -272,9 +273,9 @@ internal class ProfileCoordinator(
         }
 
     suspend fun saveProfileProxies(profileId: String, proxies: List<Map<String, Any>>): Boolean =
-        withContext(ioDispatcher) {
+        scope.async(ioDispatcher) {
             val yaml = profileStore.readProfileYaml(profileId)
-            if (yaml.isBlank()) return@withContext false
+            if (yaml.isBlank()) return@async false
             val (updatedYaml, renderedSections) = ClashConfigEditor.saveProxiesWithSections(yaml, proxies)
             val syntaxErr = if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
                 renderedSections.firstNotNullOfOrNull { ClashConfigEditor.validateYamlSectionSyntax(it) }
@@ -283,10 +284,10 @@ internal class ProfileCoordinator(
             }
             if (syntaxErr != null) {
                 feedbackEnv.showToast(syntaxErr, long = true)
-                return@withContext false
+                return@async false
             }
             persistAndApplyProfileYaml(profileId, updatedYaml)
-        }
+        }.await()
 
     private suspend fun executeProfileImport(
         errorFallback: String,
@@ -296,14 +297,14 @@ internal class ProfileCoordinator(
         if (!_isAddingProfile.compareAndSet(expect = false, update = true)) {
             return Result.failure(IllegalStateException("正在导入配置，请稍候"))
         }
-        return try {
-            withContext(ioDispatcher) {
+        val deferred = scope.async(ioDispatcher) {
+            try {
                 val previousSelectedId = _profiles.value.find { it.isSelected }?.id
                 val result = action()
                 val newProfile = result.getOrElse { err ->
                     val msg = err.message ?: errorFallback
                     feedbackEnv.showToast(msg, long = true)
-                    return@withContext Result.failure(IllegalStateException(msg, err))
+                    return@async Result.failure(IllegalStateException(msg, err))
                 }
                 val (updatedList, createdProfile) = newProfile
                 val applied = applyActiveProfilePath(
@@ -316,46 +317,50 @@ internal class ProfileCoordinator(
                     feedbackEnv.showToast(successToast(createdProfile))
                     Result.success(Unit)
                 } else {
-                    val rollbackErrors = mutableListOf<String>()
-                    profileStore.deleteProfile(createdProfile.id)
-                        .onSuccess { (afterDelete, fallbackActive) ->
-                            val restoredList = if (
-                                previousSelectedId != null &&
-                                afterDelete.any { it.id == previousSelectedId } &&
-                                fallbackActive?.id != previousSelectedId
-                            ) {
-                                profileStore.selectProfile(previousSelectedId)
-                                    .map { it.first }
-                                    .getOrElse { err ->
-                                        rollbackErrors.add(err.message ?: "恢复原配置选中状态失败")
-                                        afterDelete
-                                    }
-                            } else {
-                                afterDelete
+                    withContext(NonCancellable) {
+                        val rollbackErrors = mutableListOf<String>()
+                        profileStore.deleteProfile(createdProfile.id)
+                            .onSuccess { (afterDelete, fallbackActive) ->
+                                val restoredList = if (
+                                    previousSelectedId != null &&
+                                    afterDelete.any { it.id == previousSelectedId } &&
+                                    fallbackActive?.id != previousSelectedId
+                                ) {
+                                    profileStore.selectProfile(previousSelectedId)
+                                        .map { it.first }
+                                        .getOrElse { err ->
+                                            rollbackErrors.add(err.message ?: "恢复原配置选中状态失败")
+                                            afterDelete
+                                        }
+                                } else {
+                                    afterDelete
+                                }
+                                _profiles.value = restoredList
                             }
-                            _profiles.value = restoredList
+                            .onFailure { err ->
+                                rollbackErrors.add(err.message ?: "清理临时配置失败")
+                            }
+                        val detail = coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
+                        val baseMsg = if (detail != null) {
+                            "内核加载配置失败，未导入列表：$detail"
+                        } else {
+                            "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
                         }
-                        .onFailure { err ->
-                            rollbackErrors.add(err.message ?: "清理临时配置失败")
+                        val msg = if (rollbackErrors.isNotEmpty()) {
+                            "$baseMsg（回滚失败：${rollbackErrors.joinToString("；")}）"
+                        } else {
+                            baseMsg
                         }
-                    val detail = coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
-                    val baseMsg = if (detail != null) {
-                        "内核加载配置失败，未导入列表：$detail"
-                    } else {
-                        "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
+                        feedbackEnv.showToast(msg, long = true)
+                        Result.failure(IllegalStateException(msg))
                     }
-                    val msg = if (rollbackErrors.isNotEmpty()) {
-                        "$baseMsg（回滚失败：${rollbackErrors.joinToString("；")}）"
-                    } else {
-                        baseMsg
-                    }
-                    feedbackEnv.showToast(msg, long = true)
-                    Result.failure(IllegalStateException(msg))
                 }
+            } finally {
+                _isAddingProfile.value = false
             }
-        } finally {
-            _isAddingProfile.value = false
         }
+        deferred.invokeOnCompletion { _isAddingProfile.value = false }
+        return deferred.await()
     }
 
     private suspend fun autoUpdateStaleRemoteProfiles() {
@@ -469,10 +474,12 @@ internal class ProfileCoordinator(
         if (applied) {
             return true
         }
-        val rolledBack = profileStore.restoreProfileBackup(profileId)
-        if (rolledBack.isSuccess) {
-            applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = false)
-            feedbackEnv.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
+        withContext(NonCancellable) {
+            val rolledBack = profileStore.restoreProfileBackup(profileId)
+            if (rolledBack.isSuccess) {
+                applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = false)
+                feedbackEnv.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
+            }
         }
         return false
     }
