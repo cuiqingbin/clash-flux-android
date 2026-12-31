@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 负责代理组解析、选择器同步、实时代理组状态合并以及延迟测速委派。
@@ -36,6 +39,8 @@ internal class ProxyGroupCoordinator(
     private val nodeHostPortMap = ConcurrentHashMap<String, Pair<String, Int>>()
     private val selectMutex = Mutex()
     private val groupSelectSeq = ConcurrentHashMap<String, AtomicLong>()
+    private val groupSelectJobs = ConcurrentHashMap<String, Job>()
+    private val pendingRollbackNow = ConcurrentHashMap<String, String>()
 
     private val delayCoordinator = ProxyDelayCoordinator(
         scope = scope,
@@ -48,17 +53,29 @@ internal class ProxyGroupCoordinator(
     )
 
     fun resetForConfigChange() {
+        cancelInFlightSelections()
         delayCoordinator.resetForConfigChange()
     }
 
     fun clearAll() {
+        cancelInFlightSelections()
         delayCoordinator.resetForConfigChange()
         nodeHostPortMap.clear()
         _proxyGroups.value = emptyList()
     }
 
+    fun scheduleWarmUpPrimaryGroupDelays() {
+        delayCoordinator.scheduleWarmUpPrimaryGroupDelays()
+    }
+
     suspend fun warmUpPrimaryGroupDelays() {
         delayCoordinator.warmUpPrimaryGroupDelays()
+    }
+
+    private fun cancelInFlightSelections() {
+        groupSelectJobs.values.forEach { it.cancel() }
+        groupSelectJobs.clear()
+        pendingRollbackNow.clear()
     }
 
     fun selectNode(groupName: String, nodeName: String, activeProfileId: String?) {
@@ -69,6 +86,10 @@ internal class ProxyGroupCoordinator(
                 feedbackEnv.showToast("「$groupName」为 ${targetGroup.type} 自动策略组，请点击右上角测速触发重选")
             }
             return
+        }
+        val previousNowSnapshot = targetGroup?.now
+        if (previousNowSnapshot != null) {
+            pendingRollbackNow.putIfAbsent(groupName, previousNowSnapshot)
         }
         _proxyGroups.update { groups ->
             groups.map { group ->
@@ -81,18 +102,47 @@ internal class ProxyGroupCoordinator(
             groupName == primaryName
         val epoch = delayCoordinator.currentEpoch()
         val groupSeq = groupSelectSeq.computeIfAbsent(groupName) { AtomicLong(0L) }.incrementAndGet()
-        scope.launch(ioDispatcher) {
+        val previousJob = groupSelectJobs[groupName]
+        val nextJob = scope.launch(ioDispatcher) {
             selectMutex.withLock {
                 if (groupSeq != groupSelectSeq[groupName]?.get() || epoch != delayCoordinator.currentEpoch()) {
                     return@withLock
                 }
+                val previousSavedChoice = proxyEnv.getSelectorChoice(selectorKey)
                 proxyEnv.putSelectorChoice(selectorKey, nodeName)
                 val nativeOk = runSuspendCatching {
                     proxyEnv.patchNativeSelector(groupName, nodeName)
                 }.getOrDefault(false)
-                if (!nativeOk) {
-                    proxyEnv.selectControllerProxy(groupName, nodeName)
+                val switchedOk = if (nativeOk) {
+                    true
+                } else {
+                    runSuspendCatching {
+                        proxyEnv.selectControllerProxy(groupName, nodeName)
+                    }.getOrDefault(false)
                 }
+                if (!switchedOk) {
+                    if (groupSeq == groupSelectSeq[groupName]?.get() && epoch == delayCoordinator.currentEpoch()) {
+                        val rollbackNow = pendingRollbackNow.remove(groupName)
+                            ?: previousSavedChoice
+                            ?: previousNowSnapshot
+                        val choiceToRestore = previousSavedChoice ?: rollbackNow
+                        if (choiceToRestore != null) {
+                            withContext(NonCancellable) {
+                                proxyEnv.putSelectorChoice(selectorKey, choiceToRestore)
+                            }
+                        }
+                        if (rollbackNow != null) {
+                            _proxyGroups.update { groups ->
+                                groups.map { group ->
+                                    if (group.name == groupName) group.copy(now = rollbackNow) else group
+                                }
+                            }
+                        }
+                        feedbackEnv.showToast("切换节点「$nodeName」失败，已恢复原节点")
+                    }
+                    return@withLock
+                }
+                pendingRollbackNow.remove(groupName)
                 if (shouldSyncGlobal) {
                     syncGlobalSelectorToCore()
                 }
@@ -103,6 +153,11 @@ internal class ProxyGroupCoordinator(
                     )
                 }
             }
+        }
+        groupSelectJobs[groupName] = nextJob
+        previousJob?.cancel()
+        nextJob.invokeOnCompletion {
+            groupSelectJobs.remove(groupName, nextJob)
         }
     }
 

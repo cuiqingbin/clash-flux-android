@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.main
 
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.ConnectionStatus
 import kotlinx.coroutines.CoroutineDispatcher
@@ -48,7 +49,9 @@ internal class ConnectionsTelemetryCoordinator(
             }.collectLatest { shouldPoll ->
                 if (!shouldPoll) return@collectLatest
                 while (isActive) {
-                    connectionEnv.getLiveConnections()?.let { liveList ->
+                    runSuspendCatching {
+                        connectionEnv.getLiveConnections()
+                    }.getOrNull()?.let { liveList ->
                         _connections.value = liveList
                     }
                     delay(1000)

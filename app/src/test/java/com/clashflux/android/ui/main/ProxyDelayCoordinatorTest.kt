@@ -617,4 +617,94 @@ class ProxyDelayCoordinatorTest {
         assertEquals(40, updatedMain.all.first { it.name == "SubGroup-29" }.delay)
         assertTrue(updatedMain.all.none { it.isTesting })
     }
+
+    @Test
+    fun `scheduleWarmUpPrimaryGroupDelays deduplicates same epoch upgrades on connect and cancels on config change`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val probeCalls = AtomicInteger(0)
+        val firstGate = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        var firstCancelled = false
+
+        val groups = MutableStateFlow(
+            listOf(
+                ProxyGroup(
+                    name = "Proxy",
+                    type = "select",
+                    now = "HK-01",
+                    all = listOf(
+                        ProxyNode("HK-01", "vless"),
+                        ProxyNode("DIRECT", "direct")
+                    )
+                )
+            )
+        )
+        val env = StubDelayEnv().apply {
+            serviceStateFlow.value = ConnectionStatus.Disconnected
+            controllerGroupDelayHandler = {
+                val call = probeCalls.incrementAndGet()
+                when (call) {
+                    1 -> try {
+                        firstGate.await()
+                        mapOf("HK-01" to 999)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        firstCancelled = true
+                        throw e
+                    }
+                    2 -> {
+                        secondGate.await()
+                        mapOf("HK-01" to 52)
+                    }
+                    else -> mapOf("HK-01" to 31)
+                }
+            }
+            directHttpDelayHandler = { 14 }
+        }
+        val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+        // 1. Schedule twice in same disconnected epoch -> deduplicated to 1 in-flight probe
+        coordinator.scheduleWarmUpPrimaryGroupDelays()
+        coordinator.scheduleWarmUpPrimaryGroupDelays()
+        runCurrent()
+        assertEquals(1, probeCalls.get())
+
+        // 2. Upgrade to Connected in same epoch -> cancels previous disconnected warmup and starts new one
+        env.serviceStateFlow.value = ConnectionStatus.Connected
+        coordinator.scheduleWarmUpPrimaryGroupDelays()
+        runCurrent()
+        assertTrue("Previous disconnected warmup must be cancelled on upgrade", firstCancelled)
+        assertEquals(2, probeCalls.get())
+
+        // 3. Complete connected warmup -> populates delays and deduplicates subsequent connected schedule
+        secondGate.complete(Unit)
+        runCurrent()
+        assertEquals(52, groups.value.single().all.first { it.name == "HK-01" }.delay)
+        assertEquals(14, groups.value.single().all.first { it.name == "DIRECT" }.delay)
+        coordinator.scheduleWarmUpPrimaryGroupDelays()
+        runCurrent()
+        assertEquals(2, probeCalls.get())
+
+        // 4. Config change cancels in-flight warmup and prevents stale overwrite
+        val thirdGate = CompletableDeferred<Unit>()
+        var thirdCancelled = false
+        env.controllerGroupDelayHandler = {
+            probeCalls.incrementAndGet()
+            try {
+                thirdGate.await()
+                mapOf("HK-01" to 888)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                thirdCancelled = true
+                throw e
+            }
+        }
+        coordinator.resetForConfigChange()
+        coordinator.scheduleWarmUpPrimaryGroupDelays()
+        runCurrent()
+        assertEquals(3, probeCalls.get())
+
+        coordinator.resetForConfigChange()
+        runCurrent()
+        assertTrue("In-flight warmup must be cancelled by resetForConfigChange", thirdCancelled)
+        assertEquals(52, groups.value.single().all.first { it.name == "HK-01" }.delay)
+    }
 }

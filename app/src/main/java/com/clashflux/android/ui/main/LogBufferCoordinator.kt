@@ -37,6 +37,7 @@ internal class LogBufferCoordinator(
                     cancelPendingLogFlush()
                     return@collectLatest
                 }
+                flushBufferedLogsIfNeeded()
                 logEnv.logEvents.collect { entry ->
                     enqueueLogEntry(entry)
                 }
@@ -64,6 +65,19 @@ internal class LogBufferCoordinator(
         synchronized(logBufferLock) {
             logFlushJob?.cancel()
             logFlushJob = null
+        }
+    }
+
+    private fun flushBufferedLogsIfNeeded() {
+        synchronized(logBufferLock) {
+            if (logBuffer.isNotEmpty()) {
+                logFlushJob?.cancel()
+                logFlushJob = null
+                val snapshot = logBuffer.toList()
+                if (_logs.value != snapshot) {
+                    _logs.value = snapshot
+                }
+            }
         }
     }
 

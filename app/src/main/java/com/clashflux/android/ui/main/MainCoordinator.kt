@@ -100,7 +100,7 @@ class MainCoordinator(
         onConnected = {
             proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
             proxyGroupCoordinator.syncGlobalSelectorToCore()
-            proxyGroupCoordinator.warmUpPrimaryGroupDelays()
+            proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
         },
         onDisconnected = connectionsCoordinator::onDisconnected
     )

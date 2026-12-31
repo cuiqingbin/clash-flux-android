@@ -673,6 +673,155 @@ class MainCoordinatorTest {
     }
 
     @Test
+    fun deleteProfile_stopsVpnWhenConnectingAndLastOrUnavailableFallbackRemoved() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val p1 = Profile(id = "p1", name = "OnlyProfile", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+        val env = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connecting
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(listOf(p1), mapOf("p1" to sampleYaml)),
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        assertFalse("isVpnRunning must remain false while Connecting", env.isVpnRunning)
+
+        coordinator.deleteProfile("p1")
+        runCurrent()
+
+        assertEquals(1, env.stopVpnCalls)
+        assertTrue(coordinator.profiles.value.isEmpty())
+        assertTrue(coordinator.proxyGroups.value.isEmpty())
+        assertTrue(env.toasts.any { it.contains("已删除最后一份配置") })
+
+        // Fallback profile exists in store but file is unavailable while Connecting -> must also stop VPN
+        val p2 = Profile(id = "p2", name = "Active", url = "", filePath = "/fake/p2.yaml", isSelected = true)
+        val p3 = Profile(id = "p3", name = "MissingFile", url = "", filePath = "/fake/missing.yaml", isSelected = false)
+        val env2 = FakeMainRuntimeEnvironment().apply {
+            serviceStateFlow.value = ConnectionStatus.Connecting
+        }
+        val coordinator2 = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings()),
+            profileStore = FakeProfileStore(listOf(p2, p3), mapOf("p2" to sampleYaml)),
+            env = env2,
+            fileExists = { path -> path != "/fake/missing.yaml" },
+            readFileText = { sampleYaml }
+        )
+        coordinator2.loadSavedProfiles()
+        runCurrent()
+        coordinator2.deleteProfile("p2")
+        runCurrent()
+        assertEquals(1, env2.stopVpnCalls)
+        assertTrue(env2.toasts.any { it.contains("当前配置不可用") })
+    }
+
+    @Test
+    fun deleteProfile_doesNotStopVpnWhenDisconnectingOrDisconnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        for (status in listOf(ConnectionStatus.Disconnecting, ConnectionStatus.Disconnected)) {
+            val p1 = Profile(id = "p1", name = "OnlyProfile", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val env = FakeMainRuntimeEnvironment().apply {
+                serviceStateFlow.value = status
+            }
+            val coordinator = MainCoordinator(
+                scope = backgroundScope,
+                ioDispatcher = dispatcher,
+                settingsStore = FakeSettingsStore(AppSettings()),
+                profileStore = FakeProfileStore(listOf(p1), mapOf("p1" to sampleYaml)),
+                env = env,
+                fileExists = { true },
+                readFileText = { sampleYaml }
+            )
+            coordinator.loadSavedProfiles()
+            runCurrent()
+
+            coordinator.deleteProfile("p1")
+            runCurrent()
+
+            assertEquals("stopVpn must not be called in $status", 0, env.stopVpnCalls)
+            assertTrue(coordinator.profiles.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun profileOperationsAndColdStartAutoUpdate_doNotBlockOnHangingWarmUpProbe() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val probeGate = CompletableDeferred<Map<String, Int>?>()
+        val staleProfile = Profile(
+            id = "p1",
+            name = "RemoteStale",
+            url = "https://example.com/sub",
+            filePath = "/fake/p1.yaml",
+            updatedAt = 0L,
+            isSelected = true
+        )
+        val p2 = Profile(
+            id = "p2",
+            name = "Second",
+            url = "",
+            filePath = "/fake/p2.yaml",
+            isSelected = false
+        )
+        val profileStore = FakeProfileStore(
+            initialProfiles = listOf(staleProfile, p2),
+            initialYamls = mapOf("p1" to sampleYaml, "p2" to sampleYaml)
+        )
+        val env = FakeMainRuntimeEnvironment().apply {
+            testGroupDelayHandler = { probeGate.await() }
+        }
+        val coordinator = MainCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = FakeSettingsStore(AppSettings(autoUpdateProfiles = true)),
+            profileStore = profileStore,
+            env = env,
+            fileExists = { true },
+            readFileText = { sampleYaml },
+            nowMillis = { MainCoordinator.AUTO_UPDATE_INTERVAL_MS + 10_000L }
+        )
+
+        // Cold start triggers autoUpdateStaleRemoteProfiles even while warmup probe hangs
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        assertTrue(
+            "autoUpdateStaleRemoteProfiles must not be blocked by hanging warmup",
+            profileStore.updatedIds.contains("p1")
+        )
+
+        // Profile mutations return immediately without waiting for hanging warmup
+        assertTrue(coordinator.saveProfileYaml("p1", sampleYaml))
+        assertTrue(
+            coordinator.saveProfileRules(
+                "p1",
+                listOf(ClashRule(type = "DOMAIN-SUFFIX", payload = "example.com", policy = "DIRECT"))
+            )
+        )
+        assertTrue(
+            coordinator.saveProfileProxies(
+                "p1",
+                listOf(mapOf("name" to "NodeA", "type" to "ss", "server" to "1.1.1.1", "port" to 443))
+            )
+        )
+        assertTrue(coordinator.restoreProfileBackup("p1"))
+        assertTrue(coordinator.addProfile("NewRemote", "https://example.com/new").isSuccess)
+        assertTrue(coordinator.importLocalProfile("NewLocal", sampleYaml).isSuccess)
+        assertFalse(coordinator.isAddingProfile.value)
+
+        coordinator.selectProfile("p2")
+        runCurrent()
+        assertEquals("p2", coordinator.profiles.value.first { it.isSelected }.id)
+    }
+
+    @Test
     fun setProxyMode_globalSyncsGlobalSelectorClosesConnectionsAndFallsBackOnPatchFailure() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val p1 = Profile(id = "p1", name = "GlobalTest", url = "", filePath = "/fake/p1.yaml", isSelected = true)
@@ -1859,7 +2008,7 @@ class MainCoordinatorTest {
         override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = appliedRouteSnapshotFlow
         override val serviceErrors: StateFlow<String?> = serviceErrorsFlow
         override val logEvents: Flow<LogEntry> = logEventsFlow
-        override val isVpnRunning: Boolean get() = serviceStateFlow.value != ConnectionStatus.Disconnected
+        override val isVpnRunning: Boolean get() = serviceStateFlow.value == ConnectionStatus.Connected
 
         val loadedConfigPaths = mutableListOf<String>()
         val appliedSettings = mutableListOf<AppSettings>()

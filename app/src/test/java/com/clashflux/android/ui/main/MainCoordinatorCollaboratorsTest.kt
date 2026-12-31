@@ -365,7 +365,7 @@ class MainCoordinatorCollaboratorsTest {
             }
             override fun patchNativeSelector(groupName: String, nodeName: String): Boolean {
                 nativePatches.add(groupName to nodeName)
-                return false
+                return groupName != YamlProxyGroupParser.GLOBAL_GROUP_NAME
             }
             override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
             override suspend fun queryNativeGroupNames(): List<String> = emptyList()
@@ -771,5 +771,453 @@ class MainCoordinatorCollaboratorsTest {
         val putCIndex = events.indexOf("put:NodeC")
         val nativeCIndex = events.indexOf("native:NodeC")
         assertTrue("putSelectorChoice must run before patchNativeSelector", putCIndex in 0 until nativeCIndex)
+    }
+
+    @Test
+    fun `ConnectionsTelemetryCoordinator survives transient poll exception and continues polling`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+        var attempts = 0
+        val conn = ConnectionItem(
+            id = "c-ok",
+            metadata = ConnectionMetadata(host = "ok.example.com", destinationPort = "443"),
+            chains = listOf("Proxy")
+        )
+        val connectionEnv = object : ConnectionControlEnvironment {
+            override suspend fun getLiveConnections(): List<ConnectionItem> {
+                attempts++
+                if (attempts == 1) throw RuntimeException("transient controller error")
+                return listOf(conn)
+            }
+            override suspend fun closeControllerConnection(id: String): Boolean = true
+            override suspend fun closeAllControllerConnections(): Boolean = true
+        }
+        val coordinator = ConnectionsTelemetryCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            serviceState = serviceState,
+            connectionEnv = connectionEnv
+        )
+
+        coordinator.start()
+        coordinator.setConnectionsMonitoringActive(true)
+        runCurrent()
+        assertEquals(1, attempts)
+        assertTrue(coordinator.connections.value.isEmpty())
+
+        advanceTimeBy(1000L)
+        runCurrent()
+        assertEquals(2, attempts)
+        assertEquals(listOf("c-ok"), coordinator.connections.value.map { it.id })
+    }
+
+    @Test
+    fun `LogBufferCoordinator flushes residual buffered logs when monitoring resumes`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val upstream = MutableSharedFlow<LogEntry>(extraBufferCapacity = 16)
+        val logEnv = object : LogStreamEnvironment {
+            override val logEvents: Flow<LogEntry> = upstream
+        }
+        val coordinator = LogBufferCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            logEnv = logEnv,
+            logFlushWindowMs = 200L,
+            maxLogEntries = 10
+        )
+
+        coordinator.start()
+        coordinator.setLogsMonitoringActive(true)
+        runCurrent()
+
+        upstream.tryEmit(LogEntry(type = "info", payload = "buffered-1"))
+        upstream.tryEmit(LogEntry(type = "info", payload = "buffered-2"))
+        runCurrent()
+        // Flush window has not elapsed yet
+        assertTrue(coordinator.logs.value.isEmpty())
+
+        // Leaving logs screen cancels the pending flush job
+        coordinator.setLogsMonitoringActive(false)
+        runCurrent()
+        advanceTimeBy(300L)
+        runCurrent()
+        assertTrue(coordinator.logs.value.isEmpty())
+
+        // Returning to logs screen immediately flushes residual entries without waiting for new events
+        coordinator.setLogsMonitoringActive(true)
+        runCurrent()
+        assertEquals(listOf("buffered-2", "buffered-1"), coordinator.logs.value.map { it.payload })
+    }
+
+    @Test
+    fun `VpnLifecycleCoordinator cancels in-flight onConnected coroutine on disconnect`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+        val appliedSnapshot = MutableStateFlow<VpnRouteSnapshot?>(null)
+        val serviceErrors = MutableStateFlow<String?>(null)
+        val settingsState = MutableStateFlow(AppSettings())
+        val connectGate = CompletableDeferred<Unit>()
+        var onConnectedCancelled = false
+
+        val vpnEnv = object : VpnServiceEnvironment {
+            override val serviceState: StateFlow<ConnectionStatus> = serviceState
+            override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = appliedSnapshot
+            override val serviceErrors: StateFlow<String?> = serviceErrors
+            override val isVpnRunning: Boolean get() = serviceState.value == ConnectionStatus.Connected
+            override fun clearServiceError() = Unit
+            override fun ensureTotalTrafficLoaded() = Unit
+            override fun startVpn() = Unit
+            override fun stopVpn() = Unit
+            override fun restartVpn() = Unit
+        }
+        val coreEnv = object : CoreControlEnvironment {
+            override suspend fun initCore() = Unit
+            override suspend fun loadCoreConfig(path: String): Boolean = true
+            override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
+            override suspend fun updateGeoDatabase(): Boolean = true
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) = Unit
+        }
+
+        val coordinator = VpnLifecycleCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            vpnEnv = vpnEnv,
+            coreEnv = coreEnv,
+            feedbackEnv = feedbackEnv,
+            settingsState = settingsState,
+            onConnected = {
+                try {
+                    connectGate.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    onConnectedCancelled = true
+                    throw e
+                }
+            },
+            onDisconnected = {}
+        )
+
+        coordinator.start()
+        serviceState.value = ConnectionStatus.Connected
+        runCurrent()
+        assertFalse(onConnectedCancelled)
+
+        serviceState.value = ConnectionStatus.Disconnected
+        runCurrent()
+        assertTrue("In-flight onConnected must be cancelled on Disconnected", onConnectedCancelled)
+    }
+
+    @Test
+    fun `SettingsCoordinator rolls back store and reports failure when core apply and reload fail`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val settingsFlow = MutableStateFlow(
+            AppSettings(
+                proxyMode = ProxyMode.Rule,
+                allowLan = false,
+                ipv6Enabled = false,
+                bypassLan = false,
+                logLevel = "info",
+                mixedPort = 7890,
+                httpPort = 7891,
+                socksPort = 7892
+            )
+        )
+        val settingsStore = object : SettingsStore {
+            override val settingsFlow: Flow<AppSettings> = settingsFlow
+            override suspend fun getSnapshot(): AppSettings = settingsFlow.value
+            override suspend fun setAllowLan(enabled: Boolean) { settingsFlow.update { it.copy(allowLan = enabled) } }
+            override suspend fun setIpv6Enabled(enabled: Boolean) { settingsFlow.update { it.copy(ipv6Enabled = enabled) } }
+            override suspend fun setStartOnBoot(enabled: Boolean) { settingsFlow.update { it.copy(startOnBoot = enabled) } }
+            override suspend fun setBypassLan(enabled: Boolean) { settingsFlow.update { it.copy(bypassLan = enabled) } }
+            override suspend fun setLogLevel(level: String) { settingsFlow.update { it.copy(logLevel = level) } }
+            override suspend fun setProxyMode(mode: ProxyMode) { settingsFlow.update { it.copy(proxyMode = mode) } }
+            override suspend fun setProxyPorts(mixedPort: Int, httpPort: Int, socksPort: Int) {
+                settingsFlow.update { it.copy(mixedPort = mixedPort, httpPort = httpPort, socksPort = socksPort) }
+            }
+            override suspend fun setAutoUpdateProfiles(enabled: Boolean) = Unit
+            override suspend fun setPerAppMode(mode: PerAppMode) = Unit
+            override suspend fun togglePerAppPackage(packageName: String) = Unit
+            override suspend fun setPerAppPackages(packages: Set<String>) = Unit
+            override suspend fun setHideSystemApps(hide: Boolean) = Unit
+            override suspend fun setThemeMode(mode: ThemeMode) = Unit
+            override suspend fun setDynamicColor(enabled: Boolean) = Unit
+        }
+        val toasts = mutableListOf<String>()
+        var closeAllCalls = 0
+        val coreEnv = object : CoreControlEnvironment {
+            override suspend fun initCore() = Unit
+            override suspend fun loadCoreConfig(path: String): Boolean = false
+            override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = false
+            override suspend fun updateGeoDatabase(): Boolean = true
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) {
+                toasts.add(message)
+            }
+        }
+        val coordinator = SettingsCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            settingsStore = settingsStore,
+            coreEnv = coreEnv,
+            feedbackEnv = feedbackEnv,
+            isVpnRunning = { true },
+            activeProfilePath = { "/fake/active.yaml" },
+            fileExists = { true },
+            onSyncSelectors = {},
+            onCloseAllConnections = { closeAllCalls++ }
+        )
+
+        val portResult = coordinator.setProxyPorts(8890, 8891, 8892)
+        assertTrue(portResult.isFailure)
+        assertEquals(7890, settingsFlow.value.mixedPort)
+        assertEquals(7891, settingsFlow.value.httpPort)
+        assertEquals(7892, settingsFlow.value.socksPort)
+        assertTrue(toasts.any { it.contains("代理端口应用失败") })
+
+        coordinator.setBypassLan(true)
+        runCurrent()
+        assertFalse(settingsFlow.value.bypassLan)
+        assertTrue(toasts.any { it.contains("规则重载失败") })
+
+        coordinator.setProxyMode(ProxyMode.Global)
+        runCurrent()
+        assertEquals(ProxyMode.Rule, settingsFlow.value.proxyMode)
+        assertEquals(0, closeAllCalls)
+
+        coordinator.setAllowLan(true)
+        runCurrent()
+        assertFalse(settingsFlow.value.allowLan)
+
+        coordinator.setIpv6Enabled(true)
+        runCurrent()
+        assertFalse(settingsFlow.value.ipv6Enabled)
+
+        coordinator.setLogLevel("debug")
+        runCurrent()
+        assertEquals("info", settingsFlow.value.logLevel)
+    }
+
+    @Test
+    fun `ProxyGroupCoordinator selectNode rolls back choice and group state when native and controller both fail`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+        val yaml = """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+              - name: NodeB
+                type: trojan
+                server: 2.2.2.2
+                port: 443
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA, NodeB]
+        """.trimIndent()
+        val selectorKey = YamlProxyGroupParser.scopedSelectorKey("p1", "Proxy")
+        val savedSelectors = mutableMapOf(selectorKey to "NodeA")
+        val toasts = mutableListOf<String>()
+
+        val proxyEnv = object : ProxyControlEnvironment {
+            override fun getSelectorChoice(groupName: String): String? = savedSelectors[groupName]
+            override fun putSelectorChoice(groupName: String, nodeName: String) {
+                savedSelectors[groupName] = nodeName
+            }
+            override fun patchNativeSelector(groupName: String, nodeName: String): Boolean = false
+            override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+            override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+            override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
+            override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = false
+        }
+        val delayEnv = object : ProxyDelayEnvironment {
+            override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+            override suspend fun testControllerProxyDelay(proxyName: String) =
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+            override suspend fun measureDirectHttpDelay(): Int = -1
+            override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) {
+                toasts.add(message)
+            }
+        }
+        val coordinator = ProxyGroupCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            serviceState = serviceState,
+            proxyEnv = proxyEnv,
+            delayEnv = delayEnv,
+            feedbackEnv = feedbackEnv,
+            fileExists = { true },
+            readFileText = { yaml }
+        )
+
+        coordinator.parseProxyGroupsFromYamlPath("/fake/config.yaml", profileId = "p1")
+        assertEquals("NodeA", coordinator.proxyGroups.value.single().now)
+
+        coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+        runCurrent()
+
+        assertEquals("NodeA", coordinator.proxyGroups.value.single().now)
+        assertEquals("NodeA", savedSelectors[selectorKey])
+        assertTrue(toasts.any { it.contains("切换节点「NodeB」失败") })
+    }
+
+    @Test
+    fun `ProfileCoordinator rolls back failed selectProfile deduplicates concurrent updates and prevents deleted resurrection`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val yaml = """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 1.1.1.1
+                port: 443
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies: [NodeA]
+        """.trimIndent()
+        val p1 = com.clashflux.android.model.Profile(
+            id = "p1", name = "First", url = "https://example.com/1", filePath = "/fake/p1.yaml", isSelected = true
+        )
+        val p2 = com.clashflux.android.model.Profile(
+            id = "p2", name = "Second", url = "https://example.com/2", filePath = "/fake/p2.yaml", isSelected = false
+        )
+        val storedProfiles = mutableListOf(p1, p2)
+        val updateGate = CompletableDeferred<Unit>()
+        var updateCalls = 0
+        var failPath: String? = null
+        val toasts = mutableListOf<String>()
+
+        val profileStore = object : com.clashflux.android.data.ProfileStore {
+            override suspend fun loadProfiles() = storedProfiles.toList()
+            override suspend fun selectProfile(profileId: String): Result<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile?>> {
+                val updated = storedProfiles.map { it.copy(isSelected = it.id == profileId) }
+                storedProfiles.clear()
+                storedProfiles.addAll(updated)
+                return Result.success(updated to updated.find { it.id == profileId })
+            }
+            override suspend fun addProfile(nameInput: String, rawInput: String) =
+                Result.failure<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>>(UnsupportedOperationException())
+            override suspend fun importLocalYamlProfile(nameInput: String, yamlText: String) =
+                Result.failure<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>>(UnsupportedOperationException())
+            override suspend fun updateProfile(profileId: String): Result<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile>> {
+                updateCalls++
+                updateGate.await()
+                val updatedItem = p2.copy(updatedAt = 9_999L)
+                val updatedList = listOf(p1, updatedItem)
+                return Result.success(updatedList to updatedItem)
+            }
+            override suspend fun editProfileInfo(profileId: String, name: String, url: String) = Result.success(storedProfiles.toList())
+            override suspend fun deleteProfile(profileId: String): Result<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile?>> {
+                storedProfiles.removeAll { it.id == profileId }
+                return Result.success(storedProfiles.toList() to storedProfiles.firstOrNull())
+            }
+            override suspend fun readProfileYaml(profileId: String) = yaml
+            override suspend fun writeProfileYaml(profileId: String, content: String) = Result.success(p1)
+            override suspend fun hasProfileBackup(profileId: String) = false
+            override suspend fun restoreProfileBackup(profileId: String) = Result.success(p1)
+        }
+        val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+        val proxyEnv = object : ProxyControlEnvironment {
+            override fun getSelectorChoice(groupName: String): String? = null
+            override fun putSelectorChoice(groupName: String, nodeName: String) = Unit
+            override fun patchNativeSelector(groupName: String, nodeName: String): Boolean = true
+            override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+            override suspend fun queryNativeGroupNames(): List<String> = emptyList()
+            override suspend fun queryNativeGroupSnapshot(groupName: String): YamlProxyGroupParser.BridgeGroupSnapshot? = null
+            override suspend fun selectControllerProxy(groupName: String, nodeName: String): Boolean = true
+        }
+        val delayEnv = object : ProxyDelayEnvironment {
+            override suspend fun testControllerGroupDelay(groupName: String): Map<String, Int>? = null
+            override suspend fun testControllerProxyDelay(proxyName: String) =
+                MihomoControllerClient.ProxyDelayResult.ControllerUnreachable
+            override suspend fun nativeHealthCheckGroup(groupName: String): Map<String, Int> = emptyMap()
+            override suspend fun measureDirectHttpDelay(): Int = -1
+            override suspend fun measureTcpConnectDelay(host: String, port: Int): Int = -1
+        }
+        val feedbackEnv = object : UiFeedbackEnvironment {
+            override suspend fun showToast(message: String, long: Boolean) { toasts.add(message) }
+        }
+        val coreEnv = object : CoreControlEnvironment {
+            override suspend fun initCore() = Unit
+            override suspend fun loadCoreConfig(path: String): Boolean = path != failPath
+            override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
+            override suspend fun updateGeoDatabase(): Boolean = true
+        }
+        val vpnEnv = object : VpnServiceEnvironment {
+            override val serviceState: StateFlow<ConnectionStatus> = serviceState
+            override val appliedRouteSnapshot = MutableStateFlow<VpnRouteSnapshot?>(null)
+            override val serviceErrors = MutableStateFlow<String?>(null)
+            override val isVpnRunning: Boolean get() = false
+            override fun clearServiceError() = Unit
+            override fun ensureTotalTrafficLoaded() = Unit
+            override fun startVpn() = Unit
+            override fun stopVpn() = Unit
+            override fun restartVpn() = Unit
+        }
+        val proxyGroupCoordinator = ProxyGroupCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            serviceState = serviceState,
+            proxyEnv = proxyEnv,
+            delayEnv = delayEnv,
+            feedbackEnv = feedbackEnv,
+            fileExists = { true },
+            readFileText = { yaml }
+        )
+        val coordinator = ProfileCoordinator(
+            scope = backgroundScope,
+            ioDispatcher = dispatcher,
+            profileStore = profileStore,
+            coreEnv = coreEnv,
+            vpnEnv = vpnEnv,
+            feedbackEnv = feedbackEnv,
+            proxyGroupCoordinator = proxyGroupCoordinator,
+            shouldAutoUpdateProfiles = { false },
+            onCloseAllConnections = {},
+            fileExists = { true },
+            nowMillis = { 1_000L }
+        )
+
+        coordinator.loadSavedProfiles()
+        runCurrent()
+        assertEquals("p1", coordinator.profiles.value.first { it.isSelected }.id)
+
+        // 1. selectProfile rolls back to p1 when loadCoreConfig fails for p2
+        failPath = "/fake/p2.yaml"
+        coordinator.selectProfile("p2")
+        runCurrent()
+        assertEquals("p1", coordinator.profiles.value.first { it.isSelected }.id)
+        assertEquals("p1", storedProfiles.first { it.isSelected }.id)
+        failPath = null
+
+        // 2. Concurrent updateProfile calls on same id execute only once; deleteProfile is blocked while updating
+        coordinator.updateProfile("p2")
+        coordinator.updateProfile("p2")
+        runCurrent()
+        assertEquals(1, updateCalls)
+        assertTrue("p2" in coordinator.busyProfileIds.value)
+
+        coordinator.deleteProfile("p2")
+        runCurrent()
+        assertTrue(toasts.any { it.contains("配置正在更新中") })
+
+        // 3. Even if p2 is removed from store/list before update completes, it is not resurrected
+        storedProfiles.removeAll { it.id == "p2" }
+        // Simulate state already reflecting removal before update finishes
+        coordinator.editProfileInfo("p1", "FirstRenamed", p1.url)
+        runCurrent()
+        assertFalse(coordinator.profiles.value.any { it.id == "p2" })
+
+        updateGate.complete(Unit)
+        runCurrent()
+        assertFalse("Deleted profile p2 must not be resurrected", coordinator.profiles.value.any { it.id == "p2" })
+        assertFalse("p2" in coordinator.busyProfileIds.value)
     }
 }
