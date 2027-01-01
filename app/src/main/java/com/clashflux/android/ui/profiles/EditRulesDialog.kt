@@ -93,21 +93,48 @@ fun EditRulesDialog(
     onDismiss: () -> Unit,
     onSave: (List<ClashRule>) -> Unit,
 ) {
-    var rules by remember { mutableStateOf(initialRules) }
-    var selectedType by remember { mutableStateOf("DOMAIN-SUFFIX") }
-    var rulePayload by remember { mutableStateOf("") }
-    var payloadError by remember { mutableStateOf<String?>(null) }
-    var selectedPolicy by remember {
+    var localDraft by remember(initialRules, availablePolicies, initialSelectedPolicy) {
         mutableStateOf(
-            initialSelectedPolicy?.takeIf { availablePolicies.contains(it) }
-                ?: availablePolicies.firstOrNull()
-                ?: "DIRECT",
+            ProfileEditorDraft.RulesDraft.fromLoaded(
+                loadKey = "standalone-rules",
+                profileId = "",
+                initialRules = initialRules,
+                availablePolicies = availablePolicies,
+                initialSelectedPolicy = initialSelectedPolicy,
+            ),
         )
     }
-    var noResolve by remember { mutableStateOf(false) }
-    var filterText by remember { mutableStateOf("") }
-    var isAdvancedMode by remember { mutableStateOf(false) }
-    var rawTextRules by remember { mutableStateOf("") }
+
+    EditRulesDialogContent(
+        profileName = profileName,
+        draft = localDraft.copy(saveError = saveError),
+        onUpdateDraft = { transform -> localDraft = transform(localDraft) },
+        isSaving = isSaving,
+        onDismiss = onDismiss,
+        onSave = onSave,
+    )
+}
+
+@Composable
+internal fun EditRulesDialogContent(
+    profileName: String,
+    draft: ProfileEditorDraft.RulesDraft,
+    onUpdateDraft: ((ProfileEditorDraft.RulesDraft) -> ProfileEditorDraft.RulesDraft) -> Unit,
+    isSaving: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (List<ClashRule>) -> Unit,
+) {
+    val rules = draft.rules
+    val availablePolicies = draft.availablePolicies
+    val selectedType = draft.selectedType
+    val rulePayload = draft.rulePayload
+    val payloadError = draft.payloadError
+    val selectedPolicy = draft.selectedPolicy
+    val noResolve = draft.noResolve
+    val filterText = draft.filterText
+    val isAdvancedMode = draft.isAdvancedMode
+    val rawTextRules = draft.rawTextRules
+    val saveError = draft.saveError
     var isProcessingRules by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val isBusy = isSaving || isProcessingRules
@@ -169,11 +196,16 @@ fun EditRulesDialog(
                 val rulesSnapshot = rules
                 scope.launch {
                     try {
-                        rawTextRules =
+                        val formatted =
                             withContext(Dispatchers.Default) {
                                 formatRulesForAdvancedEditor(rulesSnapshot)
                             }
-                        isAdvancedMode = true
+                        onUpdateDraft {
+                            it.copy(
+                                rawTextRules = formatted,
+                                isAdvancedMode = true,
+                            )
+                        }
                     } finally {
                         isProcessingRules = false
                     }
@@ -182,12 +214,17 @@ fun EditRulesDialog(
                 val rawTextSnapshot = rawTextRules
                 scope.launch {
                     try {
-                        // Parse raw text back into rules list (including intentionally cleared list)
-                        rules =
+                        // 将高级文本反向解析为规则列表（允许用户主动清空全部规则）
+                        val parsed =
                             withContext(Dispatchers.Default) {
                                 parseAdvancedEditorRules(rawTextSnapshot)
                             }
-                        isAdvancedMode = false
+                        onUpdateDraft {
+                            it.copy(
+                                rules = parsed,
+                                isAdvancedMode = false,
+                            )
+                        }
                     } finally {
                         isProcessingRules = false
                     }
@@ -198,9 +235,8 @@ fun EditRulesDialog(
 
     val addRule: (Boolean) -> Unit = { prepend ->
         if (selectedType != "MATCH" && rulePayload.isBlank()) {
-            payloadError = "请输入规则内容"
+            onUpdateDraft { it.copy(payloadError = "请输入规则内容") }
         } else {
-            payloadError = null
             val newRule =
                 ClashRule(
                     type = selectedType,
@@ -209,8 +245,13 @@ fun EditRulesDialog(
                     noResolve = noResolve,
                     isCustom = true,
                 )
-            rules = insertRule(rules, newRule, prepend)
-            rulePayload = ""
+            onUpdateDraft { current ->
+                current.copy(
+                    rules = insertRule(current.rules, newRule, prepend),
+                    rulePayload = "",
+                    payloadError = null,
+                )
+            }
         }
     }
 
@@ -238,36 +279,54 @@ fun EditRulesDialog(
             if (isAdvancedMode) {
                 AdvancedRulesEditorSection(
                     rawTextRules = rawTextRules,
-                    onRawTextChange = { rawTextRules = it },
+                    onRawTextChange = { updated ->
+                        onUpdateDraft { it.copy(rawTextRules = updated) }
+                    },
                 )
             } else {
                 VisualRulesResponsiveLayout(
                     isWideScreen = isWideScreen,
                     isCompactHeightOrLargeFont = isCompactHeightOrLargeFont,
                     filterText = filterText,
-                    onFilterChanged = { filterText = it },
+                    onFilterChanged = { updated ->
+                        onUpdateDraft { it.copy(filterText = updated) }
+                    },
                     filteredRules = filteredRules,
                     onDeleteRule = { ruleToDelete ->
-                        rules = rules.filterNot { it.id == ruleToDelete.id }
+                        onUpdateDraft { current ->
+                            current.copy(rules = current.rules.filterNot { it.id == ruleToDelete.id })
+                        }
                     },
                     formSection = {
                         RuleFormSection(
                             selectedType = selectedType,
-                            onTypeSelected = {
-                                selectedType = it
-                                if (it == "MATCH") payloadError = null
+                            onTypeSelected = { nextType ->
+                                onUpdateDraft { current ->
+                                    current.copy(
+                                        selectedType = nextType,
+                                        payloadError = if (nextType == "MATCH") null else current.payloadError,
+                                    )
+                                }
                             },
                             rulePayload = rulePayload,
-                            onPayloadChanged = {
-                                rulePayload = it
-                                if (payloadError != null) payloadError = null
+                            onPayloadChanged = { nextPayload ->
+                                onUpdateDraft { current ->
+                                    current.copy(
+                                        rulePayload = nextPayload,
+                                        payloadError = null,
+                                    )
+                                }
                             },
                             payloadError = payloadError,
                             selectedPolicy = selectedPolicy,
-                            onPolicySelected = { selectedPolicy = it },
+                            onPolicySelected = { nextPolicy ->
+                                onUpdateDraft { it.copy(selectedPolicy = nextPolicy) }
+                            },
                             availablePolicies = availablePolicies,
                             noResolve = noResolve,
-                            onNoResolveChanged = { noResolve = it },
+                            onNoResolveChanged = { checked ->
+                                onUpdateDraft { it.copy(noResolve = checked) }
+                            },
                             onPrependRule = { addRule(true) },
                             onAppendRule = { addRule(false) },
                         )

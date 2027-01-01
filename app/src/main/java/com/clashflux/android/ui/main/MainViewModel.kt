@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.clashflux.android.core.ClashVpnService
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.data.SettingsRepository
+import com.clashflux.android.ui.profiles.ProfileEditorDraftStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -59,7 +60,11 @@ class MainViewModel private constructor(
     val speedHistory = ClashVpnService.speedHistory
     val appliedRouteSnapshot = ClashVpnService.appliedRouteSnapshot
 
+    // 跨配置变更存活的独立配置编辑草稿存储
+    val profileEditorDraftStore = ProfileEditorDraftStore()
+
     override fun onCleared() {
+        profileEditorDraftStore.clearAll()
         coordinatorScope.cancel()
         super.onCleared()
     }

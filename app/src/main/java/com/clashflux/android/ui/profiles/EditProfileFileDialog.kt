@@ -50,14 +50,54 @@ fun EditProfileFileDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var content by remember(initialContent) { mutableStateOf(initialContent) }
-    var dismissedSaveError by remember(initialContent, saveError) { mutableStateOf(false) }
-    val activeSaveError = saveError?.takeIf { !dismissedSaveError }
+    var localDraft by remember(initialContent) {
+        mutableStateOf(
+            ProfileEditorDraft.FileDraft(
+                loadKey = "standalone-file",
+                profileId = "",
+                initialContent = initialContent,
+                content = initialContent,
+                forceEditLargeFile = false,
+                saveError = saveError,
+            ),
+        )
+    }
+    var dismissedExternalError by remember(initialContent, saveError) { mutableStateOf(false) }
+    val effectiveSaveError = saveError?.takeIf { !dismissedExternalError }
+
+    EditProfileFileDialogContent(
+        profileName = profileName,
+        draft = localDraft.copy(saveError = effectiveSaveError),
+        onUpdateDraft = { transform ->
+            val updated = transform(localDraft)
+            if (updated.content != localDraft.content) {
+                dismissedExternalError = true
+            }
+            localDraft = updated
+        },
+        isSaving = isSaving,
+        onDismiss = onDismiss,
+        onSave = onSave,
+    )
+}
+
+@Composable
+internal fun EditProfileFileDialogContent(
+    profileName: String,
+    draft: ProfileEditorDraft.FileDraft,
+    onUpdateDraft: ((ProfileEditorDraft.FileDraft) -> ProfileEditorDraft.FileDraft) -> Unit,
+    isSaving: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val initialContent = draft.initialContent
+    val content = draft.content
+    val forceEditLargeFile = draft.forceEditLargeFile
+    val activeSaveError = draft.saveError
     val isLargeInitialContent =
         remember(initialContent) {
             initialContent.length > LARGE_FILE_PREVIEW_THRESHOLD_CHARS
         }
-    var forceEditLargeFile by remember(initialContent) { mutableStateOf(false) }
     val inReadOnlyPreview = isLargeInitialContent && !forceEditLargeFile
     val lineCountKey = if (inReadOnlyPreview) initialContent else content
     val initialLineCount =
@@ -123,7 +163,7 @@ fun EditProfileFileDialog(
             WarningBanner(
                 message = "配置超过 250KB，直接全文编辑容易卡顿，建议优先使用「编辑节点 / 编辑规则」。",
                 actionLabel = "仍要编辑",
-                onActionClick = { forceEditLargeFile = true },
+                onActionClick = { onUpdateDraft { it.copy(forceEditLargeFile = true) } },
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -151,12 +191,11 @@ fun EditProfileFileDialog(
                 }
             }
         } else {
-            // Text Editor
+            // 文本编辑区域
             ValidatedTextField(
                 value = content,
-                onValueChange = {
-                    content = it
-                    dismissedSaveError = true
+                onValueChange = { updated ->
+                    onUpdateDraft { it.copy(content = updated, saveError = null) }
                 },
                 label = "YAML 配置内容",
                 placeholder = "YAML 配置文件内容...",

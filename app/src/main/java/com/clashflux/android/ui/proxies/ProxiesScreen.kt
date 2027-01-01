@@ -31,6 +31,8 @@ import com.clashflux.android.model.ProxyNode
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.shouldStackResponsiveHeader
+import com.clashflux.android.ui.profiles.ProfileEditorDraftStore
+import com.clashflux.android.ui.profiles.rememberProfileEditorDraftStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -248,6 +250,7 @@ fun ProxiesScreen(
         emptyList<ClashRule>() to emptyList()
     },
     onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean = { _, _ -> false },
+    draftStore: ProfileEditorDraftStore = rememberProfileEditorDraftStore(),
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortByDelay by rememberSaveable { mutableStateOf(false) }
@@ -433,6 +436,7 @@ fun ProxiesScreen(
                 profileId = profileId,
                 currentProfileName = currentProfileName,
                 targetNode = targetNode,
+                draftStore = draftStore,
                 loadProfileRulesData = loadProfileRulesData,
                 onSaveProfileRules = onSaveProfileRules,
                 onDismiss = { ruleCreationTargetNode = null },

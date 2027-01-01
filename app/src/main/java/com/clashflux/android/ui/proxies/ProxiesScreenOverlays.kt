@@ -32,8 +32,10 @@ import com.clashflux.android.ui.components.ScrollableActionSheet
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.semanticHeading
-import com.clashflux.android.ui.profiles.EditRulesDialog
+import com.clashflux.android.ui.profiles.EditRulesDialogContent
 import com.clashflux.android.ui.profiles.ProfileAsyncEditorHost
+import com.clashflux.android.ui.profiles.ProfileEditorDraft
+import com.clashflux.android.ui.profiles.ProfileEditorDraftStore
 
 @Composable
 internal fun ProxiesScreenHeader(
@@ -178,26 +180,37 @@ internal fun ProxyQuickRulesHost(
     profileId: String,
     currentProfileName: String,
     targetNode: String,
+    draftStore: ProfileEditorDraftStore,
     loadProfileRulesData: suspend (profileId: String) -> Pair<List<ClashRule>, List<String>>,
     onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val loadKey = "quick-rule:$profileId:$targetNode"
     ProfileAsyncEditorHost(
-        loadKey = "quick-rule:$profileId:$targetNode",
+        loadKey = loadKey,
+        draftStore = draftStore,
+        draftClass = ProfileEditorDraft.RulesDraft::class.java,
         loadData = { loadProfileRulesData(profileId) },
+        createDraft = { (initialRules, policies) ->
+            ProfileEditorDraft.RulesDraft.fromLoaded(
+                loadKey = loadKey,
+                profileId = profileId,
+                initialRules = initialRules,
+                availablePolicies = policies,
+                initialSelectedPolicy = targetNode,
+            )
+        },
         onDismiss = onDismiss,
         onSave = { updatedRules -> onSaveProfileRules(profileId, updatedRules) },
         successMessage = "分流规则已创建并生效",
         failureMessage = "分流规则保存失败",
         loadingMessage = "正在解析分流规则...",
-    ) { (initialRules, policies), isSaving, saveError, handleDismiss, handleSave ->
-        EditRulesDialog(
+    ) { draft, onUpdateDraft, isSaving, _, handleDismiss, handleSave ->
+        EditRulesDialogContent(
             profileName = currentProfileName.ifBlank { "当前配置" },
-            initialRules = initialRules,
-            availablePolicies = policies,
-            initialSelectedPolicy = targetNode,
+            draft = draft,
+            onUpdateDraft = onUpdateDraft,
             isSaving = isSaving,
-            saveError = saveError,
             onDismiss = handleDismiss,
             onSave = handleSave,
         )
