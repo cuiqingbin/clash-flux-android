@@ -5,8 +5,10 @@ import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.ProfileStore
 import com.clashflux.android.data.VpnRouteSnapshot
+import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.Profile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -19,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -206,18 +209,149 @@ class ProfileCoordinatorTest {
             assertEquals(443, proxies[1]["port"])
         }
 
+    @Test
+    fun `loadSavedProfiles catches loadProfiles and loadCoreConfig exceptions shows toast and still checks auto update`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val toasts = mutableListOf<String>()
+            var autoUpdateChecked = 0
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+
+            // 1. loadProfiles 抛异常时安全降级并提示，仍触发自动更新检查
+            val failingStore =
+                TestProfileStore(initialProfiles = listOf(p1)).apply {
+                    loadProfilesOverride = { throw IllegalStateException("index read failed") }
+                }
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf("/fake/p1.yaml" to sampleYaml))
+            val coordinator1 =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = failingStore,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                    shouldAutoUpdateProfiles = {
+                        autoUpdateChecked++
+                        false
+                    },
+                )
+            coordinator1.loadSavedProfiles()
+            runCurrent()
+            assertEquals(1, autoUpdateChecked)
+            assertTrue(toasts.any { it.contains("index read failed") })
+
+            // 2. loadCoreConfig 抛异常时配置列表仍可用，不崩溃且提示失败
+            toasts.clear()
+            val okStore = TestProfileStore(initialProfiles = listOf(p1), initialYamls = mapOf("p1" to sampleYaml))
+            val coordinator2 =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = okStore,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                    onLoadCoreConfig = { throw IllegalStateException("core crash") },
+                    shouldAutoUpdateProfiles = {
+                        autoUpdateChecked++
+                        false
+                    },
+                )
+            coordinator2.loadSavedProfiles()
+            runCurrent()
+            assertEquals(1, coordinator2.profiles.value.size)
+            assertEquals(2, autoUpdateChecked)
+            assertTrue(toasts.any { it.contains("core crash") })
+        }
+
+    @Test
+    fun `updateAllRemoteProfiles isolates sibling exception with supervisorScope and clears busy state`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val toasts = mutableListOf<String>()
+            val p1 = Profile(id = "p1", name = "Sub1", url = "https://a.example.com/sub", filePath = "/fake/p1.yaml", isSelected = true)
+            val p2 = Profile(id = "p2", name = "Sub2", url = "https://b.example.com/sub", filePath = "/fake/p2.yaml", isSelected = false)
+            val store =
+                TestProfileStore(initialProfiles = listOf(p1, p2)).apply {
+                    updateProfileOverride = { id ->
+                        if (id == "p1") {
+                            throw IllegalStateException("network parser crash")
+                        } else {
+                            Result.success(listOf(p1, p2) to p2)
+                        }
+                    }
+                }
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf("/fake/p1.yaml" to sampleYaml))
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                )
+
+            coordinator.loadSavedProfiles()
+            runCurrent()
+            coordinator.updateAllRemoteProfiles()
+            runCurrent()
+
+            assertTrue("并发更新结束后 busyProfileIds 应清空", coordinator.busyProfileIds.value.isEmpty())
+            assertTrue("应报告部分成功与失败数量: $toasts", toasts.any { it.contains("成功 1") && it.contains("失败 1") })
+        }
+
+    @Test
+    fun `readProfileYamlResult failure shows toast without silent overwrite and cancellation propagates`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val toasts = mutableListOf<String>()
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                ).apply {
+                    readYamlResultOverride = { Result.failure(IOException("disk read error")) }
+                }
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, emptyMap())
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                )
+
+            assertEquals("", coordinator.loadProfileYaml("p1"))
+            assertFalse(coordinator.saveProfileRules("p1", listOf(ClashRule(type = "MATCH", payload = "", policy = "DIRECT"))))
+            assertFalse(coordinator.saveProfileProxies("p1", emptyList()))
+            assertEquals("读取失败时不得静默覆写原配置", 0, store.writeCalls)
+            assertEquals(3, toasts.size)
+            assertTrue(toasts.all { it.contains("disk read error") })
+
+            // CancellationException 透传且不弹出误报错误提示
+            toasts.clear()
+            store.readYamlResultOverride = { throw CancellationException("cancelled") }
+            val cancelled = runCatching { coordinator.loadProfileYaml("p1") }.exceptionOrNull()
+            assertTrue(cancelled is CancellationException)
+            assertTrue(toasts.isEmpty())
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         store: TestProfileStore,
         proxyGroups: ProxyGroupCoordinator,
+        toasts: MutableList<String> = mutableListOf(),
+        onLoadCoreConfig: suspend (String) -> Boolean = { true },
+        shouldAutoUpdateProfiles: suspend () -> Boolean = { false },
     ): ProfileCoordinator {
         val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
         val coreEnv =
             object : CoreControlEnvironment {
                 override suspend fun initCore() = Unit
 
-                override suspend fun loadCoreConfig(path: String): Boolean = true
+                override suspend fun loadCoreConfig(path: String): Boolean = onLoadCoreConfig(path)
 
                 override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = true
 
@@ -245,7 +379,9 @@ class ProfileCoordinatorTest {
                 override suspend fun showToast(
                     message: String,
                     long: Boolean,
-                ) = Unit
+                ) {
+                    toasts.add(message)
+                }
             }
         return ProfileCoordinator(
             scope = scope,
@@ -255,7 +391,7 @@ class ProfileCoordinatorTest {
             vpnEnv = vpnEnv,
             feedbackEnv = feedbackEnv,
             proxyGroupCoordinator = proxyGroups,
-            shouldAutoUpdateProfiles = { false },
+            shouldAutoUpdateProfiles = shouldAutoUpdateProfiles,
             onCloseAllConnections = {},
             fileExists = { true },
             nowMillis = { 0L },
@@ -335,9 +471,13 @@ class ProfileCoordinatorTest {
         private val yamls = initialYamls.toMutableMap()
         var addGate: CompletableDeferred<Unit>? = null
         var addCalls = 0
+        var writeCalls = 0
         var nextAddFailure: Throwable? = null
+        var loadProfilesOverride: (suspend () -> List<Profile>)? = null
+        var updateProfileOverride: (suspend (String) -> Result<Pair<List<Profile>, Profile>>)? = null
+        var readYamlResultOverride: (suspend (String) -> Result<String>)? = null
 
-        override suspend fun loadProfiles(): List<Profile> = list.toList()
+        override suspend fun loadProfiles(): List<Profile> = loadProfilesOverride?.invoke() ?: list.toList()
 
         override suspend fun selectProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> = Result.success(list.toList() to list.find { it.id == profileId })
 
@@ -364,7 +504,7 @@ class ProfileCoordinatorTest {
             yamlText: String,
         ): Result<Pair<List<Profile>, Profile>> = addProfile(nameInput, "")
 
-        override suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>> = Result.failure(UnsupportedOperationException())
+        override suspend fun updateProfile(profileId: String): Result<Pair<List<Profile>, Profile>> = updateProfileOverride?.invoke(profileId) ?: Result.failure(UnsupportedOperationException())
 
         override suspend fun editProfileInfo(
             profileId: String,
@@ -379,10 +519,15 @@ class ProfileCoordinatorTest {
 
         override suspend fun readProfileYaml(profileId: String): String = yamls[profileId].orEmpty()
 
+        override suspend fun readProfileYamlResult(profileId: String): Result<String> = readYamlResultOverride?.invoke(profileId) ?: Result.success(yamls[profileId].orEmpty())
+
         override suspend fun writeProfileYaml(
             profileId: String,
             content: String,
-        ): Result<Profile?> = Result.success(list.find { it.id == profileId })
+        ): Result<Profile?> {
+            writeCalls++
+            return Result.success(list.find { it.id == profileId })
+        }
 
         override suspend fun hasProfileBackup(profileId: String): Boolean = false
 

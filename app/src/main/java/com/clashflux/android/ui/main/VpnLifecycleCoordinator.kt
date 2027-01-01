@@ -1,5 +1,6 @@
 package com.clashflux.android.ui.main
 
+import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ConnectionStatus
 import kotlinx.coroutines.CoroutineDispatcher
@@ -44,11 +45,15 @@ internal class VpnLifecycleCoordinator(
 
     fun start() {
         scope.launch(ioDispatcher) {
-            vpnEnv.ensureTotalTrafficLoaded()
+            runSuspendCatching {
+                vpnEnv.ensureTotalTrafficLoaded()
+            }
         }
 
         scope.launch(ioDispatcher) {
-            coreEnv.initCore()
+            runSuspendCatching {
+                coreEnv.initCore()
+            }
         }
 
         scope.launch {
@@ -58,9 +63,12 @@ internal class VpnLifecycleCoordinator(
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob = null
                         onConnectedJob?.cancel()
+                        // 从受监督作用域启动并包裹 runSuspendCatching，避免回调异常取消状态收集循环
                         val nextJob =
-                            launch(ioDispatcher) {
-                                onConnected()
+                            scope.launch(ioDispatcher) {
+                                runSuspendCatching {
+                                    onConnected()
+                                }
                             }
                         onConnectedJob = nextJob
                         nextJob.invokeOnCompletion {
@@ -75,7 +83,9 @@ internal class VpnLifecycleCoordinator(
                         connectWatchdogJob = null
                         onConnectedJob?.cancel()
                         onConnectedJob = null
-                        onDisconnected()
+                        runSuspendCatching {
+                            onDisconnected()
+                        }
                     }
 
                     ConnectionStatus.Connecting -> {
@@ -83,11 +93,13 @@ internal class VpnLifecycleCoordinator(
                         onConnectedJob = null
                         connectWatchdogJob?.cancel()
                         connectWatchdogJob =
-                            launch {
-                                delay(connectTimeoutMs)
-                                if (vpnEnv.serviceState.value == ConnectionStatus.Connecting) {
-                                    vpnEnv.stopVpn()
-                                    feedbackEnv.showToast("连接超时，请检查配置或重试")
+                            scope.launch {
+                                runSuspendCatching {
+                                    delay(connectTimeoutMs)
+                                    if (vpnEnv.serviceState.value == ConnectionStatus.Connecting) {
+                                        vpnEnv.stopVpn()
+                                        feedbackEnv.showToast("连接超时，请检查配置或重试")
+                                    }
                                 }
                             }
                     }

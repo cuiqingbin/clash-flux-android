@@ -2,8 +2,10 @@ package com.clashflux.android.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -14,6 +16,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.model.ProxyMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -177,10 +180,16 @@ class SettingsRepository internal constructor(
         httpPort: Int,
         socksPort: Int,
     ) {
+        if (MihomoControllerClient.CONTROLLER_PORT in listOf(mixedPort, httpPort, socksPort)) {
+            throw IllegalArgumentException("代理端口不能与控制端口 (${MihomoControllerClient.CONTROLLER_PORT}) 冲突")
+        }
         val safeMixed = normalizePort(mixedPort, DEFAULT_MIXED_PORT)
         val safeHttp = normalizePort(httpPort, DEFAULT_HTTP_PORT)
         val safeSocks = normalizePort(socksPort, DEFAULT_SOCKS_PORT)
-        dataStore.edit { prefs ->
+        if (setOf(safeMixed, safeHttp, safeSocks).size != 3) {
+            throw IllegalArgumentException("混合端口、HTTP 端口与 SOCKS5 端口不能重复")
+        }
+        safeEdit("setProxyPorts") { prefs ->
             prefs[Keys.MIXED_PORT] = safeMixed
             prefs[Keys.HTTP_PORT] = safeHttp
             prefs[Keys.SOCKS_PORT] = safeSocks
@@ -188,13 +197,13 @@ class SettingsRepository internal constructor(
     }
 
     override suspend fun setPerAppPackages(packages: Set<String>) {
-        dataStore.edit { prefs ->
+        safeEdit("setPerAppPackages") { prefs ->
             prefs[Keys.PER_APP_PACKAGES] = packages
         }
     }
 
     override suspend fun togglePerAppPackage(packageName: String) {
-        dataStore.edit { prefs ->
+        safeEdit("togglePerAppPackage") { prefs ->
             val current = prefs[Keys.PER_APP_PACKAGES] ?: emptySet()
             prefs[Keys.PER_APP_PACKAGES] =
                 if (packageName in current) {
@@ -209,8 +218,21 @@ class SettingsRepository internal constructor(
         key: Preferences.Key<T>,
         value: T,
     ) {
-        dataStore.edit { prefs ->
+        safeEdit("updatePref(${key.name})") { prefs ->
             prefs[key] = value
+        }
+    }
+
+    private suspend fun safeEdit(
+        action: String,
+        transform: suspend (MutablePreferences) -> Unit,
+    ) {
+        try {
+            dataStore.edit(transform)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            runCatching { Log.e(TAG, "写入设置失败 ($action): ${e.message}", e) }
         }
     }
 
@@ -246,6 +268,7 @@ class SettingsRepository internal constructor(
     }
 
     companion object {
+        private const val TAG = "SettingsRepository"
         const val DEFAULT_HTTP_PORT = 7890
         const val DEFAULT_SOCKS_PORT = 7891
         const val DEFAULT_MIXED_PORT = 7892

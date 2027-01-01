@@ -13,6 +13,7 @@ import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.LogEntry
 import com.clashflux.android.model.ProxyMode
 import com.clashflux.android.model.TrafficStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -166,6 +167,68 @@ class MainCoordinatorCollaboratorsTest {
 
             coordinator.closeAllConnectionsAndClear()
             assertEquals(1, closedAllCalls)
+        }
+
+    @Test
+    fun `ConnectionsTelemetryCoordinator catches controller close failures and propagates cancellation`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+            var closeAllFailure: Throwable = IllegalStateException("controller unreachable")
+
+            val conn1 =
+                ConnectionItem(
+                    id = "c-1",
+                    metadata = ConnectionMetadata(host = "example.com", destinationPort = "443"),
+                    chains = listOf("Proxy"),
+                )
+            val conn2 =
+                ConnectionItem(
+                    id = "c-2",
+                    metadata = ConnectionMetadata(host = "api.example.com", destinationPort = "443"),
+                    chains = listOf("DIRECT"),
+                )
+
+            val connectionEnv =
+                object : ConnectionControlEnvironment {
+                    override suspend fun getLiveConnections(): List<ConnectionItem> = listOf(conn1, conn2)
+
+                    override suspend fun closeControllerConnection(id: String): Boolean = throw IllegalStateException("close single failed")
+
+                    override suspend fun closeAllControllerConnections(): Boolean = throw closeAllFailure
+                }
+
+            val coordinator =
+                ConnectionsTelemetryCoordinator(
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    serviceState = serviceState,
+                    connectionEnv = connectionEnv,
+                )
+
+            coordinator.start()
+            coordinator.setConnectionsMonitoringActive(true)
+            runCurrent()
+            assertEquals(listOf("c-1", "c-2"), coordinator.connections.value.map { it.id })
+
+            // 单条关闭抛异常时仍能安全结束并移除 UI 列表项
+            coordinator.closeConnection("c-1")
+            runCurrent()
+            assertEquals(listOf("c-2"), coordinator.connections.value.map { it.id })
+
+            // 全部关闭抛异常时安全完成并清空列表
+            coordinator.closeAllConnections()
+            runCurrent()
+            assertTrue(coordinator.connections.value.isEmpty())
+
+            // closeAllConnectionsAndClear 捕获非取消异常
+            coordinator.closeAllConnectionsAndClear()
+            assertTrue(coordinator.connections.value.isEmpty())
+
+            // closeAllConnectionsAndClear 遇 CancellationException 必须透传
+            closeAllFailure = CancellationException("cancelled")
+            val cancelled = runCatching { coordinator.closeAllConnectionsAndClear() }.exceptionOrNull()
+            assertTrue(cancelled is CancellationException)
         }
 
     @Test

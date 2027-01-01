@@ -734,10 +734,12 @@ class ProfileRepositoryBackupTest {
             val v2 = "mixed-port: 7893\nrules:\n  - MATCH,DIRECT\n"
             val (_, created) = repo.importLocalYamlProfile("ConcurrentWrite", v1).getOrThrow()
 
-            // 阶段二锁外期间并发调用 loadProfiles / selectProfile / hasProfileBackup 不应被阻塞，且并发删除后应清理临时文件并返回 null
+            // 阶段二全局锁外期间并发调用 loadProfiles / selectProfile / hasProfileBackup 不应被阻塞；
+            // 同配置并发 deleteProfile 由按配置互斥锁串行化，写入完成后立即执行删除且不残留孤立 YAML 或 .tmp 文件
             var concurrentLoadedSize = 0
             var concurrentSelectedId: String? = null
             var concurrentHasBackup = true
+            var deleteJob: kotlinx.coroutines.Deferred<Result<Pair<List<com.clashflux.android.model.Profile>, com.clashflux.android.model.Profile?>>>? = null
             val result =
                 repo.writeProfileYamlInternal(created.id, v2) {
                     concurrentLoadedSize = repo.loadProfiles().size
@@ -748,15 +750,21 @@ class ProfileRepositoryBackupTest {
                             .second
                             ?.id
                     concurrentHasBackup = repo.hasProfileBackup(created.id)
-                    repo.deleteProfile(created.id).getOrThrow()
+                    deleteJob =
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async {
+                            repo.deleteProfile(created.id)
+                        }
                 }
 
-            assertTrue("并发删除应正常返回 success(null) 而非抛错", result.isSuccess)
-            assertEquals(null, result.getOrNull())
+            assertTrue("写入应先完成再由按配置锁移交并发删除", result.isSuccess)
+            val deleteResult = requireNotNull(deleteJob).await()
+            assertTrue("并发删除应在写入释放按配置锁后成功完成", deleteResult.isSuccess)
             assertEquals(1, concurrentLoadedSize)
             assertEquals(created.id, concurrentSelectedId)
             assertFalse(concurrentHasBackup)
-            assertFalse("已删除的配置不得被重新写入孤立 YAML", File(created.filePath).exists())
+            assertFalse("已删除的配置不得残留孤立 YAML", File(created.filePath).exists())
+            assertFalse("已删除的配置不得残留 .bak 备份", File("${created.filePath}.bak").exists())
+            assertFalse("删除完成后不得残留 profileWriteMutexes 条目", repo.hasProfileWriteMutexForTesting(created.id))
             val leftoverTmps = File(dir, "profiles").listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
             assertTrue("并发删除后不得残留 .tmp 临时文件", leftoverTmps.isEmpty())
         }
