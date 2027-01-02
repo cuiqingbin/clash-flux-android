@@ -1,6 +1,7 @@
 package com.clashflux.android.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -30,9 +31,16 @@ fun AccessibleFilterChip(
     shape: Shape = RoundedCornerShape(8.dp),
     colors: SelectableChipColors =
         FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            selectedLabelColor = MaterialTheme.colorScheme.primary,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    border: BorderStroke? =
+        FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+            selectedBorderWidth = 1.dp,
         ),
 ) {
     val leadingIconContent: (@Composable () -> Unit)? =
@@ -71,5 +79,6 @@ fun AccessibleFilterChip(
         leadingIcon = leadingIconContent,
         shape = shape,
         colors = colors,
+        border = border,
     )
 }

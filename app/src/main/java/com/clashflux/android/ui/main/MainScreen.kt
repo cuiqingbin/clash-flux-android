@@ -568,6 +568,7 @@ private fun PerAppProxyRoute(
         isVpnRunning = status == ConnectionStatus.Connected,
         appliedPerAppMode = appliedRouteSnapshot?.perAppMode,
         appliedPerAppPackages = appliedRouteSnapshot?.perAppPackages,
+        appsCache = viewModel.perAppAppsCache,
         onModeChange = { viewModel.setPerAppMode(it) },
         onTogglePackage = { viewModel.togglePerAppPackage(it) },
         onSetPackages = { viewModel.setPerAppPackages(it) },

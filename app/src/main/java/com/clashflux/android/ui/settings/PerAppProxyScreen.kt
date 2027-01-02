@@ -41,10 +41,204 @@ import com.clashflux.android.ui.components.LiveStatusText
 import com.clashflux.android.ui.components.SearchField
 import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal const val PER_APP_FILTER_DEBOUNCE_MS = 150L
+internal const val PER_APP_LABEL_RESOLVE_CONCURRENCY = 4
+internal const val PER_APP_CACHE_TTL_MS = 60_000L
+
+data class PerAppAppsCacheSnapshot<T>(
+    val apps: List<AppInfo> = emptyList(),
+    val pendingSystemCandidates: List<T> = emptyList(),
+    val systemAppsLoaded: Boolean = false,
+    val loadedAtMs: Long = 0L,
+    val hasLoaded: Boolean = false,
+    val scanSucceeded: Boolean = false,
+)
+
+internal suspend fun <T> resolveInstalledAppsConcurrently(
+    candidates: List<T>,
+    packageNameOf: (T) -> String,
+    isSystemAppOf: (T) -> Boolean,
+    selfPackageName: String,
+    includeSystemApps: Boolean,
+    onlySystemApps: Boolean = false,
+    concurrency: Int = PER_APP_LABEL_RESOLVE_CONCURRENCY,
+    resolveLabel: suspend (T) -> String,
+): List<AppInfo> {
+    val filtered =
+        candidates.filter { candidate ->
+            val pkgName = packageNameOf(candidate)
+            if (pkgName == selfPackageName) return@filter false
+            val isSystem = isSystemAppOf(candidate)
+            when {
+                onlySystemApps -> isSystem
+                !includeSystemApps && isSystem -> false
+                else -> true
+            }
+        }
+    if (filtered.isEmpty()) return emptyList()
+
+    val semaphore = Semaphore(concurrency.coerceAtLeast(1))
+    val unsorted =
+        coroutineScope {
+            filtered
+                .map { candidate ->
+                    async {
+                        val name = semaphore.withPermit { resolveLabel(candidate) }
+                        AppInfo(
+                            packageName = packageNameOf(candidate),
+                            appName = name,
+                            isSystemApp = isSystemAppOf(candidate),
+                        )
+                    }
+                }.awaitAll()
+        }
+    return sortInstalledApps(unsorted)
+}
+
+class PerAppInstalledAppsCache<T>(
+    private val ttlMs: Long = PER_APP_CACHE_TTL_MS,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    @Volatile
+    private var cachedSnapshot: PerAppAppsCacheSnapshot<T>? = null
+    private val mutex = Mutex()
+
+    private fun isValid(snapshot: PerAppAppsCacheSnapshot<T>): Boolean {
+        if (!snapshot.hasLoaded || !snapshot.scanSucceeded) return false
+        val ageMs = nowMs() - snapshot.loadedAtMs
+        return ageMs in 0 until ttlMs
+    }
+
+    fun peekValidSnapshot(): PerAppAppsCacheSnapshot<T>? = cachedSnapshot?.takeIf(::isValid)
+
+    fun invalidate() {
+        cachedSnapshot = null
+    }
+
+    suspend fun loadInitial(
+        includeSystemApps: Boolean,
+        fetchCandidates: suspend () -> List<T>,
+        packageNameOf: (T) -> String,
+        isSystemAppOf: (T) -> Boolean,
+        selfPackageName: String,
+        resolveLabel: suspend (T) -> String,
+        concurrency: Int = PER_APP_LABEL_RESOLVE_CONCURRENCY,
+    ): PerAppAppsCacheSnapshot<T> =
+        mutex.withLock {
+            val current = cachedSnapshot?.takeIf(::isValid)
+            if (current != null) {
+                if (!includeSystemApps || current.systemAppsLoaded) {
+                    return@withLock current
+                }
+                if (current.pendingSystemCandidates.isEmpty()) {
+                    val updated = current.copy(systemAppsLoaded = true)
+                    cachedSnapshot = updated
+                    return@withLock updated
+                }
+                val resolvedSystem =
+                    runSuspendCatching {
+                        resolveInstalledAppsConcurrently(
+                            candidates = current.pendingSystemCandidates,
+                            packageNameOf = packageNameOf,
+                            isSystemAppOf = isSystemAppOf,
+                            selfPackageName = selfPackageName,
+                            includeSystemApps = true,
+                            onlySystemApps = true,
+                            concurrency = concurrency,
+                            resolveLabel = resolveLabel,
+                        )
+                    }.getOrNull() ?: return@withLock current
+
+                val merged = mergeInstalledApps(current.apps, resolvedSystem)
+                val updated =
+                    current.copy(
+                        apps = merged,
+                        pendingSystemCandidates = emptyList(),
+                        systemAppsLoaded = true,
+                    )
+                cachedSnapshot = updated
+                return@withLock updated
+            }
+
+            val fresh =
+                runSuspendCatching {
+                    val allCandidates = fetchCandidates()
+                    val toResolve = mutableListOf<T>()
+                    val pendingSystem = mutableListOf<T>()
+                    for (candidate in allCandidates) {
+                        val pkgName = packageNameOf(candidate)
+                        if (pkgName == selfPackageName) continue
+                        val isSystem = isSystemAppOf(candidate)
+                        if (includeSystemApps || !isSystem) {
+                            toResolve.add(candidate)
+                        } else {
+                            pendingSystem.add(candidate)
+                        }
+                    }
+                    val resolvedApps =
+                        resolveInstalledAppsConcurrently(
+                            candidates = toResolve,
+                            packageNameOf = packageNameOf,
+                            isSystemAppOf = isSystemAppOf,
+                            selfPackageName = selfPackageName,
+                            includeSystemApps = true,
+                            onlySystemApps = false,
+                            concurrency = concurrency,
+                            resolveLabel = resolveLabel,
+                        )
+                    PerAppAppsCacheSnapshot(
+                        apps = resolvedApps,
+                        pendingSystemCandidates = pendingSystem,
+                        systemAppsLoaded = includeSystemApps,
+                        loadedAtMs = nowMs(),
+                        hasLoaded = true,
+                        scanSucceeded = true,
+                    )
+                }.getOrElse {
+                    PerAppAppsCacheSnapshot(
+                        apps = emptyList(),
+                        pendingSystemCandidates = emptyList(),
+                        systemAppsLoaded = false,
+                        loadedAtMs = 0L,
+                        hasLoaded = true,
+                        scanSucceeded = false,
+                    )
+                }
+
+            if (fresh.scanSucceeded) {
+                cachedSnapshot = fresh
+            }
+            fresh
+        }
+
+    suspend fun loadSystemAppsIfNeeded(
+        fetchCandidates: suspend () -> List<T>,
+        packageNameOf: (T) -> String,
+        isSystemAppOf: (T) -> Boolean,
+        selfPackageName: String,
+        resolveLabel: suspend (T) -> String,
+        concurrency: Int = PER_APP_LABEL_RESOLVE_CONCURRENCY,
+    ): PerAppAppsCacheSnapshot<T> =
+        loadInitial(
+            includeSystemApps = true,
+            fetchCandidates = fetchCandidates,
+            packageNameOf = packageNameOf,
+            isSystemAppOf = isSystemAppOf,
+            selfPackageName = selfPackageName,
+            resolveLabel = resolveLabel,
+            concurrency = concurrency,
+        )
+}
 
 internal fun hasPendingPerAppVpnChanges(
     isVpnRunning: Boolean,
@@ -126,6 +320,7 @@ fun PerAppProxyScreen(
     isVpnRunning: Boolean = false,
     appliedPerAppMode: PerAppMode? = null,
     appliedPerAppPackages: Set<String>? = null,
+    appsCache: PerAppInstalledAppsCache<Pair<String, ApplicationInfo>>? = null,
 ) {
     val context = LocalContext.current
     var localAppliedMode by remember { mutableStateOf(appliedPerAppMode ?: settings.perAppMode) }
@@ -165,68 +360,66 @@ fun PerAppProxyScreen(
 
     BackHandler(onBack = handleBackNavigation)
 
+    val effectiveCache = appsCache ?: remember { PerAppInstalledAppsCache() }
+    val initialCachedSnapshot = remember(effectiveCache) { effectiveCache.peekValidSnapshot() }
     val iconCache = remember { LruCache<String, ImageBitmap>(120) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var systemAppsLoaded by remember { mutableStateOf(false) }
+    var apps by remember(effectiveCache) { mutableStateOf(initialCachedSnapshot?.apps.orEmpty()) }
+    var isLoading by remember(effectiveCache) {
+        mutableStateOf(
+            initialCachedSnapshot == null ||
+                (!settings.hideSystemApps && !initialCachedSnapshot.systemAppsLoaded),
+        )
+    }
+    var systemAppsLoaded by remember(effectiveCache) {
+        mutableStateOf(initialCachedSnapshot?.systemAppsLoaded ?: false)
+    }
     var isLoadingSystemApps by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        val includeSystemOnStart = !settings.hideSystemApps
-        val loaded =
-            loadInstalledAppsSafely {
-                withContext(Dispatchers.IO) {
-                    val pm = context.packageManager
-                    val selfPkg = context.packageName
-                    val installed =
-                        pm.getInstalledPackagesCompat().mapNotNull { pkg ->
-                            val ai = pkg.applicationInfo ?: return@mapNotNull null
-                            pkg.packageName to ai
-                        }
-                    buildInstalledApps(
-                        candidates = installed,
-                        packageNameOf = { it.first },
-                        isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                        selfPackageName = selfPkg,
-                        includeSystemApps = includeSystemOnStart,
-                        onlySystemApps = false,
-                        resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() },
-                    )
-                }
+    val fetchInstalledCandidates: suspend () -> List<Pair<String, ApplicationInfo>> = {
+        withContext(Dispatchers.IO) {
+            context.packageManager.getInstalledPackagesCompat().mapNotNull { pkg ->
+                val ai = pkg.applicationInfo ?: return@mapNotNull null
+                pkg.packageName to ai
             }
-        apps = loaded
-        systemAppsLoaded = includeSystemOnStart
+        }
+    }
+    val resolveAppLabel: suspend (Pair<String, ApplicationInfo>) -> String = { (_, ai) ->
+        withContext(Dispatchers.IO) {
+            context.packageManager.getApplicationLabel(ai).toString()
+        }
+    }
+
+    LaunchedEffect(effectiveCache) {
+        val includeSystemOnStart = !settings.hideSystemApps
+        val snapshot =
+            effectiveCache.loadInitial(
+                includeSystemApps = includeSystemOnStart,
+                fetchCandidates = fetchInstalledCandidates,
+                packageNameOf = { it.first },
+                isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                selfPackageName = context.packageName,
+                resolveLabel = resolveAppLabel,
+            )
+        apps = snapshot.apps
+        systemAppsLoaded = snapshot.systemAppsLoaded
         isLoading = false
     }
 
-    LaunchedEffect(settings.hideSystemApps, isLoading) {
+    LaunchedEffect(effectiveCache, settings.hideSystemApps, isLoading) {
         if (!isLoading && !settings.hideSystemApps && !systemAppsLoaded) {
             isLoadingSystemApps = true
             try {
-                val systemApps =
-                    loadInstalledAppsSafely {
-                        withContext(Dispatchers.IO) {
-                            val pm = context.packageManager
-                            val selfPkg = context.packageName
-                            val installed =
-                                pm.getInstalledPackagesCompat().mapNotNull { pkg ->
-                                    val ai = pkg.applicationInfo ?: return@mapNotNull null
-                                    pkg.packageName to ai
-                                }
-                            buildInstalledApps(
-                                candidates = installed,
-                                packageNameOf = { it.first },
-                                isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                                selfPackageName = selfPkg,
-                                includeSystemApps = true,
-                                onlySystemApps = true,
-                                resolveLabel = { (_, ai) -> pm.getApplicationLabel(ai).toString() },
-                            )
-                        }
-                    }
-                apps = mergeInstalledApps(apps, systemApps)
-                systemAppsLoaded = true
+                val snapshot =
+                    effectiveCache.loadSystemAppsIfNeeded(
+                        fetchCandidates = fetchInstalledCandidates,
+                        packageNameOf = { it.first },
+                        isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+                        selfPackageName = context.packageName,
+                        resolveLabel = resolveAppLabel,
+                    )
+                apps = snapshot.apps
+                systemAppsLoaded = snapshot.systemAppsLoaded
             } finally {
                 isLoadingSystemApps = false
             }

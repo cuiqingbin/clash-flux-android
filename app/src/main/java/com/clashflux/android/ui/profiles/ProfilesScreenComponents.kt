@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -113,10 +114,12 @@ internal fun ProfilesScreenHeader(
     hasRemoteProfiles: Boolean,
     isUpdateAllEnabled: Boolean,
     onUpdateAllProfiles: () -> Unit,
+    availableWidth: Dp? = null,
 ) {
     ResponsiveHeaderRow(
         modifier = Modifier.fillMaxWidth(),
         stackThreshold = 320.dp,
+        availableWidth = availableWidth,
         leading = {
             Column {
                 Text(

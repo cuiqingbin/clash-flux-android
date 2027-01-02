@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.theme.ClashFluxTheme
+import com.clashflux.android.ui.components.WarningBanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -136,8 +137,32 @@ internal fun EditRulesDialogContent(
     val rawTextRules = draft.rawTextRules
     val saveError = draft.saveError
     var isProcessingRules by remember { mutableStateOf(false) }
+    var isLargeAdvancedText by remember(draft.loadKey) {
+        mutableStateOf(isLargeTextForEditor(rawTextRules))
+    }
+    var forceEditLargeRules by remember(draft.loadKey) { mutableStateOf(false) }
+    val inAdvancedReadOnlyPreview = isAdvancedMode && isLargeAdvancedText && !forceEditLargeRules
     val scope = rememberCoroutineScope()
     val isBusy = isSaving || isProcessingRules
+
+    val advancedPreviewLines by produceState<List<String>>(
+        initialValue = emptyList(),
+        key1 = rawTextRules,
+        key2 = inAdvancedReadOnlyPreview,
+    ) {
+        value =
+            if (!inAdvancedReadOnlyPreview) {
+                emptyList()
+            } else {
+                withContext(Dispatchers.Default) {
+                    buildLargeTextPreviewLines(
+                        text = rawTextRules,
+                        maxLines = PREVIEW_MAX_LINES,
+                        truncationNotice = "...（规则文本过大，预览已截断至前 $PREVIEW_MAX_LINES 行）",
+                    )
+                }
+            }
+    }
 
     val density = LocalDensity.current
     val containerSize = LocalWindowInfo.current.containerSize
@@ -169,7 +194,7 @@ internal fun EditRulesDialogContent(
 
     val handleSaveDispatch: () -> Unit = {
         if (!isBusy) {
-            if (isAdvancedMode) {
+            if (isAdvancedMode && !inAdvancedReadOnlyPreview) {
                 val rawTextSnapshot = rawTextRules
                 isProcessingRules = true
                 scope.launch {
@@ -184,6 +209,7 @@ internal fun EditRulesDialogContent(
                     }
                 }
             } else {
+                // 普通模式或大文本只读预览模式下，直接保存当前规则列表，保留普通模式中的修改
                 onSave(rules)
             }
         }
@@ -191,8 +217,8 @@ internal fun EditRulesDialogContent(
 
     val handleToggleAdvancedMode: () -> Unit = {
         if (!isBusy) {
-            isProcessingRules = true
             if (!isAdvancedMode) {
+                isProcessingRules = true
                 val rulesSnapshot = rules
                 scope.launch {
                     try {
@@ -200,6 +226,8 @@ internal fun EditRulesDialogContent(
                             withContext(Dispatchers.Default) {
                                 formatRulesForAdvancedEditor(rulesSnapshot)
                             }
+                        isLargeAdvancedText = isLargeTextForEditor(formatted)
+                        forceEditLargeRules = false
                         onUpdateDraft {
                             it.copy(
                                 rawTextRules = formatted,
@@ -210,7 +238,15 @@ internal fun EditRulesDialogContent(
                         isProcessingRules = false
                     }
                 }
+            } else if (inAdvancedReadOnlyPreview) {
+                // 只读预览未修改文本，直接退出高级模式并跳过冗余反解析
+                isLargeAdvancedText = false
+                forceEditLargeRules = false
+                onUpdateDraft {
+                    it.copy(isAdvancedMode = false)
+                }
             } else {
+                isProcessingRules = true
                 val rawTextSnapshot = rawTextRules
                 scope.launch {
                     try {
@@ -219,6 +255,8 @@ internal fun EditRulesDialogContent(
                             withContext(Dispatchers.Default) {
                                 parseAdvancedEditorRules(rawTextSnapshot)
                             }
+                        isLargeAdvancedText = false
+                        forceEditLargeRules = false
                         onUpdateDraft {
                             it.copy(
                                 rules = parsed,
@@ -279,6 +317,9 @@ internal fun EditRulesDialogContent(
             if (isAdvancedMode) {
                 AdvancedRulesEditorSection(
                     rawTextRules = rawTextRules,
+                    inReadOnlyPreview = inAdvancedReadOnlyPreview,
+                    previewLines = advancedPreviewLines,
+                    onForceEdit = { forceEditLargeRules = true },
                     onRawTextChange = { updated ->
                         onUpdateDraft { it.copy(rawTextRules = updated) }
                     },
@@ -365,6 +406,9 @@ private fun AdvancedModeToggleButton(
 @Composable
 private fun AdvancedRulesEditorSection(
     rawTextRules: String,
+    inReadOnlyPreview: Boolean,
+    previewLines: List<String>,
+    onForceEdit: () -> Unit,
     onRawTextChange: (String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -374,22 +418,38 @@ private fun AdvancedRulesEditorSection(
             color = ClashFluxTheme.colors.mutedText,
             modifier = Modifier.padding(bottom = 8.dp),
         )
-        OutlinedTextField(
-            value = rawTextRules,
-            onValueChange = onRawTextChange,
-            label = { Text("高级规则文本") },
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            textStyle =
-                LocalTextStyle.current.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                ),
-            placeholder = { Text("DOMAIN-SUFFIX,google.com,DIRECT\nMATCH,🚀 节点选择") },
-        )
+        if (inReadOnlyPreview) {
+            WarningBanner(
+                message = "规则文本超过 250KB，直接全文编辑容易卡顿，建议返回「普通模式」编辑。",
+                actionLabel = "仍要编辑",
+                onActionClick = onForceEdit,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            LargeTextReadOnlyPreviewList(
+                previewLines = previewLines,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+            )
+        } else {
+            OutlinedTextField(
+                value = rawTextRules,
+                onValueChange = onRawTextChange,
+                label = { Text("高级规则文本") },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                textStyle =
+                    LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    ),
+                placeholder = { Text("DOMAIN-SUFFIX,google.com,DIRECT\nMATCH,🚀 节点选择") },
+            )
+        }
     }
 }
 

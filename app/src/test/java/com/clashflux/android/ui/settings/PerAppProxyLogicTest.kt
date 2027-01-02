@@ -3,12 +3,14 @@ package com.clashflux.android.ui.settings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class PerAppProxyLogicTest {
     private val sampleApps =
@@ -238,4 +240,211 @@ class PerAppProxyLogicTest {
         assertTrue(sorted.subList(0, firstSystemIdx).none { it.isSystemApp })
         assertTrue(sorted.subList(firstSystemIdx, sorted.size).all { it.isSystemApp })
     }
+
+    @Test
+    fun `PerAppInstalledAppsCache retains system candidates avoids duplicate IPC and honors TTL and invalidation`() =
+        runTest {
+            data class RawApp(
+                val pkg: String,
+                val label: String,
+                val isSystem: Boolean,
+            )
+
+            val allCandidates =
+                buildList {
+                    add(RawApp("com.clashflux.android", "ClashFlux", isSystem = false))
+                    repeat(100) { idx ->
+                        add(RawApp("com.user.app$idx", "User App $idx", isSystem = false))
+                    }
+                    repeat(300) { idx ->
+                        add(RawApp("com.sys.app$idx", "System App $idx", isSystem = true))
+                    }
+                }
+
+            var currentTimeMs = 1_000L
+            val fetchCalls = AtomicInteger(0)
+            val labelCalls = AtomicInteger(0)
+            val cache = PerAppInstalledAppsCache<RawApp>(ttlMs = 60_000L, nowMs = { currentTimeMs })
+
+            // 1. 首次在 hideSystemApps = true 下加载：仅触发 1 次包查询，仅解析 100 个用户应用，保留 300 个系统应用候选
+            val initial =
+                cache.loadInitial(
+                    includeSystemApps = false,
+                    fetchCandidates = {
+                        fetchCalls.incrementAndGet()
+                        allCandidates
+                    },
+                    packageNameOf = { it.pkg },
+                    isSystemAppOf = { it.isSystem },
+                    selfPackageName = "com.clashflux.android",
+                    resolveLabel = {
+                        labelCalls.incrementAndGet()
+                        it.label
+                    },
+                )
+            assertEquals(1, fetchCalls.get())
+            assertEquals(100, labelCalls.get())
+            assertEquals(100, initial.apps.size)
+            assertEquals(300, initial.pendingSystemCandidates.size)
+            assertFalse(initial.systemAppsLoaded)
+
+            // 2. 切换到 hideSystemApps = false：触发 0 次额外包列表查询，合并结果与全量 sortInstalledApps 一致
+            val withSystem =
+                cache.loadSystemAppsIfNeeded(
+                    fetchCandidates = {
+                        fetchCalls.incrementAndGet()
+                        allCandidates
+                    },
+                    packageNameOf = { it.pkg },
+                    isSystemAppOf = { it.isSystem },
+                    selfPackageName = "com.clashflux.android",
+                    resolveLabel = {
+                        labelCalls.incrementAndGet()
+                        it.label
+                    },
+                )
+            assertEquals(1, fetchCalls.get())
+            assertEquals(400, labelCalls.get())
+            assertTrue(withSystem.systemAppsLoaded)
+            assertTrue(withSystem.pendingSystemCandidates.isEmpty())
+            val expectedAll =
+                sortInstalledApps(
+                    allCandidates
+                        .filter { it.pkg != "com.clashflux.android" }
+                        .map { AppInfo(packageName = it.pkg, appName = it.label, isSystemApp = it.isSystem) },
+                )
+            assertEquals(expectedAll, withSystem.apps)
+
+            // 3. TTL 内退出重进页面：触发 0 次包列表查询与 0 次标签解析
+            currentTimeMs += 30_000L
+            val reentered =
+                cache.loadInitial(
+                    includeSystemApps = false,
+                    fetchCandidates = {
+                        fetchCalls.incrementAndGet()
+                        allCandidates
+                    },
+                    packageNameOf = { it.pkg },
+                    isSystemAppOf = { it.isSystem },
+                    selfPackageName = "com.clashflux.android",
+                    resolveLabel = {
+                        labelCalls.incrementAndGet()
+                        it.label
+                    },
+                )
+            assertEquals(1, fetchCalls.get())
+            assertEquals(400, labelCalls.get())
+            assertEquals(expectedAll, reentered.apps)
+
+            // 4. 超过 TTL 后重进页面：自动触发刷新
+            currentTimeMs += 30_001L
+            assertNull(cache.peekValidSnapshot())
+            cache.loadInitial(
+                includeSystemApps = false,
+                fetchCandidates = {
+                    fetchCalls.incrementAndGet()
+                    allCandidates
+                },
+                packageNameOf = { it.pkg },
+                isSystemAppOf = { it.isSystem },
+                selfPackageName = "com.clashflux.android",
+                resolveLabel = {
+                    labelCalls.incrementAndGet()
+                    it.label
+                },
+            )
+            assertEquals(2, fetchCalls.get())
+            assertEquals(500, labelCalls.get())
+
+            // 5. 显式 invalidate() 后可再次刷新
+            cache.invalidate()
+            assertNull(cache.peekValidSnapshot())
+            cache.loadInitial(
+                includeSystemApps = false,
+                fetchCandidates = {
+                    fetchCalls.incrementAndGet()
+                    allCandidates
+                },
+                packageNameOf = { it.pkg },
+                isSystemAppOf = { it.isSystem },
+                selfPackageName = "com.clashflux.android",
+                resolveLabel = {
+                    labelCalls.incrementAndGet()
+                    it.label
+                },
+            )
+            assertEquals(3, fetchCalls.get())
+        }
+
+    @Test
+    fun `resolveInstalledAppsConcurrently bounds concurrency propagates CancellationException and degrades safely`() =
+        runTest {
+            data class RawApp(
+                val pkg: String,
+                val label: String,
+                val isSystem: Boolean,
+            )
+
+            val candidates =
+                (1..20).map { idx ->
+                    RawApp("com.example.app$idx", "App $idx", isSystem = idx % 2 == 0)
+                }
+            val inFlight = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+
+            val resolved =
+                resolveInstalledAppsConcurrently(
+                    candidates = candidates,
+                    packageNameOf = { it.pkg },
+                    isSystemAppOf = { it.isSystem },
+                    selfPackageName = "com.clashflux.android",
+                    includeSystemApps = true,
+                    concurrency = 4,
+                    resolveLabel = { app ->
+                        val active = inFlight.incrementAndGet()
+                        maxConcurrent.accumulateAndGet(active, ::maxOf)
+                        try {
+                            delay(5)
+                            app.label
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    },
+                )
+            assertEquals(20, resolved.size)
+            assertTrue("Concurrency should not exceed 4, was ${maxConcurrent.get()}", maxConcurrent.get() <= 4)
+            assertTrue("Concurrency should utilize > 1 worker, was ${maxConcurrent.get()}", maxConcurrent.get() > 1)
+
+            // CancellationException 必须向上传播
+            var caughtCancel = false
+            try {
+                loadInstalledAppsSafely {
+                    resolveInstalledAppsConcurrently(
+                        candidates = candidates,
+                        packageNameOf = { it.pkg },
+                        isSystemAppOf = { it.isSystem },
+                        selfPackageName = "com.clashflux.android",
+                        includeSystemApps = true,
+                        resolveLabel = { throw CancellationException("label cancelled") },
+                    )
+                }
+            } catch (_: CancellationException) {
+                caughtCancel = true
+            }
+            assertTrue("CancellationException must propagate", caughtCancel)
+
+            // 其他运行时异常降级返回空列表
+            val fallback =
+                loadInstalledAppsSafely {
+                    resolveInstalledAppsConcurrently(
+                        candidates = candidates,
+                        packageNameOf = { it.pkg },
+                        isSystemAppOf = { it.isSystem },
+                        selfPackageName = "com.clashflux.android",
+                        includeSystemApps = true,
+                        resolveLabel = { throw SecurityException("pm error") },
+                    )
+                }
+            assertTrue(fallback.isEmpty())
+        }
 }

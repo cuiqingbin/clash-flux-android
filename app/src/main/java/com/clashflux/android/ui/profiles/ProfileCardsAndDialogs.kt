@@ -1,8 +1,10 @@
 package com.clashflux.android.ui.profiles
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +54,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -72,6 +75,7 @@ import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.accessibleCardClickAndLongPress
 import com.clashflux.android.ui.components.readClipboardText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,11 +84,30 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private const val PROFILE_CARDS_TAG = "ProfileCardsAndDialogs"
+
 private val PROFILE_UPDATED_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
 private val PROFILE_EXPIRE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+
+internal fun dispatchOpenDocumentLaunch(
+    launchOpenDocument: () -> Unit,
+    onLaunchFailed: (RuntimeException) -> Unit,
+): Boolean =
+    try {
+        launchOpenDocument()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ActivityNotFoundException) {
+        onLaunchFailed(e)
+        false
+    } catch (e: RuntimeException) {
+        onLaunchFailed(e)
+        false
+    }
 
 internal fun formatProfileUpdatedAt(
     epochMillis: Long,
@@ -104,6 +127,7 @@ internal fun ProfileCardItem(
     onUpdate: () -> Unit,
     onDelete: () -> Unit,
     onShowMenu: () -> Unit,
+    availableWidth: Dp? = null,
 ) {
     val extendedColors = ClashFluxTheme.colors
     val borderColor =
@@ -133,6 +157,7 @@ internal fun ProfileCardItem(
         ResponsiveHeaderRow(
             modifier = Modifier.fillMaxWidth(),
             stackThreshold = 340.dp,
+            availableWidth = availableWidth,
             leading = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -448,7 +473,15 @@ internal fun AddProfileDialog(
                     },
                     second = { buttonModifier ->
                         OutlinedButton(
-                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                            onClick = {
+                                dispatchOpenDocumentLaunch(
+                                    launchOpenDocument = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                    onLaunchFailed = { error ->
+                                        runCatching { Log.e(PROFILE_CARDS_TAG, "启动本地配置文件选择器失败", error) }
+                                        dialogError = DOCUMENT_PICKER_UNAVAILABLE_MESSAGE
+                                    },
+                                )
+                            },
                             enabled = !isBusy,
                             modifier = buttonModifier,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),

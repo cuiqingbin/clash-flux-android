@@ -1,10 +1,13 @@
 package com.clashflux.android.ui.profiles
 
+import android.content.ActivityNotFoundException
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
@@ -36,7 +40,44 @@ import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.Profile
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.LiveProgressIndicator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private const val PROFILES_SCREEN_TAG = "ProfilesScreen"
+internal const val DOCUMENT_PICKER_UNAVAILABLE_MESSAGE = "当前设备缺少可用的系统文件选择器"
+private val PROFILES_LIST_HORIZONTAL_PADDING = 32.dp
+private val PROFILE_CARD_INNER_HORIZONTAL_PADDING = 32.dp
+
+internal fun computeProfilesHeaderAvailableWidth(containerWidth: Dp): Dp = (containerWidth - PROFILES_LIST_HORIZONTAL_PADDING).coerceAtLeast(0.dp)
+
+internal fun computeProfileCardHeaderAvailableWidth(containerWidth: Dp): Dp = (containerWidth - PROFILES_LIST_HORIZONTAL_PADDING - PROFILE_CARD_INNER_HORIZONTAL_PADDING).coerceAtLeast(0.dp)
+
+internal fun dispatchExportProfileLaunch(
+    profileId: String,
+    suggestedFileName: String,
+    setPendingExportProfileId: (String?) -> Unit,
+    onBeforeLaunch: () -> Unit,
+    launchCreateDocument: (String) -> Unit,
+    onLaunchFailed: (RuntimeException) -> Unit,
+): Boolean {
+    setPendingExportProfileId(profileId)
+    onBeforeLaunch()
+    return try {
+        launchCreateDocument(suggestedFileName)
+        true
+    } catch (e: CancellationException) {
+        setPendingExportProfileId(null)
+        throw e
+    } catch (e: ActivityNotFoundException) {
+        setPendingExportProfileId(null)
+        onLaunchFailed(e)
+        false
+    } catch (e: RuntimeException) {
+        setPendingExportProfileId(null)
+        onLaunchFailed(e)
+        false
+    }
+}
 
 @Composable
 fun ProfilesScreen(
@@ -122,7 +163,10 @@ fun ProfilesScreen(
             }
         }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val headerAvailableWidth = computeProfilesHeaderAvailableWidth(maxWidth)
+        val cardHeaderAvailableWidth = computeProfileCardHeaderAvailableWidth(maxWidth)
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
@@ -133,6 +177,7 @@ fun ProfilesScreen(
                     hasRemoteProfiles = hasRemoteProfiles,
                     isUpdateAllEnabled = busyProfileIds.isEmpty(),
                     onUpdateAllProfiles = onUpdateAllProfiles,
+                    availableWidth = headerAvailableWidth,
                 )
             }
 
@@ -161,6 +206,7 @@ fun ProfilesScreen(
                         onUpdate = { onUpdateProfile(profile.id) },
                         onDelete = { activeDialog = ProfileDialogState.DeleteConfirm(profile.id) },
                         onShowMenu = { activeDialog = ProfileDialogState.ActionMenu(profile.id) },
+                        availableWidth = cardHeaderAvailableWidth,
                     )
                 }
             }
@@ -248,13 +294,28 @@ fun ProfilesScreen(
                         onOpenDialog = { nextDialog -> activeDialog = nextDialog },
                         onUpdateProfile = { onUpdateProfile(targetProfile.id) },
                         onExportProfile = { exportingProfile ->
-                            pendingExportProfileId = exportingProfile.id
                             val safeName =
                                 exportingProfile.name
                                     .replace(Regex("[\\\\/:*?\"<>|]"), "_")
                                     .ifBlank { "clash-profile" }
-                            activeDialog = null
-                            exportLauncher.launch("$safeName.yaml")
+                            dispatchExportProfileLaunch(
+                                profileId = exportingProfile.id,
+                                suggestedFileName = "$safeName.yaml",
+                                setPendingExportProfileId = { pendingExportProfileId = it },
+                                onBeforeLaunch = { activeDialog = null },
+                                launchCreateDocument = { fileName -> exportLauncher.launch(fileName) },
+                                onLaunchFailed = { error ->
+                                    runCatching { Log.e(PROFILES_SCREEN_TAG, "启动系统文档保存选择器失败", error) }
+                                    runCatching {
+                                        Toast
+                                            .makeText(
+                                                context,
+                                                DOCUMENT_PICKER_UNAVAILABLE_MESSAGE,
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                    }
+                                },
+                            )
                         },
                     )
                 }

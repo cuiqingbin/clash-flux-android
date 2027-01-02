@@ -2,6 +2,7 @@ package com.clashflux.android.ui.profiles
 
 import com.clashflux.android.model.ClashRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,5 +116,49 @@ class EditRulesHelperTest {
             }
         assertEquals(10_001, countLines(largeText))
         assertSame(largeText, sanitizeAdvancedEditorText(largeText))
+    }
+
+    @Test
+    fun isLargeTextForEditor_handlesExactThresholdBoundary() {
+        assertFalse(isLargeTextForEditor(""))
+        assertFalse(isLargeTextForEditor("a".repeat(LARGE_FILE_PREVIEW_THRESHOLD_CHARS)))
+        assertTrue(isLargeTextForEditor("a".repeat(LARGE_FILE_PREVIEW_THRESHOLD_CHARS + 1)))
+    }
+
+    @Test
+    fun buildLargeTextPreviewLines_handlesEmptyShortExactAndTruncatedLargeRules() {
+        val notice = "...（规则文本过大，预览已截断）"
+
+        assertTrue(buildLargeTextPreviewLines("", truncationNotice = notice).isEmpty())
+
+        val shortText = "DOMAIN,a.com,DIRECT\nDOMAIN,b.com,PROXY"
+        assertEquals(
+            listOf("DOMAIN,a.com,DIRECT", "DOMAIN,b.com,PROXY"),
+            buildLargeTextPreviewLines(shortText, maxLines = PREVIEW_MAX_LINES, truncationNotice = notice),
+        )
+
+        val exactMaxLines = (1..PREVIEW_MAX_LINES).joinToString("\n") { "DOMAIN,site$it.com,PROXY" }
+        val exactPreview = buildLargeTextPreviewLines(exactMaxLines, maxLines = PREVIEW_MAX_LINES, truncationNotice = notice)
+        assertEquals(PREVIEW_MAX_LINES, exactPreview.size)
+        assertEquals("DOMAIN,site$PREVIEW_MAX_LINES.com,PROXY", exactPreview.last())
+
+        val fiftyThousandRulesText =
+            buildString(1_800_000) {
+                repeat(50_000) { idx ->
+                    if (idx > 0) append('\n')
+                    append("DOMAIN-SUFFIX,rule").append(idx).append(".example.com,PROXY")
+                }
+            }
+        assertTrue(isLargeTextForEditor(fiftyThousandRulesText))
+        val truncatedPreview =
+            buildLargeTextPreviewLines(
+                text = fiftyThousandRulesText,
+                maxLines = PREVIEW_MAX_LINES,
+                truncationNotice = notice,
+            )
+        assertEquals(PREVIEW_MAX_LINES + 1, truncatedPreview.size)
+        assertEquals("DOMAIN-SUFFIX,rule0.example.com,PROXY", truncatedPreview.first())
+        assertEquals("DOMAIN-SUFFIX,rule${PREVIEW_MAX_LINES - 1}.example.com,PROXY", truncatedPreview[PREVIEW_MAX_LINES - 1])
+        assertEquals(notice, truncatedPreview.last())
     }
 }
