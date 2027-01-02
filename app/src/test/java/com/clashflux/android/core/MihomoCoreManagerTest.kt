@@ -21,7 +21,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -1144,5 +1146,300 @@ class MihomoCoreManagerTest {
             assertEquals("排空超时时 applySettingsUpdate 不得写入 override slot 1", 1, overrideWrites.get())
             assertEquals(0, patchCalls)
             assertNotNull(MihomoCoreManager.lastLoadError)
+        }
+
+    @Test
+    fun finalizeInFlightLoadLocked_detectsFailedDeferredEvenWhenCompletionCauseUnset() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("clash_home_race_cause_null")
+            val targetFile = File(homeDir, "config.yaml")
+            val backupFile = File(homeDir, "config.yaml.bak")
+            val previousYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+            targetFile.writeText(previousYaml)
+
+            val brokenProfile =
+                tempFolder.newFile("broken_race.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Broken
+                            type: ss
+                            server: 198.51.100.31
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+            val nextProfile =
+                tempFolder.newFile("next_race.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Next
+                            type: ss
+                            server: 198.51.100.32
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+
+            // 1. 直接验证 resolveDeferredCompletionError 在 completionCause 尚未写入时也能从已异常完成的 deferred 提取权威异常
+            val failedDeferred = CompletableDeferred<Unit>()
+            failedDeferred.completeExceptionally(IllegalStateException("native parse boom"))
+            val resolvedError = MihomoCoreManager.resolveDeferredCompletionError(failedDeferred)
+            assertTrue(resolvedError is IllegalStateException)
+            assertEquals("native parse boom", resolvedError?.message)
+            assertNull(MihomoCoreManager.resolveDeferredCompletionError(CompletableDeferred(Unit)))
+            assertNull(MihomoCoreManager.resolveDeferredCompletionError(CompletableDeferred()))
+
+            // 2. 模拟超时后在途原生加载异常完成，随后被新加载排空收尾：必须识别异常并顺利切换到 nextProfile
+            val inFlightDeferred = CompletableDeferred<Unit>()
+            val timedOut =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = brokenProfile,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = { inFlightDeferred },
+                    loadTimeoutMs = 30L,
+                    drainTimeoutMs = 200L,
+                )
+            assertFalse(timedOut)
+            assertTrue(backupFile.exists())
+
+            inFlightDeferred.completeExceptionally(IllegalStateException("native parse boom"))
+
+            val nextOk =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = nextProfile,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = { CompletableDeferred(Unit) },
+                    loadTimeoutMs = 1_000L,
+                    drainTimeoutMs = 200L,
+                )
+            assertTrue(nextOk)
+            assertTrue(targetFile.readText().contains("Node-Next"))
+            assertFalse(backupFile.exists())
+
+            // 3. 验证未放弃场景下异常完成的 deferred 收尾时必须恢复备份、记录错误且拒绝提交指纹
+            MihomoCoreManager.resetRuntimeStateForTesting()
+            targetFile.writeText(previousYaml)
+            val immediateFail = CompletableDeferred<Unit>()
+            immediateFail.completeExceptionally(IllegalStateException("immediate parse fail"))
+            val directDrainOk =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = brokenProfile,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = { immediateFail },
+                    loadTimeoutMs = 500L,
+                    drainTimeoutMs = 200L,
+                )
+            assertFalse("异常完成的 deferred 绝不可误判为成功", directDrainOk)
+            assertNull("异常完成不得提交配置指纹", MihomoCoreManager.getLastLoadedFingerprintForTesting())
+            assertEquals("异常完成必须回滚恢复旧 config.yaml", previousYaml, targetFile.readText())
+            assertFalse("回滚完成后应清理 .bak", backupFile.exists())
+            assertEquals("immediate parse fail", MihomoCoreManager.lastLoadError)
+        }
+
+    @Test
+    fun loadConfigInternal_timeoutAndCancelDoNotOverwriteAlreadyFinalizedState() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("clash_home_finalized_boundary")
+            val profile =
+                tempFolder.newFile("boundary.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Boundary
+                            type: ss
+                            server: 198.51.100.41
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+
+            // 1. 已完成的 deferred 配合 Unconfined cleanupDispatcher 与 0ms 超时边界：
+            // 后台收尾先提交指纹，超时分支看到 handle.finalized == true 必须返回 true 且保留指纹
+            val alreadyCompleted = CompletableDeferred(Unit)
+            val boundaryResult =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = profile,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = { alreadyCompleted },
+                    loadTimeoutMs = 0L,
+                    drainTimeoutMs = 200L,
+                    cleanupDispatcher = Dispatchers.Unconfined,
+                )
+            assertTrue("已在超时边界前完成收尾时应返回 true", boundaryResult)
+            val committedFingerprint = MihomoCoreManager.getLastLoadedFingerprintForTesting()
+            assertNotNull("已提交指纹不得被超时分支清空", committedFingerprint)
+            assertNull("已成功收尾不得被超时错误文案覆盖", MihomoCoreManager.lastLoadError)
+
+            // 2. 取消发生在收尾完成后：CancellationException 必须传播且不得清空已提交指纹
+            MihomoCoreManager.resetRuntimeStateForTesting()
+            val deferredForCancel = CompletableDeferred<Unit>()
+            val started = CompletableDeferred<Unit>()
+            val job =
+                launch(Dispatchers.Default) {
+                    MihomoCoreManager.loadConfigInternal(
+                        configFile = profile,
+                        homeDir = homeDir,
+                        settings = AppSettings(),
+                        writeOverride = { _, _ -> },
+                        startNativeLoad = {
+                            started.complete(Unit)
+                            deferredForCancel
+                        },
+                        loadTimeoutMs = 5_000L,
+                        drainTimeoutMs = 200L,
+                        cleanupDispatcher = Dispatchers.Unconfined,
+                    )
+                }
+            started.await()
+            // 先正常完成并立即经 Unconfined 完成收尾，再取消外层协程
+            deferredForCancel.complete(Unit)
+            job.cancel()
+            job.join()
+            assertNotNull("收尾完成后的取消不得清空已提交指纹", MihomoCoreManager.getLastLoadedFingerprintForTesting())
+        }
+
+    @Test
+    fun applySettingsUpdateInternal_invalidatesFingerprintOnIpv6ChangeAndUsesFallbackConfigPathOnce() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("apply_settings_ipv6_home")
+            val profileFile =
+                tempFolder.newFile("ipv6_profile.yaml").apply {
+                    writeText("proxies: []\nrules:\n  - MATCH,DIRECT\n")
+                }
+            val baseSettings = AppSettings(bypassLan = true, ipv6Enabled = false)
+            var nativeLoadCalls = 0
+            assertTrue(
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = profileFile,
+                    homeDir = homeDir,
+                    settings = baseSettings,
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = {
+                        nativeLoadCalls++
+                        CompletableDeferred(Unit)
+                    },
+                ),
+            )
+            assertEquals(1, nativeLoadCalls)
+            assertFalse(MihomoCoreManager.getLastLoadedFingerprintForTesting()!!.ipv6Enabled)
+
+            // ipv6Enabled 变更时热更新返回 true，但必须主动置空指纹以便重连 VPN 触发原生重载
+            val ipv6Settings = baseSettings.copy(ipv6Enabled = true)
+            assertTrue(
+                MihomoCoreManager.applySettingsUpdateInternal(
+                    settings = ipv6Settings,
+                    ensureCoreInitialized = { true },
+                    writeOverride = { _, _ -> },
+                    patchController = { true },
+                    reloadFallbackConfig = { true },
+                ),
+            )
+            assertNull("ipv6Enabled 变更后必须失效 lastLoadedFingerprint", MihomoCoreManager.getLastLoadedFingerprintForTesting())
+
+            // 随后以 forceReload = false 模拟重连 VPN，必须触发 startNativeLoad
+            assertTrue(
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = profileFile,
+                    homeDir = homeDir,
+                    settings = ipv6Settings,
+                    forceReload = false,
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = {
+                        nativeLoadCalls++
+                        CompletableDeferred(Unit)
+                    },
+                ),
+            )
+            assertEquals("重连 VPN 时必须重新触发原生加载以生效 dns.ipv6", 2, nativeLoadCalls)
+            assertTrue(MihomoCoreManager.getLastLoadedFingerprintForTesting()!!.ipv6Enabled)
+
+            // 当 lastLoadedConfigPath 为空但传入 fallbackConfigPath 时，热更新失败应回退重载一次
+            MihomoCoreManager.resetRuntimeStateForTesting()
+            val fallbackPaths = mutableListOf<String>()
+            val fallbackOk =
+                MihomoCoreManager.applySettingsUpdateInternal(
+                    settings = ipv6Settings,
+                    ensureCoreInitialized = { true },
+                    writeOverride = { _, _ -> },
+                    patchController = { false },
+                    reloadFallbackConfig = { path ->
+                        fallbackPaths.add(path)
+                        true
+                    },
+                    fallbackConfigPath = profileFile.path,
+                )
+            assertTrue(fallbackOk)
+            assertEquals(listOf(profileFile.path), fallbackPaths)
+        }
+
+    @Test
+    fun initCoreInternal_geoAssetsSyncDoesNotBlockCoreMutex() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("geo_non_blocking_home")
+            val geoStarted = CountDownLatch(1)
+            val releaseGeo = CountDownLatch(1)
+
+            val initJob =
+                async(Dispatchers.IO) {
+                    MihomoCoreManager.initCoreInternal(
+                        homeDir = homeDir,
+                        assetVersion = "v-non-block",
+                        openAsset = { name ->
+                            geoStarted.countDown()
+                            assertTrue(releaseGeo.await(5, TimeUnit.SECONDS))
+                            "data-$name".byteInputStream()
+                        },
+                        nativeInit = {},
+                    )
+                }
+
+            assertTrue("initCoreInternal 应进入 Geo 资源同步阶段", geoStarted.await(5, TimeUnit.SECONDS))
+
+            // 在 Geo 资源同步持 geoAssetsMutex 期间，竞争 coreMutex 的 applySettingsUpdateInternal 不得被阻塞
+            val overrideWritten = CompletableDeferred<Boolean>()
+            val settingsJob =
+                launch(Dispatchers.IO) {
+                    val ok =
+                        MihomoCoreManager.applySettingsUpdateInternal(
+                            settings = AppSettings(allowLan = true),
+                            ensureCoreInitialized = { true },
+                            writeOverride = { _, _ -> },
+                            patchController = { true },
+                            reloadFallbackConfig = { true },
+                        )
+                    overrideWritten.complete(ok)
+                }
+
+            val settingsOk =
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    overrideWritten.await()
+                }
+            assertEquals("Geo 同步期间 coreMutex 不应被阻塞", true, settingsOk)
+            settingsJob.join()
+
+            releaseGeo.countDown()
+            assertTrue(initJob.await())
         }
 }

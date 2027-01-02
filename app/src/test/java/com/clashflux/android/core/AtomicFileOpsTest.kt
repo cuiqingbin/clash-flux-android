@@ -171,4 +171,51 @@ class AtomicFileOpsTest {
         RuntimeConfigBackupManager.restorePreviousConfig(File(dir, "other2.yaml"), ignoredBackup, hasBackup = false)
         assertFalse("hasBackup=false 时应清理无效 .bak", ignoredBackup.exists())
     }
+
+    @Test
+    fun copyStreamAtomic_uses64KiBDefaultBufferAndRejectsNonPositiveBufferSize() {
+        assertEquals(64 * 1024, AtomicFileOps.DEFAULT_COPY_BUFFER_SIZE)
+
+        val dir = tempFolder.newFolder("atomic_buffer_64k")
+        val target = File(dir, "large.bin")
+        val payload = ByteArray(256 * 1024) { idx -> (idx % 251).toByte() }
+
+        var maxChunkRequested = 0
+        var readCalls = 0
+        val countingInput =
+            object : InputStream() {
+                private val delegate = ByteArrayInputStream(payload)
+
+                override fun read(): Int = delegate.read()
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    readCalls++
+                    if (len > maxChunkRequested) maxChunkRequested = len
+                    return delegate.read(b, off, len)
+                }
+            }
+
+        assertTrue(AtomicFileOps.copyStreamAtomic(countingInput, target, requireNonEmpty = true))
+        assertEquals(AtomicFileOps.DEFAULT_COPY_BUFFER_SIZE, maxChunkRequested)
+        assertTrue("使用 64 KiB 缓冲拷贝 256 KiB 数据不应超过 6 次读取调用，实际=$readCalls", readCalls <= 6)
+        assertTrue(payload.contentEquals(target.readBytes()))
+
+        // 非正缓冲区大小必须抛出 IllegalArgumentException
+        for (invalidSize in listOf(0, -1, -4096)) {
+            try {
+                AtomicFileOps.copyStreamAtomic(
+                    input = ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+                    target = File(dir, "invalid_$invalidSize.bin"),
+                    bufferSize = invalidSize,
+                )
+                fail("bufferSize=$invalidSize 预期应抛出 IllegalArgumentException")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
 }

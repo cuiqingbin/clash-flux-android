@@ -1,14 +1,21 @@
 package com.clashflux.android.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [GeoAssetInstaller] 独立纯 JVM 单元测试。
@@ -161,4 +168,91 @@ class GeoAssetInstallerTest {
             }
         assertFalse(result)
     }
+
+    @Test
+    fun syncGeoAssetsParallel_copiesConcurrentlyAndHitsFastPathOnSameVersion() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("parallel-geo-home")
+            val legacyLowercase = File(homeDir, GeoAssetInstaller.GEOSITE_ASSET_NAME).apply { writeText("old-lower") }
+            val barrier = CountDownLatch(2)
+            val openCalls = AtomicInteger(0)
+
+            val ok =
+                GeoAssetInstaller.syncGeoAssetsParallel(
+                    homeDir = homeDir,
+                    assetVersion = "v1",
+                    openAsset = { name ->
+                        openCalls.incrementAndGet()
+                        barrier.countDown()
+                        assertTrue("两个 Geo 资源应并发打开拷贝", barrier.await(5, TimeUnit.SECONDS))
+                        ByteArrayInputStream("$name-parallel-v1".toByteArray())
+                    },
+                    ioDispatcher = Dispatchers.IO,
+                )
+
+            assertTrue(ok)
+            assertEquals(2, openCalls.get())
+            assertEquals("geoip.metadb-parallel-v1", File(homeDir, GeoAssetInstaller.GEOIP_ASSET_NAME).readText())
+            assertEquals("geosite.dat-parallel-v1", File(homeDir, GeoAssetInstaller.GEOSITE_TARGET_NAME).readText())
+            assertEquals("v1", File(homeDir, GeoAssetInstaller.GEO_ASSETS_VERSION_FILE).readText())
+            assertFalse(legacyLowercase.exists())
+
+            // 同版本再次调用走零拷贝快速路径
+            val fastPathOk =
+                GeoAssetInstaller.syncGeoAssetsParallel(
+                    homeDir = homeDir,
+                    assetVersion = "v1",
+                    openAsset = {
+                        openCalls.incrementAndGet()
+                        ByteArrayInputStream("unexpected".toByteArray())
+                    },
+                    ioDispatcher = Dispatchers.IO,
+                )
+            assertTrue(fastPathOk)
+            assertEquals(2, openCalls.get())
+        }
+
+    @Test
+    fun syncGeoAssetsParallel_handlesPartialFailureAndPropagatesCancellation() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("parallel-geo-partial-fail")
+            val versionFile = File(homeDir, GeoAssetInstaller.GEO_ASSETS_VERSION_FILE)
+
+            val partialResult =
+                GeoAssetInstaller.syncGeoAssetsParallel(
+                    homeDir = homeDir,
+                    assetVersion = "v1",
+                    openAsset = { name ->
+                        if (name == GeoAssetInstaller.GEOIP_ASSET_NAME) {
+                            ByteArrayInputStream("geoip-ok".toByteArray())
+                        } else {
+                            throw IOException("simulated parallel geosite error")
+                        }
+                    },
+                    ioDispatcher = Dispatchers.IO,
+                )
+            assertFalse(partialResult)
+            assertFalse("单侧拷贝失败不得写入版本文件", versionFile.exists())
+            val leftoverTmp = homeDir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+            assertEquals(emptyList<File>(), leftoverTmp)
+
+            // CancellationException 必须向上透传，不能被 copyAssetIfNeeded 吞掉
+            val cancelDir = tempFolder.newFolder("parallel-geo-cancel")
+            try {
+                GeoAssetInstaller.syncGeoAssetsParallel(
+                    homeDir = cancelDir,
+                    assetVersion = "v1",
+                    openAsset = { name ->
+                        if (name == GeoAssetInstaller.GEOIP_ASSET_NAME) {
+                            throw CancellationException("geo copy cancelled")
+                        }
+                        ByteArrayInputStream("geosite-ok".toByteArray())
+                    },
+                    ioDispatcher = Dispatchers.IO,
+                )
+                fail("预期应向上透传 CancellationException")
+            } catch (expected: CancellationException) {
+                assertEquals("geo copy cancelled", expected.message)
+            }
+        }
 }

@@ -2,12 +2,20 @@ package com.clashflux.android.core
 
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,4 +66,46 @@ class MihomoControllerClientConfigTest {
                 ).jsonObject
         assertEquals(MihomoControllerClient.CONTROLLER_HOST, localOnlyRoot["bind-address"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun patchConfigInternal_syncsBindAddressWithAllowLanAndOmitsWhenAllowLanNull() =
+        runBlocking {
+            val capturedPayloads = mutableListOf<String>()
+            val client =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        val buffer = Buffer()
+                        request.body?.writeTo(buffer)
+                        capturedPayloads.add(buffer.readUtf8())
+                        Response
+                            .Builder()
+                            .request(request)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(204)
+                            .message("No Content")
+                            .body("".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }.build()
+
+            assertTrue(MihomoControllerClient.patchConfigInternal(allowLan = true, httpClient = client))
+            assertTrue(MihomoControllerClient.patchConfigInternal(allowLan = false, httpClient = client))
+            assertTrue(MihomoControllerClient.patchConfigInternal(mode = ProxyMode.Global, allowLan = null, httpClient = client))
+
+            assertEquals(3, capturedPayloads.size)
+
+            val lanEnabled = Json.parseToJsonElement(capturedPayloads[0]).jsonObject
+            assertEquals(true, lanEnabled["allow-lan"]!!.jsonPrimitive.boolean)
+            assertEquals("*", lanEnabled["bind-address"]!!.jsonPrimitive.content)
+
+            val lanDisabled = Json.parseToJsonElement(capturedPayloads[1]).jsonObject
+            assertEquals(false, lanDisabled["allow-lan"]!!.jsonPrimitive.boolean)
+            assertEquals(MihomoControllerClient.CONTROLLER_HOST, lanDisabled["bind-address"]!!.jsonPrimitive.content)
+
+            val lanOmitted = Json.parseToJsonElement(capturedPayloads[2]).jsonObject
+            assertEquals(ProxyMode.Global.coreValue, lanOmitted["mode"]!!.jsonPrimitive.content)
+            assertFalse("allowLan 为 null 时不应包含 allow-lan", lanOmitted.containsKey("allow-lan"))
+            assertFalse("allowLan 为 null 时不应包含 bind-address", lanOmitted.containsKey("bind-address"))
+        }
 }

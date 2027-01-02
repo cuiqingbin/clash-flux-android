@@ -203,6 +203,16 @@ internal class AndroidMainRuntimeEnvironment(
 
     override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = MihomoCoreManager.applySettingsUpdate(appContext, settings)
 
+    override suspend fun applySettingsUpdate(
+        settings: AppSettings,
+        fallbackConfigPath: String?,
+    ): Boolean =
+        MihomoCoreManager.applySettingsUpdate(
+            context = appContext,
+            settings = settings,
+            fallbackConfigPath = fallbackConfigPath,
+        )
+
     override suspend fun updateGeoDatabase() = MihomoCoreManager.updateGeoDatabase()
 
     override fun getSelectorChoice(groupName: String): String? = selectorPrefs.getString(groupName, null)

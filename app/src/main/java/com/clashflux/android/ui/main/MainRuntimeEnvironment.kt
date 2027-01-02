@@ -49,6 +49,25 @@ interface CoreControlEnvironment {
 
     suspend fun applySettingsUpdate(settings: AppSettings): Boolean
 
+    /**
+     * 应用运行时设置并在热更新失败时至多执行一次配置回退重载。
+     *
+     * 默认实现兼容仅覆写单参 [applySettingsUpdate] 的环境实现：当热更新失败且存在有效
+     * [fallbackConfigPath] 时回退调用一次 [loadCoreConfig]；由内核层统一负责回退重载的实现
+     * 可直接覆写本方法以避免双重重载。
+     */
+    suspend fun applySettingsUpdate(
+        settings: AppSettings,
+        fallbackConfigPath: String?,
+    ): Boolean {
+        if (applySettingsUpdate(settings)) return true
+        return if (!fallbackConfigPath.isNullOrBlank()) {
+            loadCoreConfig(fallbackConfigPath)
+        } else {
+            false
+        }
+    }
+
     suspend fun updateGeoDatabase(): Boolean
 }
 
