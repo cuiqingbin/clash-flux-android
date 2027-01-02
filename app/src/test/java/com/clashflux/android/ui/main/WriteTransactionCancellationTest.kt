@@ -65,6 +65,7 @@ class WriteTransactionCancellationTest {
         var writeCount = 0
         var addProfileHandler: (suspend (String, String) -> Result<Pair<List<Profile>, Profile>>)? = null
         var importLocalHandler: (suspend (String, String) -> Result<Pair<List<Profile>, Profile>>)? = null
+        var updateProfileHandler: (suspend (String) -> Result<Pair<List<Profile>, Profile>>)? = null
 
         override suspend fun loadProfiles(): List<Profile> = profiles.toList()
 
@@ -117,7 +118,9 @@ class WriteTransactionCancellationTest {
             return Result.success(updated to created)
         }
 
-        override suspend fun updateProfile(profileId: String) = Result.failure<Pair<List<Profile>, Profile>>(UnsupportedOperationException())
+        override suspend fun updateProfile(profileId: String) =
+            updateProfileHandler?.invoke(profileId)
+                ?: Result.failure<Pair<List<Profile>, Profile>>(UnsupportedOperationException())
 
         override suspend fun editProfileInfo(
             profileId: String,
@@ -500,6 +503,160 @@ class WriteTransactionCancellationTest {
             assertEquals(1, store.writeCount)
             assertEquals(listOf("p1"), store.restoredIds)
             assertEquals("Core must be reloaded with restored backup", 2, loadAttempt)
+        }
+
+    @Test
+    fun `ProfileCoordinator import rollback runs under NonCancellable when loadCoreConfig throws CancellationException`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val coordinatorScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val p1 = Profile(id = "p1", name = "First", url = "", filePath = "/fake/p1.yaml", isSelected = false)
+            val p2 = Profile(id = "p2", name = "Second", url = "", filePath = "/fake/p2.yaml", isSelected = true)
+            val store = FakeProfileStore(listOf(p1, p2), mutableMapOf("p1" to validYaml, "p2" to validYaml))
+            val toasts = mutableListOf<String>()
+
+            val coordinator =
+                createProfileCoordinator(
+                    coordinatorScope = coordinatorScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    loadCoreHandler = { path ->
+                        if (path == "/fake/new-remote.yaml") {
+                            coordinatorScope.cancel()
+                            throw CancellationException("native load cancelled")
+                        } else {
+                            true
+                        }
+                    },
+                    toasts = toasts,
+                )
+            coordinator.loadSavedProfiles()
+            runCurrent()
+
+            var observedCancellation: Throwable? = null
+            val job =
+                launch {
+                    try {
+                        coordinator.addProfile("CancelledRemote", "https://example.com/cancelled")
+                    } catch (e: CancellationException) {
+                        observedCancellation = e
+                        throw e
+                    }
+                }
+            runCurrent()
+            job.join()
+
+            assertTrue("CancellationException 必须向上传播", observedCancellation is CancellationException)
+            assertTrue("临时导入配置必须被删除", store.deletedIds.contains("new-remote"))
+            assertTrue("原选中配置 p2 必须被恢复", store.selectedIds.contains("p2"))
+            assertEquals(
+                "p2",
+                coordinator.profiles.value
+                    .first { it.isSelected }
+                    .id,
+            )
+            assertFalse("导入忙碌标志必须归位", coordinator.isAddingProfile.value)
+        }
+
+    @Test
+    fun `ProfileCoordinator persistAndApplyProfileYaml rollback runs under NonCancellable when loadCoreConfig throws CancellationException`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val coordinatorScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val p1 = Profile(id = "p1", name = "Active", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val store = FakeProfileStore(listOf(p1), mutableMapOf("p1" to validYaml))
+            val toasts = mutableListOf<String>()
+            var loadAttempt = 0
+
+            val coordinator =
+                createProfileCoordinator(
+                    coordinatorScope = coordinatorScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    loadCoreHandler = {
+                        loadAttempt++
+                        if (loadAttempt == 1) {
+                            coordinatorScope.cancel()
+                            throw CancellationException("native load cancelled")
+                        } else {
+                            true
+                        }
+                    },
+                    toasts = toasts,
+                )
+
+            var observedCancellation: Throwable? = null
+            val job =
+                launch {
+                    try {
+                        coordinator.saveProfileYaml("p1", validYaml)
+                    } catch (e: CancellationException) {
+                        observedCancellation = e
+                        throw e
+                    }
+                }
+            runCurrent()
+            job.join()
+
+            assertTrue("CancellationException 必须向上传播", observedCancellation is CancellationException)
+            assertEquals(1, store.writeCount)
+            assertEquals(listOf("p1"), store.restoredIds)
+            assertEquals("回滚后必须重新加载备份配置", 2, loadAttempt)
+        }
+
+    @Test
+    fun `ProfileCoordinator active updateProfile rollback runs under NonCancellable when loadCoreConfig throws CancellationException`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val coordinatorScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val p1 = Profile(id = "p1", name = "ActiveSub", url = "https://example.com/sub", filePath = "/fake/p1.yaml", updatedAt = 1L, isSelected = true)
+            val updatedP1 = p1.copy(updatedAt = 2L)
+            val store =
+                FakeProfileStore(listOf(p1), mutableMapOf("p1" to validYaml)).apply {
+                    updateProfileHandler = {
+                        profiles[0] = updatedP1
+                        Result.success(profiles.toList() to updatedP1)
+                    }
+                }
+            val toasts = mutableListOf<String>()
+            var loadAttempt = 0
+
+            val coordinator =
+                createProfileCoordinator(
+                    coordinatorScope = coordinatorScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    loadCoreHandler = {
+                        loadAttempt++
+                        when (loadAttempt) {
+                            // 第 1 次为 loadSavedProfiles
+                            1 -> {
+                                true
+                            }
+
+                            // 第 2 次为更新后加载，模拟真实取消异常
+                            2 -> {
+                                coordinatorScope.cancel()
+                                throw CancellationException("native update load cancelled")
+                            }
+
+                            // 第 3 次为 NonCancellable 回滚重载
+                            else -> {
+                                true
+                            }
+                        }
+                    },
+                    toasts = toasts,
+                )
+            coordinator.loadSavedProfiles()
+            runCurrent()
+
+            coordinator.updateProfile("p1")
+            runCurrent()
+
+            assertEquals(listOf("p1"), store.restoredIds)
+            assertEquals("取消后必须在 NonCancellable 中重新加载旧配置", 3, loadAttempt)
+            assertTrue("忙碌标志必须清空", coordinator.busyProfileIds.value.isEmpty())
         }
 
     @Test

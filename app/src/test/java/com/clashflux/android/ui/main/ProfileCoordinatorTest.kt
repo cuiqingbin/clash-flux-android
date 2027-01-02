@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -23,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfileCoordinatorTest {
@@ -337,6 +339,294 @@ class ProfileCoordinatorTest {
             assertTrue(toasts.isEmpty())
         }
 
+    @Test
+    fun `deleteProfile skips reload and connection close when deleting unselected profile while VPN is running`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "Active", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val p2 = Profile(id = "p2", name = "Backup", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1, p2),
+                    initialYamls = mapOf("p1" to sampleYaml, "p2" to sampleYaml),
+                )
+            val proxyGroups =
+                buildProxyGroupCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml, "/fake/p2.yaml" to sampleYaml),
+                )
+            var loadCoreCalls = 0
+            var closeAllCalls = 0
+            var stopVpnCalls = 0
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    proxyGroups = proxyGroups,
+                    onLoadCoreConfig = {
+                        loadCoreCalls++
+                        true
+                    },
+                    isVpnRunning = true,
+                    initialServiceState = ConnectionStatus.Connected,
+                    onStopVpn = { stopVpnCalls++ },
+                    onCloseAllConnections = { closeAllCalls++ },
+                )
+
+            coordinator.loadSavedProfiles()
+            runCurrent()
+            loadCoreCalls = 0
+            closeAllCalls = 0
+            val groupsBeforeDelete = proxyGroups.proxyGroups.value
+            assertTrue(groupsBeforeDelete.isNotEmpty())
+
+            coordinator.deleteProfile("p2")
+            runCurrent()
+
+            assertEquals(listOf("p1"), coordinator.profiles.value.map { it.id })
+            assertEquals("删除未选中配置不应触发内核重载", 0, loadCoreCalls)
+            assertEquals("删除未选中配置不应断开活跃连接", 0, closeAllCalls)
+            assertEquals("删除未选中配置不应停止 VPN", 0, stopVpnCalls)
+            assertEquals("删除未选中配置应保留既有代理组", groupsBeforeDelete, proxyGroups.proxyGroups.value)
+        }
+
+    @Test
+    fun `deleteProfile clears proxy groups stops VPN and shows toast when fallback load fails`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            for (isConnecting in listOf(false, true)) {
+                val p1 = Profile(id = "p1", name = "Active", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+                val p2 = Profile(id = "p2", name = "Broken", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+                val store =
+                    TestProfileStore(
+                        initialProfiles = listOf(p1, p2),
+                        initialYamls = mapOf("p1" to sampleYaml, "p2" to sampleYaml),
+                    )
+                val proxyGroups =
+                    buildProxyGroupCoordinator(
+                        scope = backgroundScope,
+                        dispatcher = dispatcher,
+                        files = mapOf("/fake/p1.yaml" to sampleYaml, "/fake/p2.yaml" to sampleYaml),
+                    )
+                val toasts = mutableListOf<String>()
+                var stopVpnCalls = 0
+                val coordinator =
+                    buildCoordinator(
+                        scope = backgroundScope,
+                        dispatcher = dispatcher,
+                        store = store,
+                        proxyGroups = proxyGroups,
+                        toasts = toasts,
+                        onLoadCoreConfig = { path -> path != "/fake/p2.yaml" },
+                        isVpnRunning = !isConnecting,
+                        initialServiceState = if (isConnecting) ConnectionStatus.Connecting else ConnectionStatus.Connected,
+                        onStopVpn = { stopVpnCalls++ },
+                    )
+
+                coordinator.loadSavedProfiles()
+                runCurrent()
+                assertTrue(proxyGroups.proxyGroups.value.isNotEmpty())
+                toasts.clear()
+
+                coordinator.deleteProfile("p1")
+                runCurrent()
+
+                assertTrue("回退加载失败时应清空代理组", proxyGroups.proxyGroups.value.isEmpty())
+                assertEquals("回退加载失败时应停止 VPN", 1, stopVpnCalls)
+                assertTrue(
+                    "回退加载失败应弹出明确提示: $toasts",
+                    toasts.any { it.contains("当前配置不可用") },
+                )
+            }
+        }
+
+    @Test
+    fun `updateProfile rolls back active profile backup on load failure in interactive and silent modes`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            // 1. 交互模式（silent = false）
+            val p1 = Profile(id = "p1", name = "Sub1", url = "https://example.com/1", filePath = "/fake/p1.yaml", updatedAt = 10L, isSelected = true)
+            val updatedP1 = p1.copy(updatedAt = 20L)
+            val toasts = mutableListOf<String>()
+            val restoredIds = mutableListOf<String>()
+            var loadAttempt = 0
+            val store =
+                TestProfileStore(initialProfiles = listOf(p1), initialYamls = mapOf("p1" to sampleYaml)).apply {
+                    updateProfileOverride = { Result.success(listOf(updatedP1) to updatedP1) }
+                    restoreProfileBackupOverride = { id ->
+                        restoredIds.add(id)
+                        Result.success(p1)
+                    }
+                }
+            val proxyGroups = buildProxyGroupCoordinator(backgroundScope, dispatcher, mapOf("/fake/p1.yaml" to sampleYaml))
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                    onLoadCoreConfig = {
+                        loadAttempt++
+                        // 第 1 次为 loadSavedProfiles，第 2 次为更新后加载（失败），第 3 次为回滚重载（成功）
+                        loadAttempt != 2
+                    },
+                )
+            coordinator.loadSavedProfiles()
+            runCurrent()
+            toasts.clear()
+
+            coordinator.updateProfile("p1")
+            runCurrent()
+
+            assertEquals(listOf("p1"), restoredIds)
+            assertEquals(3, loadAttempt)
+            assertEquals(
+                10L,
+                coordinator.profiles.value
+                    .single()
+                    .updatedAt,
+            )
+            assertTrue("交互模式回滚后应给出清晰恢复提示: $toasts", toasts.any { it.contains("已自动恢复") })
+            assertTrue(coordinator.busyProfileIds.value.isEmpty())
+
+            // 2. 静默模式（silent = true，经由 updateAllRemoteProfiles 触发）
+            toasts.clear()
+            restoredIds.clear()
+            loadAttempt = 0
+            val storeSilent =
+                TestProfileStore(initialProfiles = listOf(p1), initialYamls = mapOf("p1" to sampleYaml)).apply {
+                    updateProfileOverride = { Result.success(listOf(updatedP1) to updatedP1) }
+                    restoreProfileBackupOverride = { id ->
+                        restoredIds.add(id)
+                        Result.success(p1)
+                    }
+                }
+            val coordinatorSilent =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = storeSilent,
+                    proxyGroups = proxyGroups,
+                    toasts = toasts,
+                    onLoadCoreConfig = {
+                        loadAttempt++
+                        loadAttempt != 2
+                    },
+                )
+            coordinatorSilent.loadSavedProfiles()
+            runCurrent()
+            toasts.clear()
+
+            coordinatorSilent.updateAllRemoteProfiles()
+            runCurrent()
+
+            assertEquals(listOf("p1"), restoredIds)
+            assertEquals(3, loadAttempt)
+            assertFalse("静默模式回滚不得弹出内核失败或自动恢复 Toast: $toasts", toasts.any { it.contains("自动恢复") || it.contains("内核加载配置失败") })
+            assertTrue("批量更新汇总 Toast 应报告失败 1 个: $toasts", toasts.any { it.contains("失败 1") })
+        }
+
+    @Test
+    fun `persistAndApplyProfileYaml and importLocalProfile reuse in-memory YAML without reading disk`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "Main", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val readCount = AtomicInteger(0)
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                    initialYaml = sampleYaml,
+                )
+            val proxyGroups =
+                buildProxyGroupCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml),
+                    onReadFileText = { readCount.incrementAndGet() },
+                )
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, store, proxyGroups)
+
+            // 1. saveProfileYaml 走 persistAndApplyProfileYaml 应直接复用内存 YAML
+            val saved = coordinator.saveProfileYaml("p1", sampleYaml)
+            assertTrue(saved)
+            assertEquals("persistAndApplyProfileYaml 不应二次读盘", 0, readCount.get())
+            assertEquals(2, proxyGroups.proxyGroups.value.size)
+
+            // 2. importLocalProfile 应直接复用内存 YAML
+            val imported = coordinator.importLocalProfile("LocalCopy", sampleYaml.replace("NodeA", "LocalNodeA"))
+            assertTrue(imported.isSuccess)
+            assertEquals("importLocalProfile 不应二次读盘", 0, readCount.get())
+            assertTrue(
+                proxyGroups.proxyGroups.value
+                    .first { it.name == "Proxy" }
+                    .all
+                    .any { it.name == "LocalNodeA" },
+            )
+        }
+
+    @Test
+    fun `applyActiveProfilePath and loadSavedProfiles run core load and YAML parse concurrently and preserve state on failure`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "First", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val p2 = Profile(id = "p2", name = "Second", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+            val yaml2 = sampleYaml.replace("NodeA", "SecondNodeA")
+            val loadGate = CompletableDeferred<Boolean>()
+            var readTriggeredDuringLoad = false
+            val store =
+                TestProfileStore(
+                    initialProfiles = listOf(p1, p2),
+                    initialYamls = mapOf("p1" to sampleYaml, "p2" to yaml2),
+                )
+            val proxyGroups =
+                buildProxyGroupCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml, "/fake/p2.yaml" to yaml2),
+                    onReadFileText = { path ->
+                        if (path == "/fake/p1.yaml" && !loadGate.isCompleted) {
+                            readTriggeredDuringLoad = true
+                        }
+                    },
+                )
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    proxyGroups = proxyGroups,
+                    onLoadCoreConfig = { path ->
+                        if (path == "/fake/p1.yaml") {
+                            loadGate.await()
+                        } else {
+                            delay(50)
+                            false
+                        }
+                    },
+                )
+
+            // 1. loadSavedProfiles（Disconnected 分支）：loadCoreConfig 挂起期间 YAML 预解析已并发执行，但未提交状态
+            coordinator.loadSavedProfiles()
+            runCurrent()
+            assertTrue("loadSavedProfiles 应并发推进 YAML 预解析", readTriggeredDuringLoad)
+            assertTrue("内核加载完成前不应提交代理组状态", proxyGroups.proxyGroups.value.isEmpty())
+
+            loadGate.complete(true)
+            runCurrent()
+            assertEquals(2, proxyGroups.proxyGroups.value.size)
+            val initialGroups = proxyGroups.proxyGroups.value
+
+            // 2. applyActiveProfilePath 加载返回 false 时，既有代理组保持不变
+            coordinator.selectProfile("p2")
+            runCurrent()
+            testScheduler.advanceUntilIdle()
+            assertEquals("加载失败时既有 _proxyGroups 必须保持不变", initialGroups, proxyGroups.proxyGroups.value)
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -345,8 +635,13 @@ class ProfileCoordinatorTest {
         toasts: MutableList<String> = mutableListOf(),
         onLoadCoreConfig: suspend (String) -> Boolean = { true },
         shouldAutoUpdateProfiles: suspend () -> Boolean = { false },
+        isVpnRunning: Boolean = false,
+        initialServiceState: ConnectionStatus = ConnectionStatus.Disconnected,
+        onStopVpn: () -> Unit = {},
+        onCloseAllConnections: suspend () -> Unit = {},
+        fileExists: (String) -> Boolean = { true },
     ): ProfileCoordinator {
-        val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+        val serviceState = MutableStateFlow(initialServiceState)
         val coreEnv =
             object : CoreControlEnvironment {
                 override suspend fun initCore() = Unit
@@ -362,7 +657,7 @@ class ProfileCoordinatorTest {
                 override val serviceState: StateFlow<ConnectionStatus> = serviceState
                 override val appliedRouteSnapshot: StateFlow<VpnRouteSnapshot?> = MutableStateFlow(null)
                 override val serviceErrors: StateFlow<String?> = MutableStateFlow(null)
-                override val isVpnRunning: Boolean = false
+                override val isVpnRunning: Boolean = isVpnRunning
 
                 override fun clearServiceError() = Unit
 
@@ -370,7 +665,7 @@ class ProfileCoordinatorTest {
 
                 override fun startVpn() = Unit
 
-                override fun stopVpn() = Unit
+                override fun stopVpn() = onStopVpn()
 
                 override fun restartVpn() = Unit
             }
@@ -392,8 +687,8 @@ class ProfileCoordinatorTest {
             feedbackEnv = feedbackEnv,
             proxyGroupCoordinator = proxyGroups,
             shouldAutoUpdateProfiles = shouldAutoUpdateProfiles,
-            onCloseAllConnections = {},
-            fileExists = { true },
+            onCloseAllConnections = onCloseAllConnections,
+            fileExists = fileExists,
             nowMillis = { 0L },
         )
     }
@@ -402,6 +697,7 @@ class ProfileCoordinatorTest {
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         files: Map<String, String>,
+        onReadFileText: (String) -> Unit = {},
     ): ProxyGroupCoordinator {
         val proxyEnv =
             object : ProxyControlEnvironment {
@@ -458,7 +754,10 @@ class ProfileCoordinatorTest {
             delayEnv = delayEnv,
             feedbackEnv = feedbackEnv,
             fileExists = { it in files },
-            readFileText = { files[it].orEmpty() },
+            readFileText = { path ->
+                onReadFileText(path)
+                files[path].orEmpty()
+            },
         )
     }
 
@@ -476,6 +775,7 @@ class ProfileCoordinatorTest {
         var loadProfilesOverride: (suspend () -> List<Profile>)? = null
         var updateProfileOverride: (suspend (String) -> Result<Pair<List<Profile>, Profile>>)? = null
         var readYamlResultOverride: (suspend (String) -> Result<String>)? = null
+        var restoreProfileBackupOverride: (suspend (String) -> Result<Profile>)? = null
 
         override suspend fun loadProfiles(): List<Profile> = loadProfilesOverride?.invoke() ?: list.toList()
 
@@ -514,7 +814,10 @@ class ProfileCoordinatorTest {
 
         override suspend fun deleteProfile(profileId: String): Result<Pair<List<Profile>, Profile?>> {
             list.removeAll { it.id == profileId }
-            return Result.success(list.toList() to list.firstOrNull())
+            if (list.isNotEmpty() && list.none { it.isSelected }) {
+                list[0] = list[0].copy(isSelected = true)
+            }
+            return Result.success(list.toList() to list.find { it.isSelected })
         }
 
         override suspend fun readProfileYaml(profileId: String): String = yamls[profileId].orEmpty()
@@ -531,6 +834,6 @@ class ProfileCoordinatorTest {
 
         override suspend fun hasProfileBackup(profileId: String): Boolean = false
 
-        override suspend fun restoreProfileBackup(profileId: String): Result<Profile> = Result.failure(UnsupportedOperationException())
+        override suspend fun restoreProfileBackup(profileId: String): Result<Profile> = restoreProfileBackupOverride?.invoke(profileId) ?: Result.failure(UnsupportedOperationException())
     }
 }
