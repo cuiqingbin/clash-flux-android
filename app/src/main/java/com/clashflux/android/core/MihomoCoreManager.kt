@@ -13,10 +13,14 @@ import com.github.kr328.clash.core.bridge.LogcatInterface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,6 +32,7 @@ import java.net.InetSocketAddress
 import java.time.ZoneId
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Mihomo 内核生命周期、配置加载、TUN 控制与 JNI 桥接门面。
@@ -59,7 +64,31 @@ object MihomoCoreManager {
     internal const val GEO_ASSETS_VERSION_FILE = GeoAssetInstaller.GEO_ASSETS_VERSION_FILE
     const val FALLBACK_CORE_VERSION = "Mihomo Core (Embedded)"
     internal const val NATIVE_LOAD_TIMEOUT_MS = 20_000L
+    internal const val IN_FLIGHT_DRAIN_TIMEOUT_MS = 5_000L
     internal const val INVALID_TUN_SESSION_TOKEN = 0L
+
+    private class InFlightNativeLoad(
+        val deferred: CompletableDeferred<Unit>,
+        val homeDir: File,
+        val configFile: File,
+        val targetFile: File,
+        val backupFile: File,
+        val hasBackup: Boolean,
+        val fingerprint: LoadedConfigFingerprint,
+        val settings: AppSettings,
+        val previousSettings: AppSettings?,
+        val writeOverride: (Int, String) -> Unit,
+        val startNativeLoad: (String) -> CompletableDeferred<Unit>,
+        val loadTimeoutMs: Long,
+        val drainTimeoutMs: Long,
+        val cleanupDispatcher: CoroutineDispatcher,
+        val isRecoveryRollback: Boolean = false,
+    ) {
+        val abandoned = AtomicBoolean(false)
+        val completionCause = AtomicReference<Throwable?>(null)
+        var finalized: Boolean = false
+        var finalizedSuccess: Boolean = false
+    }
 
     private val coreMutex = Mutex()
     private val coreVersionMutex = Mutex()
@@ -79,6 +108,10 @@ object MihomoCoreManager {
     @Volatile private var lastLoadedConfigPath: String? = null
 
     @Volatile private var lastLoadedFingerprint: LoadedConfigFingerprint? = null
+
+    @Volatile private var lastAppliedSettings: AppSettings? = null
+
+    @Volatile private var inFlightNativeLoad: InFlightNativeLoad? = null
 
     @Volatile private var cachedCoreVersion: String? = null
 
@@ -114,6 +147,8 @@ object MihomoCoreManager {
         isInitialized = false
         lastLoadedConfigPath = null
         lastLoadedFingerprint = null
+        lastAppliedSettings = null
+        inFlightNativeLoad = null
         cachedCoreVersion = null
         lastLoadError = null
         synchronized(tunLock) {
@@ -289,14 +324,14 @@ object MihomoCoreManager {
         settings: AppSettings,
         forceReload: Boolean = false,
         writeOverride: (Int, String) -> Unit = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
-        nativeLoad: suspend (String) -> Boolean = { homePath ->
-            val deferred = CompletableDeferred<Unit>()
-            Bridge.nativeLoad(deferred, homePath)
-            withTimeoutOrNull(NATIVE_LOAD_TIMEOUT_MS) {
-                deferred.await()
-                true
-            } == true
+        startNativeLoad: (String) -> CompletableDeferred<Unit> = { homePath ->
+            CompletableDeferred<Unit>().also { deferred ->
+                Bridge.nativeLoad(deferred, homePath)
+            }
         },
+        loadTimeoutMs: Long = NATIVE_LOAD_TIMEOUT_MS,
+        drainTimeoutMs: Long = IN_FLIGHT_DRAIN_TIMEOUT_MS,
+        cleanupDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): Boolean {
         if (!configFile.exists() || configFile.length() == 0L) {
             lastLoadError = "配置文件不存在或为空"
@@ -304,62 +339,264 @@ object MihomoCoreManager {
         }
         val targetFile = File(homeDir, "config.yaml")
 
-        coreMutex.withLock {
-            val fingerprint = buildConfigFingerprint(configFile, settings)
-            if (!forceReload && lastLoadedFingerprint == fingerprint && targetFile.exists() && targetFile.length() > 0L) {
-                lastLoadError = null
-                runCatching { Log.d(TAG, "Skipping redundant core reload for unchanged config fingerprint") }
-                return true
-            }
-
-            val backupFile = File(homeDir, "config.yaml.bak")
-            val hasBackup = RuntimeConfigBackupManager.createRuntimeBackupFile(targetFile, backupFile)
-            val prepareError =
-                RuntimeConfigBackupManager.prepareAndStageRuntimeConfig(
-                    configFile = configFile,
-                    targetFile = targetFile,
-                    backupFile = backupFile,
-                    settings = settings,
-                )
-            if (prepareError != null) {
-                if (prepareError != "生成的运行时配置为空") lastLoadedFingerprint = null
-                lastLoadError = prepareError
-                return false
-            }
-
-            fun rollbackAndFail(
-                errorMessage: String,
-                logMessage: String,
-                error: Throwable? = null,
-            ): Boolean {
-                RuntimeConfigBackupManager.restorePreviousConfig(targetFile, backupFile, hasBackup)
-                lastLoadedFingerprint = null
-                lastLoadError = errorMessage
-                runCatching { if (error != null) Log.e(TAG, logMessage, error) else Log.e(TAG, logMessage) }
-                return false
-            }
-            return try {
-                if (!applySessionOverrideLocked(settings, writeOverride)) {
-                    return rollbackAndFail("写入内核安全覆盖配置失败", "Aborting Bridge.nativeLoad because session override failed")
+        // 阶段一：持锁排空在途原生加载、备份暂存配置、写入 override slot 1 并启动新的原生加载
+        val handle: InFlightNativeLoad =
+            coreMutex.withLock {
+                if (!drainInFlightNativeLoadLocked(drainTimeoutMs = drainTimeoutMs, supersededByNewLoad = true)) {
+                    return false
                 }
-                if (nativeLoad(homeDir.absolutePath)) {
-                    RuntimeConfigBackupManager.cleanupRuntimeBackupFile(backupFile)
-                    lastLoadedConfigPath = configFile.path
-                    lastLoadedFingerprint = fingerprint
+
+                val fingerprint = buildConfigFingerprint(configFile, settings)
+                if (!forceReload && lastLoadedFingerprint == fingerprint && targetFile.exists() && targetFile.length() > 0L) {
                     lastLoadError = null
-                    runCatching { Log.i(TAG, "Bridge.nativeLoad completed for ${homeDir.absolutePath}") }
-                    true
-                } else {
-                    rollbackAndFail("内核加载配置超时 (${NATIVE_LOAD_TIMEOUT_MS / 1000}s)", "Bridge.nativeLoad timed out after ${NATIVE_LOAD_TIMEOUT_MS}ms")
+                    runCatching { Log.d(TAG, "Skipping redundant core reload for unchanged config fingerprint") }
+                    return true
                 }
-            } catch (e: CancellationException) {
-                RuntimeConfigBackupManager.restorePreviousConfig(targetFile, backupFile, hasBackup)
+
+                val backupFile = File(homeDir, "config.yaml.bak")
+                val hasBackup = RuntimeConfigBackupManager.createRuntimeBackupFile(targetFile, backupFile)
+                val prepareError =
+                    RuntimeConfigBackupManager.prepareAndStageRuntimeConfig(
+                        configFile = configFile,
+                        targetFile = targetFile,
+                        backupFile = backupFile,
+                        settings = settings,
+                    )
+                if (prepareError != null) {
+                    if (prepareError != "生成的运行时配置为空") lastLoadedFingerprint = null
+                    lastLoadError = prepareError
+                    return false
+                }
+
+                fun rollbackBeforeStart(
+                    errorMessage: String,
+                    logMessage: String,
+                    error: Throwable? = null,
+                ): Boolean {
+                    RuntimeConfigBackupManager.restorePreviousConfig(targetFile, backupFile, hasBackup)
+                    lastLoadedFingerprint = null
+                    lastLoadError = errorMessage
+                    runCatching { if (error != null) Log.e(TAG, logMessage, error) else Log.e(TAG, logMessage) }
+                    return false
+                }
+
+                if (!applySessionOverrideLocked(settings, writeOverride)) {
+                    return rollbackBeforeStart("写入内核安全覆盖配置失败", "Aborting Bridge.nativeLoad because session override failed")
+                }
+
+                val previousSettings = lastAppliedSettings
+                val deferred =
+                    try {
+                        startNativeLoad(homeDir.absolutePath)
+                    } catch (e: CancellationException) {
+                        RuntimeConfigBackupManager.restorePreviousConfig(targetFile, backupFile, hasBackup)
+                        lastLoadedFingerprint = null
+                        throw e
+                    } catch (e: Throwable) {
+                        return rollbackBeforeStart(
+                            e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败",
+                            "Bridge.nativeLoad failed to start",
+                            e,
+                        )
+                    }
+
+                val nextHandle =
+                    InFlightNativeLoad(
+                        deferred = deferred,
+                        homeDir = homeDir,
+                        configFile = configFile,
+                        targetFile = targetFile,
+                        backupFile = backupFile,
+                        hasBackup = hasBackup,
+                        fingerprint = fingerprint,
+                        settings = settings,
+                        previousSettings = previousSettings,
+                        writeOverride = writeOverride,
+                        startNativeLoad = startNativeLoad,
+                        loadTimeoutMs = loadTimeoutMs,
+                        drainTimeoutMs = drainTimeoutMs,
+                        cleanupDispatcher = cleanupDispatcher,
+                    )
+                inFlightNativeLoad = nextHandle
+                deferred.invokeOnCompletion { cause ->
+                    nextHandle.completionCause.set(cause)
+                    scheduleInFlightFinalization(nextHandle)
+                }
+                nextHandle
+            }
+
+        // 阶段二：释放 coreMutex，在有界超时内等待在途原生加载完成
+        return try {
+            val completed =
+                withTimeoutOrNull(loadTimeoutMs) {
+                    handle.deferred.await()
+                    true
+                }
+            if (completed == true) {
+                // 阶段三：持锁执行幂等收尾，清理备份并更新指纹
+                withContext(NonCancellable) {
+                    coreMutex.withLock {
+                        finalizeInFlightLoadLocked(handle, supersededByNewLoad = false)
+                    }
+                }
+            } else {
+                // 超时仅标记放弃并清空指纹，严禁在原生任务未结束前覆写磁盘配置
+                handle.abandoned.set(true)
                 lastLoadedFingerprint = null
-                throw e
-            } catch (e: Throwable) {
-                rollbackAndFail(e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败", "Bridge.nativeLoad error", e)
+                val timeoutSeconds = (loadTimeoutMs / 1000L).coerceAtLeast(1L)
+                lastLoadError = "内核加载配置超时 (${timeoutSeconds}s)"
+                runCatching { Log.e(TAG, "Bridge.nativeLoad timed out after ${loadTimeoutMs}ms") }
+                false
+            }
+        } catch (e: CancellationException) {
+            // 取消仅标记放弃并清空指纹，延迟到原生任务完成后再安全回滚
+            handle.abandoned.set(true)
+            lastLoadedFingerprint = null
+            throw e
+        } catch (e: Throwable) {
+            // 原生任务以异常结束，持锁执行幂等回滚与错误记录
+            handle.completionCause.compareAndSet(null, e)
+            withContext(NonCancellable) {
+                coreMutex.withLock {
+                    finalizeInFlightLoadLocked(handle, supersededByNewLoad = false)
+                }
+            }
+            false
+        }
+    }
+
+    private fun scheduleInFlightFinalization(handle: InFlightNativeLoad) {
+        CoroutineScope(SupervisorJob() + handle.cleanupDispatcher).launch {
+            coreMutex.withLock {
+                finalizeInFlightLoadLocked(handle, supersededByNewLoad = false)
             }
         }
+    }
+
+    /**
+     * 必须在持有 [coreMutex] 时调用。有界等待当前在途原生加载完成并执行幂等收尾。
+     * 返回 `false` 表示原生加载持续阻塞导致排空超时，调用方不得修改磁盘文件或 override 槽位。
+     */
+    private suspend fun drainInFlightNativeLoadLocked(
+        drainTimeoutMs: Long,
+        supersededByNewLoad: Boolean,
+    ): Boolean {
+        val deadlineNanos = System.nanoTime() + drainTimeoutMs.coerceAtLeast(0L) * 1_000_000L
+        while (true) {
+            val current = inFlightNativeLoad ?: return true
+            if (!current.deferred.isCompleted) {
+                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+                val drained =
+                    withTimeoutOrNull(remainingMs) {
+                        // join() 仅等待任务结束而不抛出被等待任务的异常，同时正确传播当前协程取消
+                        current.deferred.join()
+                        true
+                    } == true
+                if (!drained) {
+                    lastLoadError = "前一次内核配置加载仍在执行，等待超时"
+                    runCatching { Log.w(TAG, "Timed out draining in-flight Bridge.nativeLoad after ${drainTimeoutMs}ms") }
+                    return false
+                }
+            }
+            finalizeInFlightLoadLocked(current, supersededByNewLoad = supersededByNewLoad)
+            // 若未触发新的恢复加载则排空完成；否则继续在剩余预算内等待非递归恢复加载结束
+            if (inFlightNativeLoad == null) {
+                return true
+            }
+        }
+    }
+
+    /**
+     * 必须在持有 [coreMutex] 时调用。对已完成的 [handle] 执行幂等收尾、延迟回滚与迟到对账。
+     */
+    private fun finalizeInFlightLoadLocked(
+        handle: InFlightNativeLoad,
+        supersededByNewLoad: Boolean,
+    ): Boolean {
+        if (handle.finalized) {
+            return handle.finalizedSuccess
+        }
+        handle.finalized = true
+        if (inFlightNativeLoad === handle) {
+            inFlightNativeLoad = null
+        }
+
+        val completionError = handle.completionCause.get()
+        if (completionError != null) {
+            if (!handle.isRecoveryRollback) {
+                RuntimeConfigBackupManager.restorePreviousConfig(handle.targetFile, handle.backupFile, handle.hasBackup)
+                if (!handle.abandoned.get()) {
+                    lastLoadError = completionError.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核解析配置失败"
+                }
+            }
+            lastLoadedFingerprint = null
+            runCatching { Log.e(TAG, "Bridge.nativeLoad error", completionError) }
+            handle.finalizedSuccess = false
+            return false
+        }
+
+        // 恢复回滚加载自身完成时保持指纹为空，禁止递归恢复
+        if (handle.isRecoveryRollback) {
+            lastLoadedFingerprint = null
+            handle.finalizedSuccess = false
+            return false
+        }
+
+        if (!handle.abandoned.get()) {
+            RuntimeConfigBackupManager.cleanupRuntimeBackupFile(handle.backupFile)
+            lastLoadedConfigPath = handle.configFile.path
+            lastLoadedFingerprint = handle.fingerprint
+            lastAppliedSettings = handle.settings
+            lastLoadError = null
+            runCatching { Log.i(TAG, "Bridge.nativeLoad completed for ${handle.homeDir.absolutePath}") }
+            handle.finalizedSuccess = true
+            return true
+        }
+
+        // 已放弃（超时或取消）的原生加载迟到正常完成：先恢复磁盘备份并清空指纹
+        RuntimeConfigBackupManager.restorePreviousConfig(handle.targetFile, handle.backupFile, handle.hasBackup)
+        lastLoadedFingerprint = null
+        handle.finalizedSuccess = false
+
+        // 若未被新的 loadConfig 接管且存在有效备份，发起一次非递归恢复加载重新对齐内核状态
+        if (!supersededByNewLoad && handle.hasBackup && handle.targetFile.exists() && handle.targetFile.length() > 0L) {
+            handle.previousSettings?.let { prevSettings ->
+                applySessionOverrideLocked(prevSettings, handle.writeOverride)
+            }
+            val recoveryDeferred =
+                try {
+                    handle.startNativeLoad(handle.homeDir.absolutePath)
+                } catch (e: Throwable) {
+                    runCatching { Log.e(TAG, "Recovery Bridge.nativeLoad failed to start", e) }
+                    null
+                }
+            if (recoveryDeferred != null) {
+                val recoveryHandle =
+                    InFlightNativeLoad(
+                        deferred = recoveryDeferred,
+                        homeDir = handle.homeDir,
+                        configFile = handle.configFile,
+                        targetFile = handle.targetFile,
+                        backupFile = handle.backupFile,
+                        hasBackup = false,
+                        fingerprint = handle.fingerprint,
+                        settings = handle.previousSettings ?: handle.settings,
+                        previousSettings = null,
+                        writeOverride = handle.writeOverride,
+                        startNativeLoad = handle.startNativeLoad,
+                        loadTimeoutMs = handle.loadTimeoutMs,
+                        drainTimeoutMs = handle.drainTimeoutMs,
+                        cleanupDispatcher = handle.cleanupDispatcher,
+                        isRecoveryRollback = true,
+                    )
+                inFlightNativeLoad = recoveryHandle
+                recoveryDeferred.invokeOnCompletion { cause ->
+                    recoveryHandle.completionCause.set(cause)
+                    scheduleInFlightFinalization(recoveryHandle)
+                }
+            }
+        }
+        return false
     }
 
     suspend fun applySettingsUpdate(
@@ -396,11 +633,22 @@ object MihomoCoreManager {
         writeOverride: (Int, String) -> Unit = { slot, overrideJson -> Bridge.nativeWriteOverride(slot, overrideJson) },
         patchController: suspend (AppSettings) -> Boolean,
         reloadFallbackConfig: suspend (String) -> Boolean,
+        drainTimeoutMs: Long = IN_FLIGHT_DRAIN_TIMEOUT_MS,
     ): Boolean {
         if (!ensureCoreInitialized()) return false
-        val overrideApplied = coreMutex.withLock { applySessionOverrideLocked(settings, writeOverride) }
+        val overrideApplied =
+            coreMutex.withLock {
+                if (!drainInFlightNativeLoadLocked(drainTimeoutMs = drainTimeoutMs, supersededByNewLoad = false)) {
+                    return@withLock false
+                }
+                if (!applySessionOverrideLocked(settings, writeOverride)) {
+                    lastLoadError = "写入内核安全覆盖配置失败"
+                    return@withLock false
+                }
+                lastAppliedSettings = settings
+                true
+            }
         if (!overrideApplied) {
-            lastLoadError = "写入内核安全覆盖配置失败"
             return false
         }
         if (patchController(settings)) {

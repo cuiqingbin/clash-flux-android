@@ -5,13 +5,20 @@ import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyNode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProxyGroupCoordinatorTest {
@@ -240,6 +247,307 @@ class ProxyGroupCoordinatorTest {
             val selectCancelled =
                 runCatching { coordinator.syncGlobalSelectorToCore() }.exceptionOrNull()
             assertTrue(selectCancelled is CancellationException)
+        }
+
+    @Test
+    fun `syncLiveProxyGroupsFromCore queries native snapshots concurrently with bounded concurrency preserving order and error isolation`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val groupNames = (1..12).map { "Group-$it" }
+            val inFlight = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    liveProxies = null
+                    nativeGroupNamesProvider = { groupNames }
+                    nativeGroupSnapshotProvider = { name ->
+                        val active = inFlight.incrementAndGet()
+                        maxConcurrent.accumulateAndGet(active, ::maxOf)
+                        try {
+                            delay(100)
+                            when (name) {
+                                "Group-3" -> {
+                                    throw IllegalStateException("simulated JNI failure")
+                                }
+
+                                "Group-7" -> {
+                                    null
+                                }
+
+                                else -> {
+                                    YamlProxyGroupParser.BridgeGroupSnapshot(
+                                        type = "Selector",
+                                        now = "Node-$name",
+                                        nodes = listOf(ProxyNode("Node-$name", "vless", 40)),
+                                        delays = mapOf("Node-$name" to 40),
+                                    )
+                                }
+                            }
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    }
+                }
+
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, proxyEnv, emptyMap())
+            val startVirtualMs = testScheduler.currentTime
+            coordinator.syncLiveProxyGroupsFromCore()
+            val elapsedVirtualMs = testScheduler.currentTime - startVirtualMs
+
+            assertEquals(
+                "并发度峰值必须等于上限 ${ProxyGroupCoordinator.NATIVE_SNAPSHOT_CONCURRENCY}",
+                ProxyGroupCoordinator.NATIVE_SNAPSHOT_CONCURRENCY,
+                maxConcurrent.get(),
+            )
+            assertEquals("12 组每组 100ms、并发度 4 应在约 300ms 完成（串行为 1200ms）", 300L, elapsedVirtualMs)
+
+            val expectedOrder = groupNames.filterNot { it == "Group-3" || it == "Group-7" }
+            assertEquals(expectedOrder, coordinator.proxyGroups.value.map { it.name })
+        }
+
+    @Test
+    fun `syncLiveProxyGroupsFromCore cancels in-flight concurrent snapshot queries when parent coroutine is cancelled`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val groupNames = (1..8).map { "CancelGroup-$it" }
+            val started = AtomicInteger(0)
+            val cancelled = AtomicInteger(0)
+            val gate = CompletableDeferred<Unit>()
+
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    liveProxies = null
+                    nativeGroupNamesProvider = { groupNames }
+                    nativeGroupSnapshotProvider = {
+                        started.incrementAndGet()
+                        try {
+                            gate.await()
+                            null
+                        } catch (e: CancellationException) {
+                            cancelled.incrementAndGet()
+                            throw e
+                        }
+                    }
+                }
+
+            val coordinator = buildCoordinator(backgroundScope, dispatcher, proxyEnv, emptyMap())
+            val syncJob = launch(dispatcher) { coordinator.syncLiveProxyGroupsFromCore() }
+            runCurrent()
+            assertEquals(ProxyGroupCoordinator.NATIVE_SNAPSHOT_CONCURRENCY, started.get())
+
+            syncJob.cancel()
+            advanceUntilIdle()
+            assertEquals("父协程取消时在途快照查询必须全部被取消", started.get(), cancelled.get())
+        }
+
+    @Test
+    fun `selectNode allows concurrent switches across different groups without head-of-line blocking`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val multiGroupYaml =
+                """
+                proxies:
+                  - name: NodeA1
+                    type: ss
+                    server: 10.0.0.1
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeA2
+                    type: ss
+                    server: 10.0.0.2
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeB1
+                    type: ss
+                    server: 10.0.0.3
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeB2
+                    type: ss
+                    server: 10.0.0.4
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                proxy-groups:
+                  - name: GroupA
+                    type: select
+                    proxies:
+                      - NodeA1
+                      - NodeA2
+                  - name: GroupB
+                    type: select
+                    proxies:
+                      - NodeB1
+                      - NodeB2
+                """.trimIndent()
+
+            val groupAGate = CompletableDeferred<Boolean>()
+            val groupBCompleted = CompletableDeferred<Unit>()
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    patchNativeSelectorResult = false
+                    selectControllerProxyProvider = { group, node ->
+                        if (group == "GroupA") {
+                            groupAGate.await()
+                        } else {
+                            if (group == "GroupB" && node == "NodeB2") {
+                                groupBCompleted.complete(Unit)
+                            }
+                            true
+                        }
+                    }
+                    nativeGroupSnapshotProvider = { group ->
+                        YamlProxyGroupParser.BridgeGroupSnapshot(
+                            type = "Selector",
+                            now = if (group == "GroupA") "NodeA2" else "NodeB2",
+                            nodes = emptyList(),
+                            delays = emptyMap(),
+                        )
+                    }
+                }
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/multi.yaml" to multiGroupYaml),
+                )
+            coordinator.parseProxyGroupsFromYamlPath("/fake/multi.yaml", profileId = "p1")
+
+            // 挂起 GroupA 的控制器请求，同时切换 GroupB
+            coordinator.selectNode("GroupA", "NodeA2", activeProfileId = "p1")
+            runCurrent()
+            coordinator.selectNode("GroupB", "NodeB2", activeProfileId = "p1")
+            runCurrent()
+
+            assertTrue("GroupB 切换不得被 GroupA 的慢 HTTP 请求阻塞", groupBCompleted.isCompleted)
+            val keyB = YamlProxyGroupParser.scopedSelectorKey("p1", "GroupB")
+            assertEquals("NodeB2", proxyEnv.selectors[keyB])
+            assertEquals(
+                "NodeB2",
+                coordinator.proxyGroups.value
+                    .first { it.name == "GroupB" }
+                    .now,
+            )
+
+            // 释放 GroupA
+            groupAGate.complete(true)
+            advanceUntilIdle()
+            assertEquals(
+                "NodeA2",
+                coordinator.proxyGroups.value
+                    .first { it.name == "GroupA" }
+                    .now,
+            )
+        }
+
+    @Test
+    fun `selectNode fallback full sync preserves in-flight optimistic selection of another group`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val multiGroupYaml =
+                """
+                proxies:
+                  - name: NodeA1
+                    type: ss
+                    server: 10.0.0.1
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeA2
+                    type: ss
+                    server: 10.0.0.2
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeB1
+                    type: ss
+                    server: 10.0.0.3
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                  - name: NodeB2
+                    type: ss
+                    server: 10.0.0.4
+                    port: 8388
+                    cipher: aes-128-gcm
+                    password: pass
+                proxy-groups:
+                  - name: GroupA
+                    type: select
+                    proxies:
+                      - NodeA1
+                      - NodeA2
+                  - name: GroupB
+                    type: select
+                    proxies:
+                      - NodeB1
+                      - NodeB2
+                """.trimIndent()
+
+            val groupBGate = CompletableDeferred<Boolean>()
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    patchNativeSelectorResult = false
+                    selectControllerProxyProvider = { group, _ ->
+                        if (group == "GroupB") groupBGate.await() else true
+                    }
+                    // GroupA 单组快照返回 null，触发全量回退 syncLiveProxyGroupsFromCore，
+                    // 而控制器返回的全量数据中 GroupB 仍为旧值 NodeB1
+                    nativeGroupSnapshotProvider = { null }
+                    liveProxies =
+                        mapOf(
+                            "GroupA" to MihomoControllerClient.LiveProxyInfo("GroupA", "Selector", "NodeA2", listOf("NodeA1", "NodeA2"), 0),
+                            "GroupB" to MihomoControllerClient.LiveProxyInfo("GroupB", "Selector", "NodeB1", listOf("NodeB1", "NodeB2"), 0),
+                        )
+                }
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/multi2.yaml" to multiGroupYaml),
+                )
+            coordinator.parseProxyGroupsFromYamlPath("/fake/multi2.yaml", profileId = "p1")
+
+            // GroupB 处于在途切换（乐观态已更新为 NodeB2），此时 GroupA 切换并触发全量回退同步
+            coordinator.selectNode("GroupB", "NodeB2", activeProfileId = "p1")
+            runCurrent()
+            coordinator.selectNode("GroupA", "NodeA2", activeProfileId = "p1")
+            runCurrent()
+
+            assertEquals(
+                "GroupA 应完成切换",
+                "NodeA2",
+                coordinator.proxyGroups.value
+                    .first { it.name == "GroupA" }
+                    .now,
+            )
+            assertEquals(
+                "GroupA 触发全量回退同步时不得覆盖 GroupB 的在途乐观选择",
+                "NodeB2",
+                coordinator.proxyGroups.value
+                    .first { it.name == "GroupB" }
+                    .now,
+            )
+
+            // 释放 GroupB 失败回滚，验证其仍可准确恢复原节点 NodeB1
+            groupBGate.complete(false)
+            runCurrent()
+            advanceUntilIdle()
+            assertEquals(
+                "NodeB1",
+                coordinator.proxyGroups.value
+                    .first { it.name == "GroupB" }
+                    .now,
+            )
+            assertFalse(coordinator.proxyGroups.value.isEmpty())
         }
 
     private fun buildCoordinator(
