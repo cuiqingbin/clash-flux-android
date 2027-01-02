@@ -7,6 +7,7 @@ import com.clashflux.android.data.ProfileStore
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.Profile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,31 +70,56 @@ internal class ProfileCoordinator(
             if (selected != null) {
                 if (fileExists(selected.filePath)) {
                     runSuspendCatching {
-                        proxyGroupCoordinator.parseProxyGroupsFromYamlPath(
-                            filePath = selected.filePath,
-                            profileId = selected.id,
-                            resolveProfileIdByPath = ::resolveProfileIdByPath,
-                        )
                         if (vpnEnv.serviceState.value == ConnectionStatus.Disconnected) {
-                            coreEnv.loadCoreConfig(selected.filePath)
-                            proxyGroupCoordinator.syncSelectorsToCore()
-                            val targetBeforeLiveSync =
-                                YamlProxyGroupParser.resolveGlobalTarget(
-                                    proxyGroupCoordinator.proxyGroups.value,
-                                )
-                            proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                            val targetAfterLiveSync =
-                                YamlProxyGroupParser.resolveGlobalTarget(
-                                    proxyGroupCoordinator.proxyGroups.value,
-                                )
-                            if (targetAfterLiveSync != null && targetAfterLiveSync != targetBeforeLiveSync) {
-                                proxyGroupCoordinator.syncGlobalSelectorToCore()
+                            val (loaded, preParsed) =
+                                coroutineScope {
+                                    val loadDeferred = async { coreEnv.loadCoreConfig(selected.filePath) }
+                                    val parseDeferred =
+                                        async(ioDispatcher) {
+                                            proxyGroupCoordinator.preparseProxyGroups(
+                                                filePath = selected.filePath,
+                                                profileId = selected.id,
+                                                resolveProfileIdByPath = ::resolveProfileIdByPath,
+                                            )
+                                        }
+                                    val isLoaded = loadDeferred.await()
+                                    if (!isLoaded) {
+                                        parseDeferred.cancel()
+                                        false to null
+                                    } else {
+                                        true to parseDeferred.await()
+                                    }
+                                }
+                            if (loaded) {
+                                proxyGroupCoordinator.resetForConfigChange()
+                                if (preParsed != null) {
+                                    proxyGroupCoordinator.commitParsedProxyGroups(preParsed, resetDelayEpoch = false)
+                                }
+                                proxyGroupCoordinator.syncSelectorsToCore()
+                                val targetBeforeLiveSync =
+                                    YamlProxyGroupParser.resolveGlobalTarget(
+                                        proxyGroupCoordinator.proxyGroups.value,
+                                    )
+                                proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
+                                val targetAfterLiveSync =
+                                    YamlProxyGroupParser.resolveGlobalTarget(
+                                        proxyGroupCoordinator.proxyGroups.value,
+                                    )
+                                if (targetAfterLiveSync != null && targetAfterLiveSync != targetBeforeLiveSync) {
+                                    proxyGroupCoordinator.syncGlobalSelectorToCore()
+                                }
+                                proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
                             }
                         } else {
+                            proxyGroupCoordinator.parseProxyGroupsFromYamlPath(
+                                filePath = selected.filePath,
+                                profileId = selected.id,
+                                resolveProfileIdByPath = ::resolveProfileIdByPath,
+                            )
                             proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                            proxyGroupCoordinator.syncGlobalSelectorToCore()
+                            proxyGroupCoordinator.syncGlobalSelectorToCoreIfNeeded()
+                            proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
                         }
-                        proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
                     }.onFailure { err ->
                         feedbackEnv.showToast(err.message ?: "加载当前配置失败", long = true)
                     }
@@ -160,6 +187,7 @@ internal class ProfileCoordinator(
         executeProfileImport(
             errorFallback = "本地配置导入失败",
             successToast = { "本地配置「${it.name}」导入成功" },
+            preloadedYaml = yamlText,
             action = { profileStore.importLocalYamlProfile(name, yamlText) },
         )
 
@@ -227,15 +255,27 @@ internal class ProfileCoordinator(
                 return@launch
             }
             try {
+                val previousSelectedId = _profiles.value.find { it.isSelected }?.id
                 val (updatedList, active) =
                     profileStore.deleteProfile(profileId).getOrElse { err ->
                         feedbackEnv.showToast(err.message ?: "删除配置失败", long = true)
                         return@launch
                     }
                 _profiles.value = updatedList
-                if (active != null && fileExists(active.filePath)) {
-                    applyActiveProfilePath(active.filePath, profileId = active.id)
-                } else {
+                // 删除未选中配置且激活配置未变更时直接返回，保留现有代理组、测速结果与活跃 VPN 连接
+                if (previousSelectedId != null &&
+                    profileId != previousSelectedId &&
+                    active?.id == previousSelectedId
+                ) {
+                    return@launch
+                }
+                val applied =
+                    if (active != null && fileExists(active.filePath)) {
+                        applyActiveProfilePath(active.filePath, profileId = active.id)
+                    } else {
+                        false
+                    }
+                if (!applied) {
                     proxyGroupCoordinator.clearAll()
                     val isConnecting = vpnEnv.serviceState.value == ConnectionStatus.Connecting
                     if (vpnEnv.isVpnRunning || isConnecting) {
@@ -383,6 +423,7 @@ internal class ProfileCoordinator(
     private suspend fun executeProfileImport(
         errorFallback: String,
         successToast: (Profile) -> String,
+        preloadedYaml: String? = null,
         action: suspend () -> Result<Pair<List<Profile>, Profile>>,
     ): Result<Unit> {
         if (!_isAddingProfile.compareAndSet(expect = false, update = true)) {
@@ -400,18 +441,21 @@ internal class ProfileCoordinator(
                             return@async Result.failure(IllegalStateException(msg, err))
                         }
                     val (updatedList, createdProfile) = newProfile
-                    val applied =
-                        applyActiveProfilePath(
-                            filePath = createdProfile.filePath,
-                            profileId = createdProfile.id,
-                            toastOnFailure = false,
-                            onCoreLoaded = { _profiles.value = updatedList },
-                        )
-                    if (applied) {
-                        feedbackEnv.showToast(successToast(createdProfile))
-                        Result.success(Unit)
-                    } else {
-                        withContext(NonCancellable) {
+                    applyWithTransactionRollback(
+                        apply = {
+                            applyActiveProfilePath(
+                                filePath = createdProfile.filePath,
+                                profileId = createdProfile.id,
+                                toastOnFailure = false,
+                                preloadedYaml = preloadedYaml,
+                                onCoreLoaded = { _profiles.value = updatedList },
+                            )
+                        },
+                        onSuccess = {
+                            feedbackEnv.showToast(successToast(createdProfile))
+                            Result.success(Unit)
+                        },
+                        onRollback = { failure, cause ->
                             val rollbackErrors = mutableListOf<String>()
                             profileStore
                                 .deleteProfile(createdProfile.id)
@@ -436,23 +480,29 @@ internal class ProfileCoordinator(
                                 }.onFailure { err ->
                                     rollbackErrors.add(err.message ?: "清理临时配置失败")
                                 }
-                            val detail = coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
-                            val baseMsg =
-                                if (detail != null) {
-                                    "内核加载配置失败，未导入列表：$detail"
-                                } else {
-                                    "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
-                                }
-                            val msg =
-                                if (rollbackErrors.isNotEmpty()) {
-                                    "$baseMsg（回滚失败：${rollbackErrors.joinToString("；")}）"
-                                } else {
-                                    baseMsg
-                                }
-                            feedbackEnv.showToast(msg, long = true)
-                            Result.failure(IllegalStateException(msg))
-                        }
-                    }
+                            if (failure == WriteTransactionFailure.CANCELLED) {
+                                Result.failure(cause ?: CancellationException("导入已取消"))
+                            } else {
+                                val detail =
+                                    cause?.message?.takeIf { it.isNotBlank() }
+                                        ?: coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
+                                val baseMsg =
+                                    if (detail != null) {
+                                        "内核加载配置失败，未导入列表：$detail"
+                                    } else {
+                                        "内核加载配置失败，未导入列表，请检查链接或 YAML 内容"
+                                    }
+                                val msg =
+                                    if (rollbackErrors.isNotEmpty()) {
+                                        "$baseMsg（回滚失败：${rollbackErrors.joinToString("；")}）"
+                                    } else {
+                                        baseMsg
+                                    }
+                                feedbackEnv.showToast(msg, long = true)
+                                Result.failure(IllegalStateException(msg, cause))
+                            }
+                        },
+                    )
                 } finally {
                     _isAddingProfile.value = false
                 }
@@ -516,20 +566,57 @@ internal class ProfileCoordinator(
                     if (!stillPresent) {
                         return@onSuccess
                     }
-                    val applied =
+                    ok =
                         if (updatedProfile.isSelected) {
-                            applyActiveProfilePath(
-                                updatedProfile.filePath,
-                                profileId = updatedProfile.id,
-                                toastOnFailure = !silent,
+                            applyWithTransactionRollback(
+                                apply = {
+                                    applyActiveProfilePath(
+                                        filePath = updatedProfile.filePath,
+                                        profileId = updatedProfile.id,
+                                        toastOnFailure = !silent,
+                                    )
+                                },
+                                onSuccess = {
+                                    if (!silent) {
+                                        feedbackEnv.showToast("配置更新成功")
+                                    }
+                                    true
+                                },
+                                onRollback = { failure, _ ->
+                                    val rolledBack = profileStore.restoreProfileBackup(profileId)
+                                    if (rolledBack.isSuccess) {
+                                        val restored = rolledBack.getOrNull() ?: updatedProfile
+                                        val refreshedList =
+                                            runSuspendCatching { profileStore.loadProfiles() }
+                                                .getOrNull()
+                                                ?.takeIf { list -> list.any { it.id == restored.id } }
+                                        if (refreshedList != null) {
+                                            _profiles.value = refreshedList
+                                        } else {
+                                            _profiles.update { current ->
+                                                current.map { if (it.id == restored.id) restored else it }
+                                            }
+                                        }
+                                        applyActiveProfilePath(
+                                            filePath = restored.filePath,
+                                            profileId = restored.id,
+                                            toastOnFailure = false,
+                                        )
+                                        if (!silent && failure != WriteTransactionFailure.CANCELLED) {
+                                            feedbackEnv.showToast("配置加载失败，已自动恢复到更新前版本", long = true)
+                                        }
+                                    } else if (!silent && failure == WriteTransactionFailure.FAILED_WITH_EXCEPTION) {
+                                        feedbackEnv.showToast("配置加载失败，且恢复备份失败", long = true)
+                                    }
+                                    false
+                                },
                             )
                         } else {
+                            if (!silent) {
+                                feedbackEnv.showToast("配置更新成功")
+                            }
                             true
                         }
-                    ok = applied
-                    if (applied && !silent) {
-                        feedbackEnv.showToast("配置更新成功")
-                    }
                 }.onFailure { err ->
                     if (!silent) {
                         feedbackEnv.showToast(err.message ?: "更新失败", long = true)
@@ -572,13 +659,70 @@ internal class ProfileCoordinator(
         }
     }
 
+    private enum class WriteTransactionFailure {
+        LOAD_RETURNED_FALSE,
+        CANCELLED,
+        FAILED_WITH_EXCEPTION,
+    }
+
+    /**
+     * 统一封装配置写入后的内核加载与 [NonCancellable] 回滚边界：
+     * 集中处理加载返回 `false`、协程取消（回滚后原样重抛 [CancellationException]）以及非取消异常三种失败路径。
+     */
+    private suspend fun <T> applyWithTransactionRollback(
+        apply: suspend () -> Boolean,
+        onSuccess: suspend () -> T,
+        onRollback: suspend (failure: WriteTransactionFailure, cause: Throwable?) -> T,
+    ): T {
+        val applied =
+            try {
+                apply()
+            } catch (ce: CancellationException) {
+                withContext(NonCancellable) {
+                    onRollback(WriteTransactionFailure.CANCELLED, ce)
+                }
+                throw ce
+            } catch (e: Exception) {
+                return withContext(NonCancellable) {
+                    onRollback(WriteTransactionFailure.FAILED_WITH_EXCEPTION, e)
+                }
+            }
+        return if (applied) {
+            onSuccess()
+        } else {
+            withContext(NonCancellable) {
+                onRollback(WriteTransactionFailure.LOAD_RETURNED_FALSE, null)
+            }
+        }
+    }
+
     private suspend fun applyActiveProfilePath(
         filePath: String,
         profileId: String? = null,
         toastOnFailure: Boolean = true,
+        preloadedYaml: String? = null,
         onCoreLoaded: (() -> Unit)? = null,
     ): Boolean {
-        val loaded = coreEnv.loadCoreConfig(filePath)
+        val (loaded, preParsed) =
+            coroutineScope {
+                val loadDeferred = async { coreEnv.loadCoreConfig(filePath) }
+                val parseDeferred =
+                    async(ioDispatcher) {
+                        proxyGroupCoordinator.preparseProxyGroups(
+                            filePath = filePath,
+                            profileId = profileId,
+                            resolveProfileIdByPath = ::resolveProfileIdByPath,
+                            preloadedYaml = preloadedYaml,
+                        )
+                    }
+                val isLoaded = loadDeferred.await()
+                if (!isLoaded) {
+                    parseDeferred.cancel()
+                    false to null
+                } else {
+                    true to parseDeferred.await()
+                }
+            }
         if (!loaded) {
             if (toastOnFailure) {
                 val detail = coreEnv.lastCoreLoadError()?.takeIf { it.isNotBlank() }
@@ -594,16 +738,13 @@ internal class ProfileCoordinator(
         }
         onCoreLoaded?.invoke()
         proxyGroupCoordinator.resetForConfigChange()
-        proxyGroupCoordinator.parseProxyGroupsFromYamlPath(
-            filePath = filePath,
-            profileId = profileId,
-            resolveProfileIdByPath = ::resolveProfileIdByPath,
-            resetDelayEpoch = false,
-        )
+        if (preParsed != null) {
+            proxyGroupCoordinator.commitParsedProxyGroups(preParsed, resetDelayEpoch = false)
+        }
         proxyGroupCoordinator.syncSelectorsToCore()
         proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
         if (vpnEnv.isVpnRunning) {
-            onCloseAllConnections()
+            runSuspendCatching { onCloseAllConnections() }
         }
         proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
         return true
@@ -621,18 +762,28 @@ internal class ProfileCoordinator(
         if (!savedProfile.isSelected) {
             return true
         }
-        val applied = applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = true)
-        if (applied) {
-            return true
-        }
-        withContext(NonCancellable) {
-            val rolledBack = profileStore.restoreProfileBackup(profileId)
-            if (rolledBack.isSuccess) {
-                applyActiveProfilePath(savedProfile.filePath, profileId = savedProfile.id, toastOnFailure = false)
-                feedbackEnv.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
-            }
-        }
-        return false
+        return applyWithTransactionRollback(
+            apply = {
+                applyActiveProfilePath(
+                    filePath = savedProfile.filePath,
+                    profileId = savedProfile.id,
+                    toastOnFailure = true,
+                    preloadedYaml = sanitizedYaml,
+                )
+            },
+            onSuccess = { true },
+            onRollback = { failure, _ ->
+                val rolledBack = profileStore.restoreProfileBackup(profileId)
+                if (rolledBack.isSuccess) {
+                    val restored = rolledBack.getOrNull() ?: savedProfile
+                    applyActiveProfilePath(restored.filePath, profileId = restored.id, toastOnFailure = false)
+                    if (failure != WriteTransactionFailure.CANCELLED) {
+                        feedbackEnv.showToast("配置加载失败，已自动恢复到修改前版本", long = true)
+                    }
+                }
+                false
+            },
+        )
     }
 
     private fun resolveProfileIdByPath(filePath: String): String? = _profiles.value.find { it.filePath == filePath }?.id

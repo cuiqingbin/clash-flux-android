@@ -550,11 +550,199 @@ class ProxyGroupCoordinatorTest {
             assertFalse(coordinator.proxyGroups.value.isEmpty())
         }
 
+    @Test
+    fun `selectNode releases groupMutex before calling showToast on failure`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val toastGate = CompletableDeferred<Unit>()
+            var toastCalled = false
+            var attempt = 0
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    patchNativeSelectorResult = false
+                    selectControllerProxyProvider = { group, _ ->
+                        if (group == "Proxy") {
+                            attempt++
+                            attempt != 1
+                        } else {
+                            true
+                        }
+                    }
+                }
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml),
+                    onShowToast = { _, _ ->
+                        toastCalled = true
+                        toastGate.await()
+                    },
+                )
+            coordinator.parseProxyGroupsFromYamlPath("/fake/p1.yaml", profileId = "p1")
+
+            // 第 1 次切换失败并在 showToast 处挂起
+            coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+            runCurrent()
+            assertTrue("失败分支应调用 showToast", toastCalled)
+            assertEquals(
+                "失败后应回滚到原节点 NodeA",
+                "NodeA",
+                coordinator.proxyGroups.value
+                    .single()
+                    .now,
+            )
+
+            // 在 Toast 仍挂起时发起同组第 2 次切换，应立即获取 groupMutex 并成功，不被 Toast 阻塞
+            coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+            runCurrent()
+            assertEquals("同组后续切换不应被失败 Toast 阻塞", 2, attempt)
+            assertEquals(
+                "NodeB",
+                coordinator.proxyGroups.value
+                    .single()
+                    .now,
+            )
+
+            toastGate.complete(Unit)
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `syncSelectedGroupSnapshotFromCore queries target group and GLOBAL concurrently and falls back on null`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val yamlWithGlobal =
+                sampleYaml +
+                    "\n" +
+                    """
+                    - name: GLOBAL
+                      type: select
+                      proxies:
+                        - Proxy
+                        - NodeA
+                        - NodeB
+                    """.trimIndent().prependIndent("  ")
+            val queried = mutableListOf<String>()
+            val inFlight = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    nativeGroupSnapshotProvider = { name ->
+                        queried.add(name)
+                        val active = inFlight.incrementAndGet()
+                        maxConcurrent.accumulateAndGet(active, ::maxOf)
+                        try {
+                            delay(100)
+                            YamlProxyGroupParser.BridgeGroupSnapshot(
+                                type = "Selector",
+                                now = "NodeB",
+                                nodes = listOf(ProxyNode("NodeA", "ss", 20), ProxyNode("NodeB", "ss", 15)),
+                                delays = mapOf("NodeA" to 20, "NodeB" to 15),
+                            )
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    }
+                }
+            val coordinator =
+                buildCoordinator(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/global.yaml" to yamlWithGlobal),
+                )
+            coordinator.parseProxyGroupsFromYamlPath("/fake/global.yaml", profileId = "p1")
+
+            val startMs = testScheduler.currentTime
+            coordinator.selectNode("Proxy", "NodeB", activeProfileId = "p1")
+            advanceUntilIdle()
+            val elapsedMs = testScheduler.currentTime - startMs
+
+            assertTrue(queried.containsAll(listOf("Proxy", "GLOBAL")))
+            assertEquals("目标组与 GLOBAL 快照应并发执行", 2, maxConcurrent.get())
+            assertEquals("目标组与 GLOBAL 快照应并发查询，耗时应为 100ms 而非 200ms", 100L, elapsedMs)
+
+            // 当 GLOBAL 快照返回 null 时，应回退至全量同步 syncLiveProxyGroupsFromCore
+            var liveQueryCalls = 0
+            proxyEnv.liveProxiesProvider = {
+                liveQueryCalls++
+                mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "NodeB"), 0),
+                    "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "Selector", "NodeA", listOf("Proxy", "NodeA", "NodeB"), 0),
+                )
+            }
+            proxyEnv.nativeGroupSnapshotProvider = { name ->
+                if (name == "GLOBAL") {
+                    null
+                } else {
+                    YamlProxyGroupParser.BridgeGroupSnapshot("Selector", "NodeA", emptyList(), emptyMap())
+                }
+            }
+            coordinator.selectNode("Proxy", "NodeA", activeProfileId = "p1")
+            advanceUntilIdle()
+            assertEquals("任一快照返回 null 时应回退调用全量同步", 1, liveQueryCalls)
+        }
+
+    @Test
+    fun `syncGlobalSelectorToCoreIfNeeded skips sync when live GLOBAL matches target and syncs otherwise`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val patched = mutableListOf<Pair<String, String>>()
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    patchNativeSelectorProvider = { group, node ->
+                        patched.add(group to node)
+                        true
+                    }
+                    liveProxies =
+                        mapOf(
+                            "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "NodeB"), 0),
+                            "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "Selector", "NodeA", listOf("Proxy", "NodeA", "NodeB"), 0),
+                        )
+                }
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml),
+                )
+            coordinator.parseProxyGroupsFromYamlPath("/fake/p1.yaml", profileId = "p1")
+
+            // 1. GLOBAL.now == 期望目标 NodeA -> 跳过同步
+            coordinator.syncLiveProxyGroupsFromCore()
+            coordinator.syncGlobalSelectorToCoreIfNeeded()
+            assertTrue("GLOBAL 已与期望目标一致时不应触发冗余同步", patched.isEmpty())
+
+            // 2. GLOBAL.now == DIRECT != NodeA -> 触发同步
+            proxyEnv.liveProxies =
+                mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "NodeB"), 0),
+                    "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "Selector", "DIRECT", listOf("Proxy", "NodeA", "NodeB"), 0),
+                )
+            coordinator.syncLiveProxyGroupsFromCore()
+            coordinator.syncGlobalSelectorToCoreIfNeeded()
+            assertEquals(listOf("GLOBAL" to "NodeA"), patched)
+
+            // 3. 实时快照缺失 GLOBAL -> 触发同步
+            patched.clear()
+            proxyEnv.liveProxies =
+                mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeB", listOf("NodeA", "NodeB"), 0),
+                )
+            coordinator.syncLiveProxyGroupsFromCore()
+            coordinator.syncGlobalSelectorToCoreIfNeeded()
+            assertEquals(listOf("GLOBAL" to "NodeB"), patched)
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         proxyEnv: FakeProxyControlEnvironment,
         files: Map<String, String>,
+        onShowToast: suspend (String, Boolean) -> Unit = { _, _ -> },
     ): ProxyGroupCoordinator {
         val delayEnv =
             object : ProxyDelayEnvironment {
@@ -576,7 +764,7 @@ class ProxyGroupCoordinatorTest {
                 override suspend fun showToast(
                     message: String,
                     long: Boolean,
-                ) = Unit
+                ) = onShowToast(message, long)
             }
         return ProxyGroupCoordinator(
             scope = scope,
@@ -597,6 +785,7 @@ class ProxyGroupCoordinatorTest {
         var nativeGroupNamesProvider: suspend () -> List<String> = { emptyList() }
         var nativeGroupSnapshotProvider: suspend (String) -> YamlProxyGroupParser.BridgeGroupSnapshot? = { null }
         var patchNativeSelectorResult: Boolean = true
+        var patchNativeSelectorProvider: ((String, String) -> Boolean)? = null
         var selectControllerProxyProvider: suspend (String, String) -> Boolean = { _, _ -> true }
 
         override fun getSelectorChoice(groupName: String): String? = selectors[groupName]
@@ -611,7 +800,7 @@ class ProxyGroupCoordinatorTest {
         override fun patchNativeSelector(
             groupName: String,
             nodeName: String,
-        ): Boolean = patchNativeSelectorResult
+        ): Boolean = patchNativeSelectorProvider?.invoke(groupName, nodeName) ?: patchNativeSelectorResult
 
         override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = liveProxiesProvider?.invoke() ?: liveProxies
 

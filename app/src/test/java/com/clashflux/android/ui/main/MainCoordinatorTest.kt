@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2227,6 +2228,183 @@ class MainCoordinatorTest {
             assertTrue(env.toasts.any { it.contains(corruptMsg) })
         }
 
+    @Test
+    fun saveProfileYamlAndSelectProfile_returnImmediatelyWhenCloseAllControllerConnectionsHangs() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "P1", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val p2 = Profile(id = "p2", name = "P2", url = "", filePath = "/fake/p2.yaml", isSelected = false)
+            val yaml2 = sampleYaml.replace("NodeA", "NodeAlt")
+            val hangGate = CompletableDeferred<Boolean>()
+            val env =
+                FakeMainRuntimeEnvironment().apply {
+                    serviceStateFlow.value = ConnectionStatus.Connected
+                    liveConnectionsResult =
+                        listOf(
+                            ConnectionItem(
+                                id = "conn-1",
+                                metadata = ConnectionMetadata(host = "example.com", destinationPort = "443"),
+                                chains = listOf("Proxy"),
+                            ),
+                        )
+                    closeAllConnectionsHandler = { hangGate.await() }
+                }
+            val profileStore =
+                FakeProfileStore(
+                    initialProfiles = listOf(p1, p2),
+                    initialYamls = mapOf("p1" to sampleYaml, "p2" to yaml2),
+                )
+            val coordinator =
+                MainCoordinator(
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    settingsStore = FakeSettingsStore(AppSettings()),
+                    profileStore = profileStore,
+                    env = env,
+                    fileExists = { true },
+                    readFileText = { path -> if (path == "/fake/p2.yaml") yaml2 else sampleYaml },
+                )
+
+            coordinator.start(autoLoadSavedProfiles = true)
+            coordinator.setConnectionsMonitoringActive(true)
+            runCurrent()
+            assertEquals(1, coordinator.connections.value.size)
+
+            // 1. saveProfileYaml：closeAllControllerConnections 挂起时仍立即返回 true、清空连接并触发延迟预热
+            env.groupDelayCalls.clear()
+            val saveDeferred = async { coordinator.saveProfileYaml("p1", sampleYaml) }
+            runCurrent()
+            assertTrue("saveProfileYaml 不得被挂起的连接清理阻塞", saveDeferred.isCompleted)
+            assertTrue(saveDeferred.await())
+            assertTrue("保存后应立即清空 UI 活跃连接", coordinator.connections.value.isEmpty())
+            assertTrue("保存后应立即调度主组延迟预热", env.groupDelayCalls.contains("Proxy"))
+            assertFalse("后台连接清理仍在挂起状态", hangGate.isCompleted)
+
+            // 2. selectProfile：切换配置同样不被挂起的连接清理阻塞
+            env.groupDelayCalls.clear()
+            coordinator.selectProfile("p2")
+            runCurrent()
+            assertEquals(
+                "p2",
+                coordinator.profiles.value
+                    .first { it.isSelected }
+                    .id,
+            )
+            assertTrue(coordinator.connections.value.isEmpty())
+            assertTrue("切换配置后应立即调度主组延迟预热", env.groupDelayCalls.contains("Proxy"))
+
+            hangGate.complete(true)
+            runCurrent()
+        }
+
+    @Test
+    fun onConnected_skipsRedundantGlobalSyncWhenLiveGlobalMatchesTargetAndSyncsWhenMismatched() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "P1", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            val env = FakeMainRuntimeEnvironment()
+            val coordinator =
+                MainCoordinator(
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    settingsStore = FakeSettingsStore(AppSettings()),
+                    profileStore = FakeProfileStore(listOf(p1), mapOf("p1" to sampleYaml)),
+                    env = env,
+                    fileExists = { true },
+                    readFileText = { sampleYaml },
+                )
+
+            coordinator.start(autoLoadSavedProfiles = true)
+            runCurrent()
+            env.nativeSelectorPatches.clear()
+            env.controllerSelectorPatches.clear()
+
+            // 1. 实时快照中 GLOBAL.now 已等于期望目标 NodeA -> onConnected 不再触发冗余 GLOBAL 同步
+            env.liveProxiesResult =
+                mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "DIRECT"), 0),
+                    "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "Selector", "NodeA", listOf("Proxy", "NodeA", "DIRECT"), 0),
+                )
+            env.serviceStateFlow.value = ConnectionStatus.Connected
+            runCurrent()
+
+            assertTrue(
+                "GLOBAL.now 已匹配目标时不应调用 patchNativeSelector(GLOBAL)",
+                env.nativeSelectorPatches.none { it.first == YamlProxyGroupParser.GLOBAL_GROUP_NAME },
+            )
+            assertTrue(
+                "GLOBAL.now 已匹配目标时不应调用 selectControllerProxy(GLOBAL)",
+                env.controllerSelectorPatches.none { it.first == YamlProxyGroupParser.GLOBAL_GROUP_NAME },
+            )
+
+            // 2. 实时快照中 GLOBAL.now 为 DIRECT（与期望目标 NodeA 不一致）-> onConnected 触发 GLOBAL 同步
+            env.serviceStateFlow.value = ConnectionStatus.Disconnected
+            runCurrent()
+            env.liveProxiesResult =
+                mapOf(
+                    "Proxy" to MihomoControllerClient.LiveProxyInfo("Proxy", "Selector", "NodeA", listOf("NodeA", "DIRECT"), 0),
+                    "GLOBAL" to MihomoControllerClient.LiveProxyInfo("GLOBAL", "Selector", "DIRECT", listOf("Proxy", "NodeA", "DIRECT"), 0),
+                )
+            env.serviceStateFlow.value = ConnectionStatus.Connected
+            runCurrent()
+
+            assertTrue(
+                "GLOBAL.now 与目标不一致时应触发同步",
+                env.nativeSelectorPatches.contains(YamlProxyGroupParser.GLOBAL_GROUP_NAME to "NodeA"),
+            )
+        }
+
+    @Test
+    fun saveProfileYamlAndImportLocal_avoidDiskRereadAndDoNotWaitForSlowConnectionCleanup() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val p1 = Profile(id = "p1", name = "P1", url = "", filePath = "/fake/p1.yaml", isSelected = true)
+            var diskReadCount = 0
+            val env =
+                FakeMainRuntimeEnvironment().apply {
+                    serviceStateFlow.value = ConnectionStatus.Connected
+                    loadCoreConfigHandler = {
+                        delay(100)
+                        true
+                    }
+                    closeAllConnectionsHandler = {
+                        delay(8_000)
+                        true
+                    }
+                }
+            val profileStore =
+                FakeProfileStore(
+                    initialProfiles = listOf(p1),
+                    initialYamls = mapOf("p1" to sampleYaml),
+                )
+            val coordinator =
+                MainCoordinator(
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    settingsStore = FakeSettingsStore(AppSettings()),
+                    profileStore = profileStore,
+                    env = env,
+                    fileExists = { true },
+                    readFileText = {
+                        diskReadCount++
+                        sampleYaml
+                    },
+                )
+
+            val startMs = testScheduler.currentTime
+            assertTrue(coordinator.saveProfileYaml("p1", sampleYaml))
+            val saveElapsedMs = testScheduler.currentTime - startMs
+
+            assertEquals("编辑保存复用内存 YAML，磁盘读取次数应为 0", 0, diskReadCount)
+            assertEquals("编辑保存耗时应仅等于内核加载耗时 100ms，不被 8000ms 连接清理阻塞", 100L, saveElapsedMs)
+
+            val importStartMs = testScheduler.currentTime
+            assertTrue(coordinator.importLocalProfile("Local", sampleYaml).isSuccess)
+            val importElapsedMs = testScheduler.currentTime - importStartMs
+            assertEquals("本地导入复用内存 YAML，磁盘读取次数应为 0", 0, diskReadCount)
+            assertEquals("本地导入耗时应仅等于内核加载耗时 100ms", 100L, importElapsedMs)
+        }
+
     private class FakeSettingsStore(
         initial: AppSettings,
     ) : SettingsStore {
@@ -2455,7 +2633,8 @@ class MainCoordinatorTest {
         var directDelayResult = -1
         var applySettingsResult = true
         var liveProxiesResult: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
-        var loadCoreConfigHandler: ((String) -> Boolean)? = null
+        var loadCoreConfigHandler: (suspend (String) -> Boolean)? = null
+        var closeAllConnectionsHandler: (suspend () -> Boolean)? = null
         var lastLoadErrorValue: String? = null
         var testGroupDelayHandler: (suspend (String) -> Map<String, Int>?)? = null
         var testProxyDelayHandler: (suspend (String) -> MihomoControllerClient.ProxyDelayResult)? = null
@@ -2561,7 +2740,7 @@ class MainCoordinatorTest {
 
         override suspend fun closeAllControllerConnections(): Boolean {
             closeAllConnectionsCalls++
-            return true
+            return closeAllConnectionsHandler?.invoke() ?: true
         }
 
         override suspend fun showToast(

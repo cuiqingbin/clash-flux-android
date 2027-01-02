@@ -226,4 +226,52 @@ class ConnectionsTelemetryCoordinatorTest {
             val thrown = runCatching { coordinator.closeAllConnectionsAndClear() }.exceptionOrNull()
             assertTrue(thrown is CancellationException)
         }
+
+    @Test
+    fun closeAllConnections_clearsImmediatelyAndIsolatesAsyncControllerFailureOrHang() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val serviceState = MutableStateFlow(ConnectionStatus.Connected)
+            val hangGate = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            var shouldFail = false
+
+            val env =
+                object : ConnectionControlEnvironment {
+                    override suspend fun getLiveConnections(): List<ConnectionItem> = listOf(sampleConnection("c-1"))
+
+                    override suspend fun closeControllerConnection(id: String): Boolean = true
+
+                    override suspend fun closeAllControllerConnections(): Boolean {
+                        if (shouldFail) throw IllegalStateException("controller 500")
+                        return hangGate.await()
+                    }
+                }
+
+            val coordinator =
+                ConnectionsTelemetryCoordinator(
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    serviceState = serviceState,
+                    connectionEnv = env,
+                )
+
+            coordinator.start()
+            coordinator.setConnectionsMonitoringActive(true)
+            runCurrent()
+            assertEquals(1, coordinator.connections.value.size)
+
+            // 控制器关闭挂起时仍立即清空 UI 连接且不阻塞调用方
+            coordinator.closeAllConnections()
+            assertTrue(coordinator.connections.value.isEmpty())
+            runCurrent()
+            assertFalse(hangGate.isCompleted)
+            hangGate.complete(true)
+            runCurrent()
+
+            // 控制器关闭抛出非取消异常时不影响后续操作与协程作用域
+            shouldFail = true
+            coordinator.closeAllConnections()
+            runCurrent()
+            assertTrue(coordinator.connections.value.isEmpty())
+        }
 }

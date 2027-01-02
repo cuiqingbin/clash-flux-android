@@ -74,7 +74,7 @@ class MainCoordinator(
             feedbackEnv = env,
             proxyGroupCoordinator = proxyGroupCoordinator,
             shouldAutoUpdateProfiles = { settingsStore.getSnapshot().autoUpdateProfiles },
-            onCloseAllConnections = connectionsCoordinator::closeAllConnectionsAndClear,
+            onCloseAllConnections = { connectionsCoordinator.closeAllConnections() },
             fileExists = fileExists,
             nowMillis = nowMillis,
         )
@@ -104,7 +104,7 @@ class MainCoordinator(
             connectTimeoutMs = connectTimeoutMs,
             onConnected = {
                 proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                proxyGroupCoordinator.syncGlobalSelectorToCore()
+                proxyGroupCoordinator.syncGlobalSelectorToCoreIfNeeded()
                 proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
             },
             onDisconnected = connectionsCoordinator::onDisconnected,
