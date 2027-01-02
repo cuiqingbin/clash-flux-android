@@ -79,23 +79,22 @@ internal object InstalledAppsUidSync {
                     sharedUserId = cleanShared,
                 )
             }
-        val uidToName = linkedMapOf<Int, String>()
-        sanitized
-            .groupBy { it.sharedUserId ?: it.packageName }
-            .forEach { (groupKey, groupEntries) ->
-                val resolvedName =
-                    if (groupEntries.size == 1) {
-                        // Use the concrete package name when only one app claims a sharedUserId (e.g. Firefox).
-                        groupEntries.first().packageName
-                    } else {
-                        groupKey
-                    }
-                val uid = groupEntries.first().uid
-                uidToName.putIfAbsent(uid, resolvedName)
-            }
-        return uidToName.entries
+        return sanitized
+            .groupBy { it.uid }
+            .entries
             .sortedBy { it.key }
-            .joinToString(",") { (uid, name) -> "$uid:$name" }
+            .joinToString(",") { (uid, groupEntries) ->
+                val distinctPackages = groupEntries.map { it.packageName }.distinct()
+                val resolvedName =
+                    if (distinctPackages.size == 1) {
+                        // 仅对应单一包名时保留具体包名（兼容如 Firefox 单应用声明 sharedUserId 的场景）
+                        distinctPackages.first()
+                    } else {
+                        // 多个不同包名共享同一 UID 时取首个非空 sharedUserId，均为空则回退首个包名
+                        groupEntries.firstNotNullOfOrNull { it.sharedUserId } ?: distinctPackages.first()
+                    }
+                "$uid:$resolvedName"
+            }
     }
 
     private fun sanitizeAppToken(raw: String): String? {

@@ -116,11 +116,11 @@ internal object ClashProxyGroupEditor {
         val oldSet = oldNames.toSet()
         val newSet = newNames.toSet()
 
-        // 列表长度一致且仅对应位置名称变更时，按位置配对重命名
+        // 列表长度一致且仅对应位置名称变更时，按位置配对重命名（排除新名已存在于旧列表的删旧加新场景）
         val renameMap = mutableMapOf<String, String>()
         if (oldNames.size == newNames.size) {
             for (i in oldNames.indices) {
-                if (oldNames[i] != newNames[i] && oldNames[i] !in newSet) {
+                if (oldNames[i] != newNames[i] && oldNames[i] !in newSet && newNames[i] !in oldSet) {
                     renameMap[oldNames[i]] = newNames[i]
                 }
             }
@@ -165,12 +165,27 @@ internal object ClashProxyGroupEditor {
             }
 
             if (addedNames.isNotEmpty() && hadProxyNodes) {
-                val builtInsAtTail = nextList.filter { it in builtInPolicies }
-                val nonBuiltIns = nextList.filterNot { it in builtInPolicies }
+                val ordered = nextList.toList()
+                var trailingBuiltInStart = ordered.size
+                while (trailingBuiltInStart > 0 && ordered[trailingBuiltInStart - 1] in builtInPolicies) {
+                    trailingBuiltInStart--
+                }
+                // 仅将新节点插入尾部连续内置策略之前，保留首部或中间位置的内置策略；
+                // 若原有节点已全部删除导致仅剩内置策略，则根据原首项是否为内置策略决定追加在其后或插在其前。
+                val insertIndex =
+                    if (trailingBuiltInStart == 0 && ordered.isNotEmpty() && currentList.firstOrNull() in builtInPolicies) {
+                        ordered.size
+                    } else {
+                        trailingBuiltInStart
+                    }
                 nextList.clear()
-                nextList.addAll(nonBuiltIns)
+                for (i in 0 until insertIndex) {
+                    nextList.add(ordered[i])
+                }
                 nextList.addAll(addedNames)
-                nextList.addAll(builtInsAtTail)
+                for (i in insertIndex until ordered.size) {
+                    nextList.add(ordered[i])
+                }
                 groupModified = true
             }
 

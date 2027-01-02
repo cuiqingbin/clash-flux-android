@@ -1,7 +1,6 @@
 package com.clashflux.android.model
 
 import kotlinx.serialization.Serializable
-import java.util.Locale
 import java.util.UUID
 
 @Serializable
@@ -19,30 +18,68 @@ data class ClashRule(
         val ruleExpr =
             if (type.equals("MATCH", ignoreCase = true)) {
                 "MATCH,$policy"
+            } else if (extraFlags.isEmpty()) {
+                if (noResolve) {
+                    "$type,$payload,$policy,no-resolve"
+                } else {
+                    "$type,$payload,$policy"
+                }
             } else {
-                val flags =
-                    buildList {
-                        val seen = hashSetOf<String>()
-                        for (rawFlag in extraFlags) {
-                            val trimmed = rawFlag.trim()
-                            if (trimmed.isEmpty() || trimmed.equals("no-resolve", ignoreCase = true)) continue
-                            if (seen.add(trimmed.lowercase(Locale.ROOT))) {
-                                add(trimmed)
-                            }
-                        }
-                        if (noResolve) {
-                            add("no-resolve")
-                        }
+                val dedupedFlags = ArrayList<String>(extraFlags.size)
+                for (i in extraFlags.indices) {
+                    val trimmed = extraFlags[i].trim()
+                    if (trimmed.isEmpty() || trimmed.equals("no-resolve", ignoreCase = true)) continue
+                    if (!containsIgnoreCase(dedupedFlags, trimmed)) {
+                        dedupedFlags.add(trimmed)
                     }
-                val suffix = if (flags.isEmpty()) "" else ",${flags.joinToString(",")}"
-                "$type,$payload,$policy$suffix"
+                }
+                buildString {
+                    append(type)
+                    append(',')
+                    append(payload)
+                    append(',')
+                    append(policy)
+                    for (i in dedupedFlags.indices) {
+                        append(',')
+                        append(dedupedFlags[i])
+                    }
+                    if (noResolve) {
+                        append(",no-resolve")
+                    }
+                }
             }
         val escaped = ruleExpr.replace("'", "''")
         return "  - '$escaped'$customMarker"
     }
 
     companion object {
-        private fun stripControlChars(s: String): String = s.filter { it >= ' ' || it == '\t' }
+        private fun containsIgnoreCase(
+            list: List<String>,
+            candidate: String,
+        ): Boolean {
+            for (i in list.indices) {
+                if (list[i].equals(candidate, ignoreCase = true)) return true
+            }
+            return false
+        }
+
+        private fun stripControlChars(s: String): String {
+            for (i in s.indices) {
+                val c = s[i]
+                if (c < ' ' && c != '\t') {
+                    val sb = StringBuilder(s.length)
+                    sb.append(s, 0, i)
+                    for (j in i + 1 until s.length) {
+                        val cj = s[j]
+                        if (cj >= ' ' || cj == '\t') {
+                            sb.append(cj)
+                        }
+                    }
+                    return sb.toString()
+                }
+            }
+            return s
+        }
 
         private fun stripInlineComment(line: String): Pair<String, Boolean> {
             var inSingle = false
@@ -84,7 +121,7 @@ data class ClashRule(
          * Split on top-level commas only so compound rules like AND,((DOMAIN,a), (NETWORK,tcp)),PROXY keep their payload intact.
          */
         private fun splitTopLevelCommas(input: String): List<String> {
-            val parts = mutableListOf<String>()
+            val parts = ArrayList<String>(4)
             val current = StringBuilder()
             var parenDepth = 0
             var inSingle = false
@@ -112,7 +149,7 @@ data class ClashRule(
                     }
 
                     !inSingle && !inDouble && parenDepth == 0 && c == ',' -> {
-                        parts.add(stripControlChars(current.toString()).trim())
+                        parts.add(unquoteOuter(current.toString()))
                         current.clear()
                     }
 
@@ -122,9 +159,9 @@ data class ClashRule(
                 }
             }
             if (current.isNotEmpty()) {
-                parts.add(stripControlChars(current.toString()).trim())
+                parts.add(unquoteOuter(current.toString()))
             }
-            return parts.map { unquoteOuter(it) }
+            return parts
         }
 
         fun fromLine(
@@ -153,17 +190,31 @@ data class ClashRule(
                         policy = parts[1],
                         isCustom = isCustom,
                     )
-                } else if (parts.size >= 3) {
+                } else if (parts.size == 3) {
+                    return ClashRule(
+                        id = ruleId,
+                        type = type,
+                        payload = parts[1],
+                        policy = parts[2],
+                        noResolve = false,
+                        isCustom = isCustom,
+                        extraFlags = emptyList(),
+                    )
+                } else if (parts.size > 3) {
                     var hasNoResolve = false
-                    val extraFlags = mutableListOf<String>()
-                    val seenExtraFlags = hashSetOf<String>()
-                    for (flag in parts.drop(3)) {
-                        val trimmedFlag = flag.trim()
+                    var extraFlags: MutableList<String>? = null
+                    for (i in 3 until parts.size) {
+                        val trimmedFlag = parts[i].trim()
                         if (trimmedFlag.isEmpty()) continue
                         if (trimmedFlag.equals("no-resolve", ignoreCase = true)) {
                             hasNoResolve = true
-                        } else if (seenExtraFlags.add(trimmedFlag.lowercase(Locale.ROOT))) {
-                            extraFlags.add(trimmedFlag)
+                        } else {
+                            val list = extraFlags
+                            if (list == null) {
+                                extraFlags = ArrayList<String>(parts.size - i).apply { add(trimmedFlag) }
+                            } else if (!containsIgnoreCase(list, trimmedFlag)) {
+                                list.add(trimmedFlag)
+                            }
                         }
                     }
                     return ClashRule(
@@ -173,7 +224,7 @@ data class ClashRule(
                         policy = parts[2],
                         noResolve = hasNoResolve,
                         isCustom = isCustom,
-                        extraFlags = extraFlags,
+                        extraFlags = extraFlags ?: emptyList(),
                     )
                 }
             }

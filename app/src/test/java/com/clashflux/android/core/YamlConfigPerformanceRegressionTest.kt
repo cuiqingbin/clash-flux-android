@@ -363,4 +363,31 @@ class YamlConfigPerformanceRegressionTest {
         )
         assertEquals(6, completedRules.size)
     }
+
+    @Test
+    fun largeRuleSet_parseAndRenderHotLoopHandlesTenThousandAndFiftyThousandRules() {
+        for (ruleCount in listOf(10_000, 50_000)) {
+            val yaml = buildLargeYaml(ruleCount)
+            ClashConfigEditor.resetParseCountersForTesting()
+
+            val tParse = System.nanoTime()
+            val parsed = ClashRulesEditor.parseRules(yaml, generateIds = false)
+            val parseMs = (System.nanoTime() - tParse) / 1_000_000L
+
+            assertEquals(ruleCount + 1, parsed.size)
+            assertEquals("DOMAIN-SUFFIX", parsed.first().type)
+            assertEquals("MATCH", parsed.last().type)
+            assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
+
+            val tRender = System.nanoTime()
+            val rendered = ClashRulesEditor.renderRulesSection(parsed)
+            val renderMs = (System.nanoTime() - tRender) / 1_000_000L
+
+            assertTrue(rendered.startsWith("rules:\n"))
+            assertTrue(rendered.contains("DOMAIN-SUFFIX,site${ruleCount - 1}.example.com,Proxy"))
+            assertTrue(rendered.endsWith("  - 'MATCH,Proxy'"))
+
+            println("$ruleCount-rule hot-loop benchmark: parseRules=${parseMs}ms, renderRulesSection=${renderMs}ms")
+        }
+    }
 }

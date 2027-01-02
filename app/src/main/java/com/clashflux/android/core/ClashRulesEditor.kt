@@ -304,13 +304,15 @@ internal object ClashRulesEditor {
         }
     }
 
-    fun renderRulesSection(newRules: List<ClashRule>): String =
-        buildString {
+    fun renderRulesSection(newRules: List<ClashRule>): String {
+        if (newRules.isEmpty()) return "rules: []"
+        return buildString(8 + newRules.size * 52) {
             appendLine("rules:")
             for (rule in newRules) {
                 appendLine(rule.toRuleLine())
             }
         }.trimEnd()
+    }
 
     private fun saveRulesSanitized(
         sanitizedYaml: String,
