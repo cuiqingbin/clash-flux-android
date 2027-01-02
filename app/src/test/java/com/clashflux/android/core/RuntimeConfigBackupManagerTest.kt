@@ -92,6 +92,10 @@ class RuntimeConfigBackupManagerTest {
             fingerprint.runtimeSettingsHash,
         )
         assertFalse(fingerprint.bypassLan)
+        assertFalse(fingerprint.ipv6Enabled)
+
+        val ipv6Fingerprint = RuntimeConfigBackupManager.buildConfigFingerprint(configFile, settings.copy(ipv6Enabled = true))
+        assertTrue(ipv6Fingerprint.ipv6Enabled)
     }
 
     @Test

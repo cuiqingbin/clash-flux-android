@@ -294,7 +294,10 @@ object MihomoControllerClient {
             val payload =
                 buildJsonObject {
                     mode?.let { put("mode", it.coreValue) }
-                    allowLan?.let { put("allow-lan", it) }
+                    allowLan?.let {
+                        put("allow-lan", it)
+                        put("bind-address", if (it) "*" else CONTROLLER_HOST)
+                    }
                     ipv6?.let { put("ipv6", it) }
                     logLevel?.let { put("log-level", it) }
                     mixedPort?.let { put("mixed-port", it) }

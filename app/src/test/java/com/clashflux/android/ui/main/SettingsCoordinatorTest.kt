@@ -10,7 +10,9 @@ import com.clashflux.android.data.SettingsStore
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.model.ProxyMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -402,6 +404,247 @@ class SettingsCoordinatorTest {
             assertEquals(1, applySettingsCalls)
         }
 
+    @Test
+    fun `single fallback contract avoids duplicate loadCoreConfig when core handles fallback`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(allowLan = false))
+            val toasts = mutableListOf<String>()
+            var applyWithFallbackCalls = 0
+            var extraLoadCoreConfigCalls = 0
+            val receivedFallbackPaths = mutableListOf<String?>()
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettingsWithFallback = { _, fallbackPath ->
+                        applyWithFallbackCalls++
+                        receivedFallbackPaths.add(fallbackPath)
+                        false
+                    },
+                    onLoadCoreConfig = {
+                        extraLoadCoreConfigCalls++
+                        true
+                    },
+                )
+
+            coordinator.setAllowLan(true)
+            runCurrent()
+
+            assertEquals(1, applyWithFallbackCalls)
+            assertEquals(listOf<String?>("/fake/active.yaml"), receivedFallbackPaths)
+            assertEquals("内核层已处理回退失败后，SettingsCoordinator 不得二次调用 loadCoreConfig", 0, extraLoadCoreConfigCalls)
+            assertFalse("失败后必须回滚 allowLan", store.getSnapshot().allowLan)
+            assertTrue(toasts.any { it.contains("局域网共享设置应用失败") })
+        }
+
+    @Test
+    fun `single runtime setting change reads settings snapshot only once`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(allowLan = false, mixedPort = 7892, httpPort = 7890, socksPort = 7891))
+            val receivedSettings = mutableListOf<AppSettings>()
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = mutableListOf(),
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = { settings ->
+                        receivedSettings.add(settings)
+                        true
+                    },
+                )
+
+            coordinator.setAllowLan(true)
+            runCurrent()
+            assertEquals("单次运行时设置变更仅应读取 1 次 getSnapshot()", 1, store.snapshotReads)
+            assertEquals(true, receivedSettings.last().allowLan)
+
+            store.snapshotReads = 0
+            val portResult = coordinator.setProxyPorts(8892, 8890, 8891)
+            assertTrue(portResult.isSuccess)
+            assertEquals("单次端口保存仅应读取 1 次 getSnapshot()", 1, store.snapshotReads)
+            assertEquals(8892, receivedSettings.last().mixedPort)
+        }
+
+    @Test
+    fun `rapid runtime setting changes coalesce into single latest-wins core update`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(proxyMode = ProxyMode.Rule, allowLan = false, logLevel = "info"))
+            val appliedPayloads = mutableListOf<AppSettings>()
+            var syncCalls = 0
+            var closeAllCalls = 0
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = mutableListOf(),
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = { settings ->
+                        appliedPayloads.add(settings)
+                        true
+                    },
+                    onSyncSelectors = { syncCalls++ },
+                    onCloseAllConnections = { closeAllCalls++ },
+                )
+
+            // 连续触发 5 次代理模式与混合开关切换，应合并为 1 次最新组合状态同步
+            coordinator.setProxyMode(ProxyMode.Global)
+            coordinator.setProxyMode(ProxyMode.Direct)
+            coordinator.setProxyMode(ProxyMode.Rule)
+            coordinator.setProxyMode(ProxyMode.Global)
+            coordinator.setProxyMode(ProxyMode.Direct)
+            coordinator.setAllowLan(true)
+            coordinator.setLogLevel("DEBUG")
+            runCurrent()
+
+            assertEquals("连续高频切换应合并为 1 次内核更新", 1, appliedPayloads.size)
+            assertEquals(ProxyMode.Direct, appliedPayloads.single().proxyMode)
+            assertTrue(appliedPayloads.single().allowLan)
+            assertEquals("debug", appliedPayloads.single().logLevel)
+            assertEquals(ProxyMode.Direct, store.getSnapshot().proxyMode)
+            assertEquals(1, syncCalls)
+            assertEquals(1, closeAllCalls)
+        }
+
+    @Test
+    fun `hanging onCloseAllConnections does not block subsequent settings or port saves`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(proxyMode = ProxyMode.Rule, allowLan = false))
+            val closeGate = CompletableDeferred<Unit>()
+            var closeStarted = false
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = mutableListOf(),
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = { true },
+                    onCloseAllConnections = {
+                        closeStarted = true
+                        closeGate.await()
+                    },
+                )
+
+            coordinator.setProxyMode(ProxyMode.Global)
+            runCurrent()
+            assertTrue("模式变更后应启动锁外关闭连接副作用", closeStarted)
+
+            // 当 onCloseAllConnections 挂起时，后续 allowLan 与 setProxyPorts 必须立即完成不被阻塞
+            coordinator.setAllowLan(true)
+            val portDeferred = async { coordinator.setProxyPorts(9892, 9890, 9891) }
+            runCurrent()
+
+            assertTrue("端口保存不应被挂起的 onCloseAllConnections 阻塞", portDeferred.isCompleted)
+            assertTrue(portDeferred.await().isSuccess)
+            assertTrue(store.getSnapshot().allowLan)
+            assertEquals(9892, store.getSnapshot().mixedPort)
+
+            closeGate.complete(Unit)
+            runCurrent()
+        }
+
+    @Test
+    fun `setProxyMode setIpv6Enabled and setBypassLan preserve callback rollback and toast semantics`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = TestSettingsStore(AppSettings(proxyMode = ProxyMode.Rule, ipv6Enabled = false, bypassLan = true))
+            val toasts = mutableListOf<String>()
+            var syncCalls = 0
+            var closeAllCalls = 0
+            var applySucceeds = true
+            var throwOnSideEffect = false
+            var activePath: String? = "/fake/active.yaml"
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    isVpnRunning = { true },
+                    activeProfilePath = { activePath },
+                    fileExists = { activePath != null },
+                    onApplySettings = { applySucceeds },
+                    onLoadCoreConfig = { applySucceeds },
+                    onSyncSelectors = {
+                        syncCalls++
+                        if (throwOnSideEffect) throw IllegalStateException("sync boom")
+                    },
+                    onCloseAllConnections = {
+                        closeAllCalls++
+                        if (throwOnSideEffect) throw IllegalStateException("close boom")
+                    },
+                )
+
+            // 1. setProxyMode 相同模式仅同步策略组，不关闭连接
+            coordinator.setProxyMode(ProxyMode.Rule)
+            runCurrent()
+            assertEquals(1, syncCalls)
+            assertEquals(0, closeAllCalls)
+
+            // 2. setProxyMode 切换模式且副作用抛非取消异常时，不回滚也不弹失败提示
+            throwOnSideEffect = true
+            coordinator.setProxyMode(ProxyMode.Global)
+            runCurrent()
+            assertEquals(ProxyMode.Global, store.getSnapshot().proxyMode)
+            assertEquals(2, syncCalls)
+            assertEquals(1, closeAllCalls)
+            assertTrue(toasts.isEmpty())
+
+            // 3. setProxyMode 失败时回滚并跳过回调
+            throwOnSideEffect = false
+            applySucceeds = false
+            coordinator.setProxyMode(ProxyMode.Direct)
+            runCurrent()
+            assertEquals(ProxyMode.Global, store.getSnapshot().proxyMode)
+            assertEquals(2, syncCalls)
+            assertEquals(1, closeAllCalls)
+            assertTrue(toasts.any { it.contains("代理模式应用失败") })
+
+            // 4. setIpv6Enabled 失败时不弹重连提示，成功时在 VPN 运行中弹重连提示
+            toasts.clear()
+            coordinator.setIpv6Enabled(true)
+            runCurrent()
+            assertFalse(store.getSnapshot().ipv6Enabled)
+            assertTrue(toasts.any { it.contains("IPv6 设置应用失败") })
+            assertFalse(toasts.any { it.contains("重连 VPN") })
+
+            toasts.clear()
+            applySucceeds = true
+            coordinator.setIpv6Enabled(true)
+            runCurrent()
+            assertTrue(store.getSnapshot().ipv6Enabled)
+            assertEquals(listOf("IPv6 设置已保存，重连 VPN 后更新隧道路由"), toasts)
+
+            // 5. setBypassLan 在无有效配置路径时跳过重载与选择器同步，但仍弹出 VPN 重连提示
+            toasts.clear()
+            activePath = null
+            val syncBeforeBypass = syncCalls
+            coordinator.setBypassLan(false)
+            runCurrent()
+            assertFalse(store.getSnapshot().bypassLan)
+            assertEquals(syncBeforeBypass, syncCalls)
+            assertEquals(listOf("绕过局域网规则已更新，重连 VPN 后更新系统路由"), toasts)
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -411,8 +654,10 @@ class SettingsCoordinatorTest {
         activeProfilePath: () -> String? = { null },
         fileExists: (String) -> Boolean = { false },
         onApplySettings: suspend (AppSettings) -> Boolean = { true },
+        onApplySettingsWithFallback: (suspend (AppSettings, String?) -> Boolean)? = null,
         onLoadCoreConfig: suspend (String) -> Boolean = { true },
         onSyncSelectors: suspend () -> Unit = {},
+        onCloseAllConnections: suspend () -> Unit = {},
     ): SettingsCoordinator {
         val coreEnv =
             object : CoreControlEnvironment {
@@ -421,6 +666,16 @@ class SettingsCoordinatorTest {
                 override suspend fun loadCoreConfig(path: String): Boolean = onLoadCoreConfig(path)
 
                 override suspend fun applySettingsUpdate(settings: AppSettings): Boolean = onApplySettings(settings)
+
+                override suspend fun applySettingsUpdate(
+                    settings: AppSettings,
+                    fallbackConfigPath: String?,
+                ): Boolean =
+                    if (onApplySettingsWithFallback != null) {
+                        onApplySettingsWithFallback(settings, fallbackConfigPath)
+                    } else {
+                        super.applySettingsUpdate(settings, fallbackConfigPath)
+                    }
 
                 override suspend fun updateGeoDatabase(): Boolean = true
             }
@@ -443,7 +698,7 @@ class SettingsCoordinatorTest {
             activeProfilePath = activeProfilePath,
             fileExists = fileExists,
             onSyncSelectors = onSyncSelectors,
-            onCloseAllConnections = {},
+            onCloseAllConnections = onCloseAllConnections,
         )
     }
 
@@ -453,8 +708,12 @@ class SettingsCoordinatorTest {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
         var throwOnSetStartOnBoot: Throwable? = null
+        var snapshotReads: Int = 0
 
-        override suspend fun getSnapshot(): AppSettings = flow.value
+        override suspend fun getSnapshot(): AppSettings {
+            snapshotReads++
+            return flow.value
+        }
 
         override suspend fun setAllowLan(enabled: Boolean) {
             flow.update { it.copy(allowLan = enabled) }

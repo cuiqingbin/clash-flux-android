@@ -16,6 +16,11 @@ import java.util.UUID
  * filesystems where atomic move is unsupported), and clean up any leftover temp file in `finally`.
  */
 object AtomicFileOps {
+    /**
+     * 流式文件拷贝的默认缓冲区大小（64 KiB），用于降低大文件写入时的系统调用开销。
+     */
+    const val DEFAULT_COPY_BUFFER_SIZE = 64 * 1024
+
     fun moveAtomicOrReplace(
         source: File,
         target: File,
@@ -64,13 +69,15 @@ object AtomicFileOps {
         input: InputStream,
         target: File,
         requireNonEmpty: Boolean = false,
+        bufferSize: Int = DEFAULT_COPY_BUFFER_SIZE,
     ): Boolean {
+        require(bufferSize > 0) { "bufferSize 必须为正整数: $bufferSize" }
         val parent = target.parentFile ?: target.absoluteFile.parentFile
         parent?.mkdirs()
         val tmp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
         return try {
             FileOutputStream(tmp).use { output ->
-                input.copyTo(output)
+                input.copyTo(output, bufferSize)
             }
             if (requireNonEmpty && (!tmp.exists() || tmp.length() == 0L)) {
                 return false
@@ -91,8 +98,14 @@ object AtomicFileOps {
         source: File,
         target: File,
         requireNonEmpty: Boolean = false,
+        bufferSize: Int = DEFAULT_COPY_BUFFER_SIZE,
     ): Boolean =
         source.inputStream().use { input ->
-            copyStreamAtomic(input, target, requireNonEmpty = requireNonEmpty)
+            copyStreamAtomic(
+                input = input,
+                target = target,
+                requireNonEmpty = requireNonEmpty,
+                bufferSize = bufferSize,
+            )
         }
 }

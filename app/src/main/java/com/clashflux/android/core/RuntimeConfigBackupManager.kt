@@ -35,6 +35,7 @@ internal object RuntimeConfigBackupManager {
             lastModified = configFile.lastModified(),
             runtimeSettingsHash = computeRuntimeSettingsHash(settings),
             bypassLan = settings.bypassLan,
+            ipv6Enabled = settings.ipv6Enabled,
         )
     }
 

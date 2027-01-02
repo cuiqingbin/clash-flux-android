@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
@@ -53,6 +54,7 @@ object MihomoCoreManager {
         val lastModified: Long,
         val runtimeSettingsHash: Int,
         val bypassLan: Boolean,
+        val ipv6Enabled: Boolean,
     )
 
     private const val TAG = "MihomoCoreManager"
@@ -90,6 +92,7 @@ object MihomoCoreManager {
         var finalizedSuccess: Boolean = false
     }
 
+    private val geoAssetsMutex = Mutex()
     private val coreMutex = Mutex()
     private val coreVersionMutex = Mutex()
     private val tunLock = Any()
@@ -182,25 +185,50 @@ object MihomoCoreManager {
         onSyncTimeZone: () -> Unit = {},
         onSubscribeLogcat: () -> Unit = {},
         nativeVersion: (() -> String)? = null,
+        geoIoDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): Boolean {
         if (isInitialized) return true
+        // 阶段一：在独立 geoAssetsMutex 内完成目录准备、并行 Geo 资源同步与默认配置写入，避免阻塞 coreMutex
+        val assetsReady =
+            geoAssetsMutex.withLock {
+                if (isInitialized) return@withLock true
+                try {
+                    if (!homeDir.exists()) {
+                        homeDir.mkdirs()
+                    }
+                    if (!homeDir.isDirectory) {
+                        throw IOException("内核主目录不可用: ${homeDir.absolutePath}")
+                    }
+                    val geoSynced =
+                        GeoAssetInstaller.syncGeoAssetsParallel(
+                            homeDir = homeDir,
+                            assetVersion = assetVersion,
+                            openAsset = openAsset,
+                            ioDispatcher = geoIoDispatcher,
+                        )
+                    if (!geoSynced) {
+                        runCatching { Log.w(TAG, "Geo 资源同步未完全成功，继续执行内核初始化") }
+                    }
+                    val defaultConfigFile = File(homeDir, "config.yaml")
+                    if (!defaultConfigFile.exists()) {
+                        AtomicFileOps.writeTextAtomic(defaultConfigFile, RuntimeConfigBackupManager.getDefaultConfig())
+                    }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核初始化失败"
+                    runCatching { Log.e(TAG, "initCoreInternal failed while preparing assets", e) }
+                    false
+                }
+            }
+        if (!assetsReady) return false
+        if (isInitialized) return true
+
+        // 阶段二：释放 geoAssetsMutex 后再获取 coreMutex 执行原生初始化，严禁两锁嵌套
         return coreMutex.withLock {
             if (isInitialized) return@withLock true
             try {
-                if (!homeDir.exists()) {
-                    homeDir.mkdirs()
-                }
-                if (!homeDir.isDirectory) {
-                    throw IOException("内核主目录不可用: ${homeDir.absolutePath}")
-                }
-                val geoSynced = GeoAssetInstaller.syncGeoAssets(homeDir, assetVersion, openAsset)
-                if (!geoSynced) {
-                    runCatching { Log.w(TAG, "Geo 资源同步未完全成功，继续执行内核初始化") }
-                }
-                val defaultConfigFile = File(homeDir, "config.yaml")
-                if (!defaultConfigFile.exists()) {
-                    AtomicFileOps.writeTextAtomic(defaultConfigFile, RuntimeConfigBackupManager.getDefaultConfig())
-                }
                 nativeInit(homeDir.absolutePath)
                 onSyncTimeZone()
                 onSubscribeLogcat()
@@ -440,18 +468,33 @@ object MihomoCoreManager {
                     }
                 }
             } else {
-                // 超时仅标记放弃并清空指纹，严禁在原生任务未结束前覆写磁盘配置
-                handle.abandoned.set(true)
-                lastLoadedFingerprint = null
-                val timeoutSeconds = (loadTimeoutMs / 1000L).coerceAtLeast(1L)
-                lastLoadError = "内核加载配置超时 (${timeoutSeconds}s)"
-                runCatching { Log.e(TAG, "Bridge.nativeLoad timed out after ${loadTimeoutMs}ms") }
-                false
+                // 超时分支在 NonCancellable + coreMutex 内以 !handle.finalized 守卫，防止覆盖已完成的收尾状态
+                withContext(NonCancellable) {
+                    coreMutex.withLock {
+                        if (handle.finalized) {
+                            handle.finalizedSuccess
+                        } else {
+                            // 超时仅标记放弃并清空指纹，严禁在原生任务未结束前覆写磁盘配置
+                            handle.abandoned.set(true)
+                            lastLoadedFingerprint = null
+                            val timeoutSeconds = (loadTimeoutMs / 1000L).coerceAtLeast(1L)
+                            lastLoadError = "内核加载配置超时 (${timeoutSeconds}s)"
+                            runCatching { Log.e(TAG, "Bridge.nativeLoad timed out after ${loadTimeoutMs}ms") }
+                            false
+                        }
+                    }
+                }
             }
         } catch (e: CancellationException) {
-            // 取消仅标记放弃并清空指纹，延迟到原生任务完成后再安全回滚
-            handle.abandoned.set(true)
-            lastLoadedFingerprint = null
+            // 取消分支在 NonCancellable + coreMutex 内以 !handle.finalized 守卫，锁外原样重抛 CancellationException
+            withContext(NonCancellable) {
+                coreMutex.withLock {
+                    if (!handle.finalized) {
+                        handle.abandoned.set(true)
+                        lastLoadedFingerprint = null
+                    }
+                }
+            }
             throw e
         } catch (e: Throwable) {
             // 原生任务以异常结束，持锁执行幂等回滚与错误记录
@@ -521,7 +564,9 @@ object MihomoCoreManager {
             inFlightNativeLoad = null
         }
 
-        val completionError = handle.completionCause.get()
+        val completionError =
+            handle.completionCause.get()
+                ?: resolveDeferredCompletionError(handle.deferred)
         if (completionError != null) {
             if (!handle.isRecoveryRollback) {
                 RuntimeConfigBackupManager.restorePreviousConfig(handle.targetFile, handle.backupFile, handle.hasBackup)
@@ -599,9 +644,17 @@ object MihomoCoreManager {
         return false
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun resolveDeferredCompletionError(deferred: CompletableDeferred<Unit>): Throwable? {
+        if (!deferred.isCompleted) return null
+        return deferred.getCompletionExceptionOrNull()
+            ?: runCatching { deferred.getCompleted() }.exceptionOrNull()
+    }
+
     suspend fun applySettingsUpdate(
         context: Context,
         settings: AppSettings,
+        fallbackConfigPath: String? = null,
     ): Boolean =
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
@@ -624,6 +677,7 @@ object MihomoCoreManager {
                     )
                 },
                 reloadFallbackConfig = { fallbackPath -> loadConfig(appContext, fallbackPath, forceReload = true) },
+                fallbackConfigPath = fallbackConfigPath,
             )
         }
 
@@ -634,6 +688,7 @@ object MihomoCoreManager {
         patchController: suspend (AppSettings) -> Boolean,
         reloadFallbackConfig: suspend (String) -> Boolean,
         drainTimeoutMs: Long = IN_FLIGHT_DRAIN_TIMEOUT_MS,
+        fallbackConfigPath: String? = null,
     ): Boolean {
         if (!ensureCoreInitialized()) return false
         val overrideApplied =
@@ -656,7 +711,7 @@ object MihomoCoreManager {
                 val current = lastLoadedFingerprint
                 if (current != null) {
                     lastLoadedFingerprint =
-                        if (current.bypassLan == settings.bypassLan) {
+                        if (current.bypassLan == settings.bypassLan && current.ipv6Enabled == settings.ipv6Enabled) {
                             current.copy(runtimeSettingsHash = computeRuntimeSettingsHash(settings))
                         } else {
                             null
@@ -665,10 +720,12 @@ object MihomoCoreManager {
             }
             return true
         }
-        val fallbackPath = lastLoadedConfigPath
-        if (!fallbackPath.isNullOrBlank()) {
+        val resolvedFallbackPath =
+            lastLoadedConfigPath?.takeIf { it.isNotBlank() }
+                ?: fallbackConfigPath?.takeIf { it.isNotBlank() }
+        if (!resolvedFallbackPath.isNullOrBlank()) {
             runCatching { Log.w(TAG, "Controller patchConfig failed; reloading active config to apply override") }
-            return reloadFallbackConfig(fallbackPath)
+            return reloadFallbackConfig(resolvedFallbackPath)
         }
         return false
     }
