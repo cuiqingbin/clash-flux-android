@@ -2,6 +2,7 @@ package com.clashflux.android.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -118,5 +119,29 @@ class SubscriptionHeaderParserTest {
             SubscriptionHeaderParser.stripSingleLineControl("  \u0000Clash\r\nFlux\t订阅\u001F  "),
         )
         assertEquals("", SubscriptionHeaderParser.stripSingleLineControl("\r\n\t\u0000  "))
+    }
+
+    @Test
+    fun deriveNameFromInput_largeMultiLineNodeListReturnsFirstLineLazily() {
+        val nodeCount = 50_000
+        val largeNodeList =
+            buildString(nodeCount * 80) {
+                append("vless://11111111-1111-1111-1111-111111111111@example.com:443?type=ws#%E9%A6%96%E6%9D%A1%E8%8A%82%E7%82%B9\n")
+                for (i in 1 until nodeCount) {
+                    append("vless://22222222-2222-2222-2222-222222222222@node")
+                    append(i)
+                    append(".example.com:443#Node-")
+                    append(i)
+                    append('\n')
+                }
+            }
+
+        val startNanos = System.nanoTime()
+        val derived = SubscriptionHeaderParser.deriveNameFromInput(largeNodeList)
+        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertEquals("首条节点", derived)
+        assertTrue("50,000 行节点输入提取首行名称耗时过长: ${elapsedMs}ms", elapsedMs < 2_000L)
+        println("deriveNameFromInput 50k-line benchmark: ${elapsedMs}ms")
     }
 }

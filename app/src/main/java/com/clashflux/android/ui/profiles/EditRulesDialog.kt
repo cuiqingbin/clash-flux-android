@@ -81,7 +81,14 @@ internal fun formatRulesForAdvancedEditor(rules: List<ClashRule>): String =
             .trim()
     }
 
-internal fun parseAdvancedEditorRules(rawText: String): List<ClashRule> = sanitizeAdvancedEditorText(rawText).lineSequence().mapNotNull { ClashRule.fromLine(it) }.toList()
+internal fun parseAdvancedEditorRules(
+    rawText: String,
+    generateIds: Boolean = true,
+): List<ClashRule> =
+    sanitizeAdvancedEditorText(rawText)
+        .lineSequence()
+        .mapNotNull { ClashRule.fromLine(it, generateId = generateIds) }
+        .toList()
 
 @Composable
 fun EditRulesDialog(
@@ -201,7 +208,8 @@ internal fun EditRulesDialogContent(
                     try {
                         val finalRules =
                             withContext(Dispatchers.Default) {
-                                parseAdvancedEditorRules(rawTextSnapshot)
+                                // 直接保存路径仅序列化规则文本，无需为每条规则分配内存 ID
+                                parseAdvancedEditorRules(rawTextSnapshot, generateIds = false)
                             }
                         onSave(finalRules)
                     } finally {

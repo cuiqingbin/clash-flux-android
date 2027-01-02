@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.clashflux.android.R
-import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.model.Profile
@@ -342,11 +341,19 @@ internal fun AddProfileDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
-    var url by rememberSaveable { mutableStateOf("") }
+    // 仅将不超过阈值的常规输入写入 Bundle，大文本只保存在内存状态中以避免 TransactionTooLargeException
+    var savedUrl by rememberSaveable { mutableStateOf("") }
+    var url by remember { mutableStateOf(savedUrl) }
+    val updateUrl: (String) -> Unit = { next ->
+        url = next
+        savedUrl = sanitizeBundleSavedText(next)
+    }
     var dialogError by rememberSaveable { mutableStateOf<String?>(null) }
     var isReadingLocalFile by remember { mutableStateOf(false) }
-    val isBusy = isAdding || isReadingLocalFile
+    var isProcessingInput by remember { mutableStateOf(false) }
+    val isBusy = isAdding || isReadingLocalFile || isProcessingInput
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
+    val inLargePastePreview = isLargePasteInput(url)
 
     val filePickerLauncher =
         rememberLauncherForActivityResult(
@@ -413,34 +420,49 @@ internal fun AddProfileDialog(
                         dialogError
                     }
 
-                ValidatedTextField(
-                    value = url,
-                    onValueChange = {
-                        url = it
-                        dialogError = null
-                    },
-                    label = "订阅 URL / 节点链接 / Base64",
-                    required = true,
-                    placeholder = "支持 HTTPS、vless://、vmess:// 等",
-                    errorMessage = urlError,
-                    enabled = !isBusy,
-                    singleLine = false,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = {
-                        if (url.isNotEmpty() && !isBusy) {
-                            IconButton(onClick = {
-                                url = ""
-                                dialogError = null
-                            }) {
-                                Icon(
-                                    painterResource(R.drawable.ic_clear),
-                                    contentDescription = stringResource(R.string.cd_clear_input),
-                                )
+                if (inLargePastePreview) {
+                    LargePastePreviewCard(
+                        text = url,
+                        label = "订阅 URL / 节点链接 / Base64",
+                        required = true,
+                        errorMessage = urlError,
+                        enabled = !isBusy,
+                        onClear = {
+                            updateUrl("")
+                            dialogError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    ValidatedTextField(
+                        value = url,
+                        onValueChange = {
+                            updateUrl(it)
+                            dialogError = null
+                        },
+                        label = "订阅 URL / 节点链接 / Base64",
+                        required = true,
+                        placeholder = "支持 HTTPS、vless://、vmess:// 等",
+                        errorMessage = urlError,
+                        enabled = !isBusy,
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            if (url.isNotEmpty() && !isBusy) {
+                                IconButton(onClick = {
+                                    updateUrl("")
+                                    dialogError = null
+                                }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_clear),
+                                        contentDescription = stringResource(R.string.cd_clear_input),
+                                    )
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
 
                 AdaptiveTwoColumnRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -449,12 +471,27 @@ internal fun AddProfileDialog(
                     first = { buttonModifier ->
                         OutlinedButton(
                             onClick = {
-                                val cleanClip = ClashConfigEditor.sanitizeYaml(readClipboardText(context)).trim()
-                                if (cleanClip.isNotEmpty()) {
-                                    url = cleanClip
-                                    dialogError = null
-                                    if (name.isBlank()) {
-                                        name = ProfileRepository.deriveNameFromInput(cleanClip)
+                                if (isBusy) return@OutlinedButton
+                                val rawClip = readClipboardText(context)
+                                if (rawClip.isBlank()) return@OutlinedButton
+                                val currentName = name
+                                isProcessingInput = true
+                                scope.launch {
+                                    try {
+                                        val (cleanClip, derivedName) =
+                                            sanitizeAddProfileClipboardInput(
+                                                rawClipboard = rawClip,
+                                                currentName = currentName,
+                                            )
+                                        if (cleanClip.isNotEmpty()) {
+                                            updateUrl(cleanClip)
+                                            dialogError = null
+                                            if (name.isBlank() && !derivedName.isNullOrBlank()) {
+                                                name = derivedName
+                                            }
+                                        }
+                                    } finally {
+                                        isProcessingInput = false
                                     }
                                 }
                             },
@@ -502,19 +539,24 @@ internal fun AddProfileDialog(
             Button(
                 onClick = {
                     if (isBusy) return@Button
-                    val cleanUrl = ClashConfigEditor.sanitizeYaml(url).trim()
-                    if (cleanUrl.isNotBlank()) {
-                        val finalName =
-                            name
-                                .filter { it >= ' ' }
-                                .trim()
-                                .ifBlank { ProfileRepository.deriveNameFromInput(cleanUrl) }
-                        dialogError = null
-                        scope.launch {
+                    val rawName = name
+                    val rawUrl = url
+                    isProcessingInput = true
+                    dialogError = null
+                    scope.launch {
+                        try {
+                            val prepared =
+                                sanitizeAddProfileSubmitInput(
+                                    rawName = rawName,
+                                    rawUrl = rawUrl,
+                                ) ?: return@launch
+                            val (finalName, cleanUrl) = prepared
                             val res = onConfirm(finalName, cleanUrl)
                             if (res.isFailure) {
                                 dialogError = res.exceptionOrNull()?.message ?: "导入失败，请检查链接或网络"
                             }
+                        } finally {
+                            isProcessingInput = false
                         }
                     }
                 },

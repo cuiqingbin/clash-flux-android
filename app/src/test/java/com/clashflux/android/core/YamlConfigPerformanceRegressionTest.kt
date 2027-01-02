@@ -7,6 +7,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 class YamlConfigPerformanceRegressionTest {
     @Rule
@@ -388,6 +390,63 @@ class YamlConfigPerformanceRegressionTest {
             assertTrue(rendered.endsWith("  - 'MATCH,Proxy'"))
 
             println("$ruleCount-rule hot-loop benchmark: parseRules=${parseMs}ms, renderRulesSection=${renderMs}ms")
+        }
+    }
+
+    @Test
+    fun largeRuleSet_parseRulesWithGeneratedIdsIsFastUniqueAndPreservesEmptyIdContract() {
+        for (ruleCount in listOf(10_000, 50_000)) {
+            val yaml = buildLargeYaml(ruleCount)
+            ClashConfigEditor.resetParseCountersForTesting()
+
+            val tParseWithIds = System.nanoTime()
+            val parsedWithIds = ClashConfigEditor.parseRules(yaml, generateIds = true)
+            val parseWithIdsMs = (System.nanoTime() - tParseWithIds) / 1_000_000L
+
+            assertEquals(ruleCount + 1, parsedWithIds.size)
+            val uniqueIds = HashSet<String>(parsedWithIds.size * 2)
+            for (rule in parsedWithIds) {
+                assertTrue("generateIds = true 时规则 ID 不应为空", rule.id.isNotBlank())
+                assertTrue("批量解析生成的规则 ID 必须在进程内唯一", uniqueIds.add(rule.id))
+            }
+
+            val parsedWithoutIds = ClashConfigEditor.parseRules(yaml, generateIds = false)
+            assertEquals(ruleCount + 1, parsedWithoutIds.size)
+            assertTrue("generateIds = false 时规则 ID 应保持空字符串", parsedWithoutIds.all { it.id.isEmpty() })
+
+            println("$ruleCount-rule generateIds=true benchmark: parseRules=${parseWithIdsMs}ms")
+        }
+    }
+
+    @Test
+    fun clashRule_atomicIdGeneratorIsUniqueAcrossConcurrentThreads() {
+        val threadCount = 8
+        val rulesPerThread = 2_500
+        val executor = Executors.newFixedThreadPool(threadCount)
+        try {
+            val tasks =
+                List(threadCount) { threadIdx ->
+                    Callable {
+                        val ids = ArrayList<String>(rulesPerThread)
+                        for (i in 0 until rulesPerThread) {
+                            val rule =
+                                if (i % 2 == 0) {
+                                    ClashRule.fromLine("  - DOMAIN-SUFFIX,t$threadIdx-$i.example.com,Proxy", generateId = true)!!
+                                } else {
+                                    ClashRule(type = "DOMAIN-SUFFIX", payload = "ctor-$threadIdx-$i.example.com", policy = "DIRECT")
+                                }
+                            assertTrue(rule.id.isNotBlank())
+                            ids.add(rule.id)
+                        }
+                        ids
+                    }
+                }
+            val allIds = executor.invokeAll(tasks).flatMap { it.get() }
+            val expectedTotal = threadCount * rulesPerThread
+            assertEquals(expectedTotal, allIds.size)
+            assertEquals("多线程并发生成的 ClashRule.id 不应发生冲突", expectedTotal, allIds.toSet().size)
+        } finally {
+            executor.shutdownNow()
         }
     }
 }
