@@ -854,4 +854,245 @@ class ProxyDelayCoordinatorTest {
                     .delay,
             )
         }
+
+    @Test
+    fun `warmUpPrimaryGroupDelays and testGroupDelay skip measureDirectHttpDelay when no DIRECT node exists`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val directCalls = AtomicInteger(0)
+            val groups =
+                MutableStateFlow(
+                    listOf(
+                        ProxyGroup(
+                            name = "Proxy",
+                            type = "select",
+                            now = "HK-01",
+                            all =
+                                listOf(
+                                    ProxyNode("HK-01", "vless"),
+                                    ProxyNode("JP-02", "trojan"),
+                                ),
+                        ),
+                    ),
+                )
+            val env =
+                StubDelayEnv().apply {
+                    serviceStateFlow.value = ConnectionStatus.Connected
+                    controllerGroupDelayHandler = { mapOf("HK-01" to 41, "JP-02" to 63) }
+                    directHttpDelayHandler = {
+                        directCalls.incrementAndGet()
+                        15
+                    }
+                }
+            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+            coordinator.warmUpPrimaryGroupDelays()
+            assertEquals("不含 DIRECT 节点时预热不得调用 measureDirectHttpDelay", 0, directCalls.get())
+            assertEquals(
+                41,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "HK-01" }
+                    .delay,
+            )
+
+            coordinator.testGroupDelay("Proxy")
+            advanceUntilIdle()
+            assertEquals("不含 DIRECT 节点时手动组测速不得调用 measureDirectHttpDelay", 0, directCalls.get())
+            assertEquals(
+                63,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "JP-02" }
+                    .delay,
+            )
+        }
+
+    @Test
+    fun `warmUpPrimaryGroupDelays and testGroupDelay publish proxy delays immediately while DIRECT probe is suspended and backfill later`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val warmUpDirectGate = CompletableDeferred<Int>()
+            val groups =
+                MutableStateFlow(
+                    listOf(
+                        ProxyGroup(
+                            name = "Proxy",
+                            type = "select",
+                            now = "HK-01",
+                            all =
+                                listOf(
+                                    ProxyNode("HK-01", "vless"),
+                                    ProxyNode("JP-02", "trojan"),
+                                    ProxyNode("DIRECT", "direct"),
+                                ),
+                        ),
+                    ),
+                )
+            val env =
+                StubDelayEnv().apply {
+                    serviceStateFlow.value = ConnectionStatus.Connected
+                    controllerGroupDelayHandler = {
+                        delay(150)
+                        mapOf("HK-01" to 48, "JP-02" to 72)
+                    }
+                    directHttpDelayHandler = { warmUpDirectGate.await() }
+                }
+            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+            // 1. 预热阶段：批量测速 150ms 返回后立即发布代理节点延迟，不等待挂起的直连探测
+            val warmUpJob = launch(dispatcher) { coordinator.warmUpPrimaryGroupDelays() }
+            testScheduler.advanceTimeBy(150)
+            runCurrent()
+            assertEquals(
+                48,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "HK-01" }
+                    .delay,
+            )
+            assertEquals(
+                72,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "JP-02" }
+                    .delay,
+            )
+            assertEquals(
+                null,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "DIRECT" }
+                    .delay,
+            )
+
+            // 释放直连探测后单独补全 DIRECT 延迟
+            warmUpDirectGate.complete(22)
+            warmUpJob.join()
+            assertEquals(
+                22,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "DIRECT" }
+                    .delay,
+            )
+
+            // 2. 手动组测速：代理批量测速完成后立即发布代理结果并清除非 DIRECT 节点的 isTesting，仅保留 DIRECT 处于测速态
+            val groupDirectGate = CompletableDeferred<Int>()
+            env.controllerGroupDelayHandler = {
+                delay(150)
+                mapOf("HK-01" to 35, "JP-02" to 59)
+            }
+            env.directHttpDelayHandler = { groupDirectGate.await() }
+
+            val startVirtualMs = testScheduler.currentTime
+            coordinator.testGroupDelay("Proxy")
+            testScheduler.advanceTimeBy(150)
+            runCurrent()
+            val firstPaintElapsedMs = testScheduler.currentTime - startVirtualMs
+            assertEquals("代理延迟首屏展示耗时应仅等于批量测速耗时 150ms", 150L, firstPaintElapsedMs)
+
+            val nodesAfterBatch = groups.value.single().all
+            assertEquals(35, nodesAfterBatch.first { it.name == "HK-01" }.delay)
+            assertFalse(nodesAfterBatch.first { it.name == "HK-01" }.isTesting)
+            assertEquals(59, nodesAfterBatch.first { it.name == "JP-02" }.delay)
+            assertFalse(nodesAfterBatch.first { it.name == "JP-02" }.isTesting)
+            assertTrue("直连仍在途时仅 DIRECT 保持 isTesting", nodesAfterBatch.first { it.name == "DIRECT" }.isTesting)
+            assertTrue("测速完成提示应在代理结果发布后立即触发", env.toasts.contains("测速完成"))
+
+            // 释放直连探测，验证 DIRECT 更新为 22ms 并清除 isTesting
+            groupDirectGate.complete(22)
+            runCurrent()
+            advanceUntilIdle()
+            val directAfterBackfill =
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "DIRECT" }
+            assertEquals(22, directAfterBackfill.delay)
+            assertFalse(directAfterBackfill.isTesting)
+        }
+
+    @Test
+    fun `resetForConfigChange cancels suspended direct probe and prevents stale DIRECT overwrite`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val directGate = CompletableDeferred<Int>()
+            val groups =
+                MutableStateFlow(
+                    listOf(
+                        ProxyGroup(
+                            name = "Proxy",
+                            type = "select",
+                            now = "HK-01",
+                            all =
+                                listOf(
+                                    ProxyNode("HK-01", "vless"),
+                                    ProxyNode("DIRECT", "direct"),
+                                ),
+                        ),
+                    ),
+                )
+            val env =
+                StubDelayEnv().apply {
+                    serviceStateFlow.value = ConnectionStatus.Connected
+                    controllerGroupDelayHandler = {
+                        delay(100)
+                        mapOf("HK-01" to 40)
+                    }
+                    directHttpDelayHandler = { directGate.await() }
+                }
+            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+
+            coordinator.testGroupDelay("Proxy")
+            testScheduler.advanceTimeBy(100)
+            runCurrent()
+            assertEquals(
+                40,
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "HK-01" }
+                    .delay,
+            )
+            assertTrue(
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "DIRECT" }
+                    .isTesting,
+            )
+
+            // 切换配置并替换新策略组，即使旧直连探针随后返回旧值也不得覆盖新组
+            coordinator.resetForConfigChange()
+            groups.value =
+                listOf(
+                    ProxyGroup(
+                        name = "Proxy",
+                        type = "select",
+                        now = "SG-01",
+                        all =
+                            listOf(
+                                ProxyNode("SG-01", "vless"),
+                                ProxyNode("DIRECT", "direct", delay = null, isTesting = false),
+                            ),
+                    ),
+                )
+            directGate.complete(999)
+            advanceUntilIdle()
+
+            val newDirect =
+                groups.value
+                    .single()
+                    .all
+                    .first { it.name == "DIRECT" }
+            assertEquals("陈旧直连探测结果不得覆盖新配置策略组", null, newDirect.delay)
+            assertFalse(newDirect.isTesting)
+        }
 }

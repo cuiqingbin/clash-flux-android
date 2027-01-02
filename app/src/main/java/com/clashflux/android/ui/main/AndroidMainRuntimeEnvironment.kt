@@ -28,6 +28,18 @@ import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
+internal const val DIRECT_PROBE_CONNECT_TIMEOUT_MS = 2_000L
+internal const val DIRECT_PROBE_READ_TIMEOUT_MS = 2_000L
+internal const val DIRECT_PROBE_CALL_TIMEOUT_MS = 2_500L
+
+internal fun buildBaseProbeHttpClient(baseClient: OkHttpClient = NetworkClients.baseClient): OkHttpClient =
+    baseClient
+        .newBuilder()
+        .connectTimeout(DIRECT_PROBE_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(DIRECT_PROBE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .callTimeout(DIRECT_PROBE_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
+
 internal class ProbeClientCache<K : Any>(
     private val baseClient: OkHttpClient,
     private val bindClient: (OkHttpClient, K) -> OkHttpClient,
@@ -51,21 +63,27 @@ internal suspend fun executeDirectHttpDelayProbe(
     client: OkHttpClient,
     url: String = MihomoControllerClient.DEFAULT_TEST_URL,
     nowMs: () -> Long = { System.currentTimeMillis() },
+    timeoutMs: Long = DIRECT_PROBE_CALL_TIMEOUT_MS,
 ): Int =
     try {
-        val start = nowMs()
-        val req =
-            Request
-                .Builder()
-                .url(url)
-                .head()
-                .build()
-        client.newCall(req).awaitResponse().use { resp ->
-            if (resp.isSuccessful || resp.code == 204) {
-                (nowMs() - start).toInt().coerceAtLeast(1)
-            } else {
-                -1
-            }
+        if (timeoutMs <= 0L) return -1
+        withContext(Dispatchers.IO) {
+            withTimeoutOrNull(timeoutMs) {
+                val start = nowMs()
+                val req =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .head()
+                        .build()
+                client.newCall(req).awaitResponse().use { resp ->
+                    if (resp.isSuccessful || resp.code == 204) {
+                        (nowMs() - start).toInt().coerceAtLeast(1)
+                    } else {
+                        -1
+                    }
+                }
+            } ?: -1
         }
     } catch (e: CancellationException) {
         throw e
@@ -141,12 +159,7 @@ internal suspend fun executeNativeHealthCheck(
 internal class AndroidMainRuntimeEnvironment(
     private val appContext: Context,
 ) : MainRuntimeEnvironment {
-    private val baseProbeHttpClient =
-        NetworkClients.baseClient
-            .newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .build()
+    internal val baseProbeHttpClient = buildBaseProbeHttpClient()
 
     private val probeClientCache =
         ProbeClientCache<Network>(baseProbeHttpClient) { base, underlying ->

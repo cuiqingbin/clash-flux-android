@@ -3,6 +3,7 @@ package com.clashflux.android.ui.main
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -19,6 +20,8 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidMainRuntimeEnvironmentTest {
@@ -251,4 +254,72 @@ class AndroidMainRuntimeEnvironmentTest {
         assertNotSame(first, third)
         assertEquals(2, bindCount)
     }
+
+    @Test
+    fun `buildBaseProbeHttpClient configures non-zero callTimeout and tightened connect and read timeouts`() {
+        val client = buildBaseProbeHttpClient()
+        assertEquals(DIRECT_PROBE_CALL_TIMEOUT_MS.toInt(), client.callTimeoutMillis)
+        assertEquals(DIRECT_PROBE_CONNECT_TIMEOUT_MS.toInt(), client.connectTimeoutMillis)
+        assertEquals(DIRECT_PROBE_READ_TIMEOUT_MS.toInt(), client.readTimeoutMillis)
+        assertTrue("callTimeoutMillis 必须为非零正值", client.callTimeoutMillis > 0)
+    }
+
+    @Test
+    fun `executeDirectHttpDelayProbe returns -1 within timeout budget on slow DNS or slow response`() =
+        runBlocking {
+            // 1. 模拟底层同步 DNS 长时间阻塞 -> 协程超时边界在 timeoutMs 内返回 -1
+            val dnsBlocker = CountDownLatch(1)
+            val slowDnsClient =
+                OkHttpClient
+                    .Builder()
+                    .dns(
+                        object : Dns {
+                            override fun lookup(hostname: String): List<InetAddress> {
+                                dnsBlocker.await(5, TimeUnit.SECONDS)
+                                return listOf(InetAddress.getByName("127.0.0.1"))
+                            }
+                        },
+                    ).build()
+            try {
+                val startNs = System.nanoTime()
+                val dnsResult =
+                    executeDirectHttpDelayProbe(
+                        client = slowDnsClient,
+                        url = "https://slow-dns.invalid/generate_204",
+                        timeoutMs = 120L,
+                    )
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                assertEquals(-1, dnsResult)
+                assertTrue("慢 DNS 必须在总超时预算内返回，实际耗时 ${elapsedMs}ms", elapsedMs < 1_500L)
+            } finally {
+                dnsBlocker.countDown()
+                slowDnsClient.dispatcher.executorService.shutdownNow()
+            }
+
+            // 2. 模拟慢响应拦截器 -> 在 timeoutMs 内返回 -1 并取消请求
+            val responseBlocker = CountDownLatch(1)
+            val slowResponseClient =
+                OkHttpClient
+                    .Builder()
+                    .callTimeout(5, TimeUnit.SECONDS)
+                    .addInterceptor { chain ->
+                        responseBlocker.await(5, TimeUnit.SECONDS)
+                        emptyResponse(chain, 204)
+                    }.build()
+            try {
+                val startNs = System.nanoTime()
+                val responseResult =
+                    executeDirectHttpDelayProbe(
+                        client = slowResponseClient,
+                        url = "https://slow-resp.invalid/generate_204",
+                        timeoutMs = 120L,
+                    )
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                assertEquals(-1, responseResult)
+                assertTrue("慢响应必须在总超时预算内返回，实际耗时 ${elapsedMs}ms", elapsedMs < 1_500L)
+            } finally {
+                responseBlocker.countDown()
+                slowResponseClient.dispatcher.executorService.shutdownNow()
+            }
+        }
 }

@@ -848,4 +848,137 @@ class ProfileRepositoryBackupTest {
             )
             assertEquals(externallyFormatted, File(dir, "profiles.json.bak").readText())
         }
+
+    @Test
+    fun updateProfileInternal_outOfLockAllowsConcurrentReadsAndCleansTempFilesOnConflictOrCancel() =
+        runBlocking {
+            val dir = tempFolder.newFolder("update_out_of_lock")
+            val v1 = "mode: rule\nproxies:\n  - name: NodeV1\n    type: trojan\n    server: n1.example.com\n    port: 443\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
+            val v2 = v1.replace("NodeV1", "NodeV2")
+            var remoteResponse = v1
+            val client =
+                OkHttpClient
+                    .Builder()
+                    .addInterceptor { chain ->
+                        Response
+                            .Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(remoteResponse.toResponseBody("text/yaml".toMediaType()))
+                            .build()
+                    }.build()
+            val repo = ProfileRepository(dir, httpClient = client, allowCleartextForTesting = true)
+            val (_, created) = repo.addProfile("OutOfLockSub", "https://sub.example.com/config.yaml").getOrThrow()
+            val yamlFile = File(created.filePath)
+
+            // 1. 阶段二全局锁外期间并发调用 loadProfiles / selectProfile / hasProfileBackup 不被阻塞
+            remoteResponse = v2
+            var concurrentLoadedSize = 0
+            var concurrentSelectedId: String? = null
+            var concurrentHasBackup = true
+            val okResult =
+                repo.updateProfileInternal(created.id) {
+                    concurrentLoadedSize = repo.loadProfiles().size
+                    concurrentSelectedId =
+                        repo
+                            .selectProfile(created.id)
+                            .getOrThrow()
+                            .second
+                            ?.id
+                    concurrentHasBackup = repo.hasProfileBackup(created.id)
+                }
+            assertTrue("updateProfileInternal 应成功", okResult.isSuccess)
+            assertEquals(1, concurrentLoadedSize)
+            assertEquals(created.id, concurrentSelectedId)
+            assertFalse(concurrentHasBackup)
+            assertTrue(repo.readProfileYaml(created.id).contains("NodeV2"))
+            assertTrue(repo.hasProfileBackup(created.id))
+            assertTrue(File(dir, "profiles").listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+            // 2. 单次指纹冲突自动重试一次并成功，不残留 .tmp
+            remoteResponse = v1.replace("NodeV1", "NodeV3")
+            var conflictHookCalls = 0
+            val retryOk =
+                repo.updateProfileInternal(created.id) {
+                    conflictHookCalls++
+                    if (conflictHookCalls == 1) {
+                        yamlFile.writeText(v2 + "\n# concurrent-edit\n")
+                        yamlFile.setLastModified(System.currentTimeMillis() + 5_000L)
+                    }
+                }
+            assertTrue("单次指纹冲突重试一次后应成功", retryOk.isSuccess)
+            assertEquals(2, conflictHookCalls)
+            assertTrue(repo.readProfileYaml(created.id).contains("NodeV3"))
+            assertTrue(File(dir, "profiles").listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+            // 3. 阶段二被取消时立即清理预写 .tmp 文件
+            remoteResponse = v1.replace("NodeV1", "NodeV4")
+            var cancelled = false
+            try {
+                repo.updateProfileInternal(created.id) {
+                    throw kotlinx.coroutines.CancellationException("cancelled during stage two")
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+            }
+            assertTrue("CancellationException 必须向外传播", cancelled)
+            assertTrue(File(dir, "profiles").listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+        }
+
+    @Test
+    fun restoreProfileBackupInternal_outOfLockAllowsConcurrentReadsAndHandlesConflictAndLargePayload() =
+        runBlocking {
+            val dir = tempFolder.newFolder("restore_out_of_lock")
+            val repo = ProfileRepository(dir)
+            // 构造多 MB 级别备份文件，验证锁外预写不阻塞并发读
+            val largeCommentBlock =
+                buildString {
+                    repeat(40_000) { idx ->
+                        append("# padding-line-for-large-profile-backup-benchmark-")
+                        append(idx)
+                        append('\n')
+                    }
+                }
+            val largeV1 = "mixed-port: 7892\n$largeCommentBlock\nrules:\n  - MATCH,DIRECT\n"
+            val v2 = "mixed-port: 7899\nrules:\n  - MATCH,DIRECT\n"
+            val (_, created) = repo.importLocalYamlProfile("LargeRestore", largeV1).getOrThrow()
+            repo.writeProfileYaml(created.id, v2).getOrThrow()
+            assertTrue(repo.hasProfileBackup(created.id))
+
+            var concurrentReadElapsedMs = Long.MAX_VALUE
+            var concurrentLoadedCount = 0
+            val restoreResult =
+                repo.restoreProfileBackupInternal(created.id) {
+                    val startNs = System.nanoTime()
+                    concurrentLoadedCount = repo.loadProfiles().size
+                    repo.selectProfile(created.id).getOrThrow()
+                    concurrentReadElapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                }
+
+            assertTrue("restoreProfileBackupInternal 应成功", restoreResult.isSuccess)
+            assertEquals(1, concurrentLoadedCount)
+            assertTrue("大文件恢复阶段二期间并发读不应被阻塞，实际耗时 ${concurrentReadElapsedMs}ms", concurrentReadElapsedMs < 2_000L)
+            assertFalse("恢复完成后 .bak 应被清理", repo.hasProfileBackup(created.id))
+            assertTrue(repo.readProfileYaml(created.id).contains("mixed-port: 7892"))
+            assertTrue(File(dir, "profiles").listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+            // 再次生成备份并验证指纹冲突自动重试一次且无 .tmp 残留
+            repo.writeProfileYaml(created.id, v2).getOrThrow()
+            val bakFile = File("${created.filePath}.bak")
+            var conflictHooks = 0
+            val retryRestore =
+                repo.restoreProfileBackupInternal(created.id) {
+                    conflictHooks++
+                    if (conflictHooks == 1) {
+                        bakFile.writeText("mixed-port: 7895\nrules:\n  - MATCH,DIRECT\n")
+                        bakFile.setLastModified(System.currentTimeMillis() + 5_000L)
+                    }
+                }
+            assertTrue("备份指纹单次冲突重试一次后应成功", retryRestore.isSuccess)
+            assertEquals(2, conflictHooks)
+            assertTrue(repo.readProfileYaml(created.id).contains("mixed-port: 7895"))
+            assertTrue(File(dir, "profiles").listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+        }
 }

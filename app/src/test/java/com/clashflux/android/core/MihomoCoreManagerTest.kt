@@ -3,7 +3,12 @@ package com.clashflux.android.core
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ProxyMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,9 +81,9 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = AppSettings(allowLan = false),
                     writeOverride = { _, _ -> throw RuntimeException("override write error") },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
 
@@ -90,7 +95,7 @@ class MihomoCoreManagerTest {
         }
 
     @Test
-    fun loadConfigInternal_skipsRedundantReloadOnUnchangedFingerprintAndReloadsOnChanges() =
+    fun loadConfigInternal_skipsRedundantReloadOnUnchangedFingerprintAndReloadsOnChanges(): Unit =
         runBlocking {
             val homeDir = tempFolder.newFolder("clash_home_fp")
             val profileFile =
@@ -120,9 +125,9 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = settings,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
             assertTrue(first)
@@ -137,9 +142,9 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = settings,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
             assertTrue(second)
@@ -156,9 +161,9 @@ class MihomoCoreManagerTest {
                     settings = settings,
                     forceReload = true,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
             assertTrue(forced)
@@ -172,9 +177,9 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = changedSettings,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
             assertTrue(afterSettingChange)
@@ -188,15 +193,16 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = changedSettings,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
             assertTrue(afterDeleteTarget)
             assertEquals(4, nativeLoadCalls)
 
             // Timeout clears fingerprint so subsequent load retries
+            val neverCompletes = CompletableDeferred<Unit>()
             val timedOut =
                 MihomoCoreManager.loadConfigInternal(
                     configFile = profileFile,
@@ -204,10 +210,12 @@ class MihomoCoreManagerTest {
                     settings = changedSettings,
                     forceReload = true,
                     writeOverride = { _, _ -> overrideCalls++ },
-                    nativeLoad = { false },
+                    startNativeLoad = { neverCompletes },
+                    loadTimeoutMs = 30L,
                 )
             assertFalse(timedOut)
             assertNull(MihomoCoreManager.getLastLoadedFingerprintForTesting())
+            neverCompletes.completeExceptionally(IllegalStateException("cleanup"))
         }
 
     @Test
@@ -440,7 +448,7 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = settings,
                     writeOverride = { _, _ -> },
-                    nativeLoad = { true },
+                    startNativeLoad = { CompletableDeferred(Unit) },
                 ),
             )
 
@@ -591,9 +599,9 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = AppSettings(),
                     writeOverride = { _, _ -> },
-                    nativeLoad = {
+                    startNativeLoad = {
                         nativeLoadCalls++
-                        true
+                        CompletableDeferred(Unit)
                     },
                 )
 
@@ -637,7 +645,11 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = AppSettings(),
                     writeOverride = { _, _ -> },
-                    nativeLoad = { false },
+                    startNativeLoad = {
+                        CompletableDeferred<Unit>().apply {
+                            completeExceptionally(IllegalStateException("invalid config"))
+                        }
+                    },
                 )
             assertFalse(failedLoad)
             assertEquals(previousYaml, targetFile.readText())
@@ -650,7 +662,7 @@ class MihomoCoreManagerTest {
                     homeDir = homeDir,
                     settings = AppSettings(),
                     writeOverride = { _, _ -> },
-                    nativeLoad = { true },
+                    startNativeLoad = { CompletableDeferred(Unit) },
                 )
             assertTrue(okLoad)
             assertTrue(targetFile.readText().contains("Node-DiskBak"))
@@ -846,5 +858,291 @@ class MihomoCoreManagerTest {
                 cancelled = true
             }
             assertTrue("CancellationException 必须向上传播", cancelled)
+        }
+
+    @Test
+    fun loadConfigInternal_timeoutDefersRollbackUntilLateCompletionAndReconcilesCore() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("clash_home_late_timeout")
+            val targetFile = File(homeDir, "config.yaml")
+            val backupFile = File(homeDir, "config.yaml.bak")
+            val previousYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+            targetFile.writeText(previousYaml)
+
+            val newProfile =
+                tempFolder.newFile("slow_profile.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Slow
+                            type: ss
+                            server: 198.51.100.10
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+
+            val firstDeferred = CompletableDeferred<Unit>()
+            val recoveryStarted = CompletableDeferred<Unit>()
+            val recoveryDeferred = CompletableDeferred<Unit>()
+            val nativeLoadCalls = AtomicInteger(0)
+
+            val timedOut =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = newProfile,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> },
+                    startNativeLoad = {
+                        when (nativeLoadCalls.incrementAndGet()) {
+                            1 -> {
+                                firstDeferred
+                            }
+
+                            else -> {
+                                recoveryStarted.complete(Unit)
+                                recoveryDeferred
+                            }
+                        }
+                    },
+                    loadTimeoutMs = 40L,
+                    drainTimeoutMs = 200L,
+                    cleanupDispatcher = Dispatchers.IO,
+                )
+
+            assertFalse("超时后 loadConfigInternal 应返回 false", timedOut)
+            assertNull("超时后指纹必须清空", MihomoCoreManager.getLastLoadedFingerprintForTesting())
+            assertTrue("在途原生加载未结束前不得提前回滚覆写 config.yaml", targetFile.readText().contains("Node-Slow"))
+            assertTrue("在途原生加载未结束前备份文件必须保留", backupFile.exists())
+
+            // 模拟被放弃的原生加载迟到正常完成：应自动恢复磁盘备份并发起一次非递归恢复加载
+            firstDeferred.complete(Unit)
+            recoveryStarted.await()
+            assertEquals("迟到完成后应恢复旧版 config.yaml", previousYaml, targetFile.readText())
+            assertFalse("迟到恢复后应清理 config.yaml.bak", backupFile.exists())
+            assertEquals("迟到完成后应触发一次恢复加载重新对齐内核", 2, nativeLoadCalls.get())
+
+            // 恢复加载完成后不得触发递归恢复加载，且指纹保持为空
+            recoveryDeferred.complete(Unit)
+            delay(50)
+            assertEquals("恢复加载完成后不得递归触发新的原生加载", 2, nativeLoadCalls.get())
+            assertNull(MihomoCoreManager.getLastLoadedFingerprintForTesting())
+        }
+
+    @Test
+    fun loadConfigInternal_cancellationSerializesSubsequentLoadWithoutOverlappingNativeCalls() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("clash_home_cancel_drain")
+            val targetFile = File(homeDir, "config.yaml")
+            val previousYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+            targetFile.writeText(previousYaml)
+
+            val profileA =
+                tempFolder.newFile("profile_a.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-A-Cancel
+                            type: ss
+                            server: 198.51.100.11
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+            val profileB =
+                tempFolder.newFile("profile_b.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-B-Next
+                            type: ss
+                            server: 198.51.100.12
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+
+            val firstStarted = CompletableDeferred<Unit>()
+            val firstDeferred = CompletableDeferred<Unit>()
+            val secondStarted = CompletableDeferred<Unit>()
+            val activeNativeLoads = AtomicInteger(0)
+            val maxConcurrentNativeLoads = AtomicInteger(0)
+            val totalNativeCalls = AtomicInteger(0)
+
+            val jobA =
+                launch(Dispatchers.IO) {
+                    MihomoCoreManager.loadConfigInternal(
+                        configFile = profileA,
+                        homeDir = homeDir,
+                        settings = AppSettings(),
+                        writeOverride = { _, _ -> },
+                        startNativeLoad = {
+                            totalNativeCalls.incrementAndGet()
+                            val concurrent = activeNativeLoads.incrementAndGet()
+                            maxConcurrentNativeLoads.accumulateAndGet(concurrent, ::maxOf)
+                            firstStarted.complete(Unit)
+                            firstDeferred.invokeOnCompletion { activeNativeLoads.decrementAndGet() }
+                            firstDeferred
+                        },
+                        loadTimeoutMs = 5_000L,
+                        drainTimeoutMs = 1_000L,
+                    )
+                }
+
+            firstStarted.await()
+            jobA.cancel()
+            jobA.join()
+            // 取消后在途任务仍未完成，不得提前覆写磁盘
+            assertTrue(targetFile.readText().contains("Node-A-Cancel"))
+
+            // 立即发起新的 loadConfig(profileB)，必须串行等待 firstDeferred 结束而不重叠调用 startNativeLoad
+            val jobB =
+                async(Dispatchers.IO) {
+                    MihomoCoreManager.loadConfigInternal(
+                        configFile = profileB,
+                        homeDir = homeDir,
+                        settings = AppSettings(),
+                        writeOverride = { _, _ -> },
+                        startNativeLoad = {
+                            totalNativeCalls.incrementAndGet()
+                            val concurrent = activeNativeLoads.incrementAndGet()
+                            maxConcurrentNativeLoads.accumulateAndGet(concurrent, ::maxOf)
+                            secondStarted.complete(Unit)
+                            CompletableDeferred(Unit).also {
+                                activeNativeLoads.decrementAndGet()
+                            }
+                        },
+                        loadTimeoutMs = 5_000L,
+                        drainTimeoutMs = 1_000L,
+                    )
+                }
+
+            delay(50)
+            assertFalse("旧原生加载未结束前不得发起新 startNativeLoad", secondStarted.isCompleted)
+            assertEquals(1, totalNativeCalls.get())
+
+            // 释放旧原生加载后，新加载应立即接管并成功提交 profileB（不触发多余恢复加载）
+            firstDeferred.complete(Unit)
+            assertTrue("排空后新配置加载必须成功", jobB.await())
+            assertEquals("原生加载最大并发度必须严格为 1", 1, maxConcurrentNativeLoads.get())
+            assertEquals("被新加载接管时应恰好执行 2 次 startNativeLoad", 2, totalNativeCalls.get())
+            assertTrue(targetFile.readText().contains("Node-B-Next"))
+        }
+
+    @Test
+    fun stuckNativeLoad_causesSubsequentLoadAndSettingsUpdateToFailFastWithoutMutatingDiskOrOverride() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("clash_home_stuck_drain")
+            val targetFile = File(homeDir, "config.yaml")
+            val backupFile = File(homeDir, "config.yaml.bak")
+            val previousYaml = "port: 7890\nallow-lan: false\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+            targetFile.writeText(previousYaml)
+
+            val profileA =
+                tempFolder.newFile("stuck_a.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Stuck-A
+                            type: ss
+                            server: 198.51.100.21
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+            val profileB =
+                tempFolder.newFile("stuck_b.yaml").apply {
+                    writeText(
+                        """
+                        proxies:
+                          - name: Node-Stuck-B
+                            type: ss
+                            server: 198.51.100.22
+                            port: 8388
+                            cipher: aes-128-gcm
+                            password: pwd
+                        rules:
+                          - MATCH,DIRECT
+                        """.trimIndent(),
+                    )
+                }
+
+            val stuckDeferred = CompletableDeferred<Unit>()
+            val overrideWrites = AtomicInteger(0)
+            val nativeLoadCalls = AtomicInteger(0)
+
+            val firstResult =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = profileA,
+                    homeDir = homeDir,
+                    settings = AppSettings(),
+                    writeOverride = { _, _ -> overrideWrites.incrementAndGet() },
+                    startNativeLoad = {
+                        nativeLoadCalls.incrementAndGet()
+                        stuckDeferred
+                    },
+                    loadTimeoutMs = 30L,
+                    drainTimeoutMs = 40L,
+                )
+            assertFalse(firstResult)
+            val yamlAfterFirst = targetFile.readText()
+            assertEquals(1, overrideWrites.get())
+            assertEquals(1, nativeLoadCalls.get())
+
+            // 1. 后续 loadConfig 在 drainTimeoutMs 内快速失败，且不得修改磁盘配置或 override slot 1
+            val secondResult =
+                MihomoCoreManager.loadConfigInternal(
+                    configFile = profileB,
+                    homeDir = homeDir,
+                    settings = AppSettings(allowLan = true),
+                    writeOverride = { _, _ -> overrideWrites.incrementAndGet() },
+                    startNativeLoad = {
+                        nativeLoadCalls.incrementAndGet()
+                        CompletableDeferred(Unit)
+                    },
+                    loadTimeoutMs = 500L,
+                    drainTimeoutMs = 40L,
+                )
+            assertFalse("原生挂起时后续 loadConfig 必须快速失败", secondResult)
+            assertEquals("排空超时时不得覆写磁盘 config.yaml", yamlAfterFirst, targetFile.readText())
+            assertTrue("排空超时时必须保留现有磁盘备份", backupFile.exists())
+            assertEquals("排空超时时不得写入 override slot 1", 1, overrideWrites.get())
+            assertEquals("排空超时时不得发起新 startNativeLoad", 1, nativeLoadCalls.get())
+            assertNotNull(MihomoCoreManager.lastLoadError)
+
+            // 2. 后续 applySettingsUpdate 在 drainTimeoutMs 内快速失败，且不得写入 override slot 1
+            var patchCalls = 0
+            val settingsResult =
+                MihomoCoreManager.applySettingsUpdateInternal(
+                    settings = AppSettings(allowLan = true),
+                    ensureCoreInitialized = { true },
+                    writeOverride = { _, _ -> overrideWrites.incrementAndGet() },
+                    patchController = {
+                        patchCalls++
+                        true
+                    },
+                    reloadFallbackConfig = { true },
+                    drainTimeoutMs = 40L,
+                )
+            assertFalse("原生挂起时 applySettingsUpdate 必须快速失败", settingsResult)
+            assertEquals("排空超时时 applySettingsUpdate 不得写入 override slot 1", 1, overrideWrites.get())
+            assertEquals(0, patchCalls)
+            assertNotNull(MihomoCoreManager.lastLoadError)
         }
 }
