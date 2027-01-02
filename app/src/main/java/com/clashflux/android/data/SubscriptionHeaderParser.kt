@@ -67,7 +67,8 @@ internal object SubscriptionHeaderParser {
             }
         }
         if (VlessParser.isNodeUri(clean)) {
-            val firstLine = clean.lines().firstOrNull { it.isNotBlank() } ?: ""
+            // 惰性读取首条非空节点行，避免对大批量多行粘贴内容整串拆分列表
+            val firstLine = clean.lineSequence().firstOrNull { it.isNotBlank() } ?: ""
             val hashPart = firstLine.substringAfter('#', "").trim()
             if (hashPart.isNotEmpty()) {
                 val decoded = VlessParser.percentDecodeUtf8(hashPart)

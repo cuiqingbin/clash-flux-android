@@ -293,4 +293,71 @@ class ColorContrastTest {
             assertContrastAtLeast("$mode outline/6dp dialog surface", scheme.outline, elevatedDialogSurface, 3.0)
         }
     }
+
+    @Test
+    fun warningBanner_isolatedAndElevatedDialogSurfacesMeetWcagAaInLightAndDark() {
+        listOf(
+            "Light" to (LightColorScheme to LightClashFluxExtendedColors),
+            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors),
+        ).forEach { (mode, pair) ->
+            val (scheme, ext) = pair
+
+            // WarningBanner 内部基于 scheme.surface 执行单层不透明复合，隔离 6.dp 抬升弹窗底色
+            val isolatedWarningBg = compositeOver(ext.warningContainer, scheme.surface)
+            assertContrastAtLeast("$mode WarningBanner isolated warning text", ext.warning, isolatedWarningBg, 4.5)
+            assertContrastAtLeast(
+                "$mode WarningBanner isolated action (onPrimaryContainer)",
+                scheme.onPrimaryContainer,
+                isolatedWarningBg,
+                7.0,
+            )
+
+            // 即使处于未隔离的 6.dp 色调抬升表面（FullScreenEditorDialog），warning 正文与 onPrimaryContainer 操作文本仍满足高对比度
+            val elevatedDialogSurface = surfaceAtTonalElevation6dp(scheme.surface, scheme.primary)
+            val unisolatedElevatedBg = compositeOver(ext.warningContainer, elevatedDialogSurface)
+            assertContrastAtLeast("$mode WarningBanner 6dp elevated warning text", ext.warning, unisolatedElevatedBg, 4.5)
+            assertContrastAtLeast(
+                "$mode WarningBanner 6dp elevated action (onPrimaryContainer)",
+                scheme.onPrimaryContainer,
+                unisolatedElevatedBg,
+                7.0,
+            )
+        }
+    }
+
+    @Test
+    fun latencyBadge_isolatedOverSelectedProxyNodeItemMeetsWcagAaInLightAndDark() {
+        listOf(
+            "Light" to (LightColorScheme to LightClashFluxExtendedColors),
+            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors),
+        ).forEach { (mode, pair) ->
+            val (scheme, ext) = pair
+
+            // 选中态 ProxyNodeItem 使用 primary@12% 背景；LatencyBadge 通过 compositeOver(scheme.surface)
+            // 生成单层不透明胶囊底色，避免与父容器发生双层半透明叠加退化，全部分级在亮暗模式下均 >= 5.01:1
+            listOf(
+                "latencyGood" to ext.latencyGood,
+                "latencyMedium" to ext.latencyMedium,
+                "latencyBad" to ext.latencyBad,
+                "latencyTimeout" to ext.latencyTimeout,
+            ).forEach { (tierName, token) ->
+                val isolatedPillBg = compositeOver(token.copy(alpha = 0.15f), scheme.surface)
+                assertContrastAtLeast(
+                    "$mode LatencyBadge $tierName isolated pill (selected ProxyNodeItem)",
+                    token,
+                    isolatedPillBg,
+                    4.5,
+                )
+            }
+
+            // 未测速态（delay == null）同样基于 scheme.surface 执行单层不透明复合
+            val isolatedUntestedBg = compositeOver(scheme.surfaceVariant.copy(alpha = 0.5f), scheme.surface)
+            assertContrastAtLeast(
+                "$mode LatencyBadge untested mutedText isolated pill (selected ProxyNodeItem)",
+                ext.mutedText,
+                isolatedUntestedBg,
+                4.5,
+            )
+        }
+    }
 }

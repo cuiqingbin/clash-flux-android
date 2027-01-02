@@ -1,11 +1,11 @@
 package com.clashflux.android.model
 
 import kotlinx.serialization.Serializable
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class ClashRule(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = nextRuleId(),
     val type: String, // DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, IP-CIDR, IP-CIDR6, GEOIP, GEOSITE, PROCESS-NAME, AND, OR, NOT, MATCH
     val payload: String = "", // e.g. challenges.cloudflare.com, 192.168.0.0/16, CN, ((DOMAIN,a.com),(NETWORK,tcp))
     val policy: String, // e.g. DIRECT, REJECT, 🚀 节点选择
@@ -53,6 +53,11 @@ data class ClashRule(
     }
 
     companion object {
+        // 进程内无锁单调计数器，替代热循环中的 SecureRandom UUID 分配
+        private val nextIdCounter = AtomicLong(0L)
+
+        internal fun nextRuleId(): String = nextIdCounter.incrementAndGet().toString()
+
         private fun containsIgnoreCase(
             list: List<String>,
             candidate: String,
@@ -181,7 +186,7 @@ data class ClashRule(
             val parts = splitTopLevelCommas(cleanLine)
             if (parts.size >= 2) {
                 val type = parts[0].uppercase()
-                val ruleId = if (generateId) UUID.randomUUID().toString() else ""
+                val ruleId = if (generateId) nextRuleId() else ""
                 if (type == "MATCH") {
                     return ClashRule(
                         id = ruleId,

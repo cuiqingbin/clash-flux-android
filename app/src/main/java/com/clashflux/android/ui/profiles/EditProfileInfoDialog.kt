@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import com.clashflux.android.ui.components.AccessibleDialogHeader
 import com.clashflux.android.ui.components.ScrollableDialogShell
 import com.clashflux.android.ui.components.ValidatedTextField
 import com.clashflux.android.ui.components.readClipboardText
+import kotlinx.coroutines.launch
 
 @Composable
 fun EditProfileInfoDialog(
@@ -43,10 +46,19 @@ fun EditProfileInfoDialog(
     onSave: (name: String, url: String) -> Unit,
     profileId: String = "",
 ) {
-    val draftKey = profileId.ifBlank { "$initialName\u0000$initialUrl" }
+    val draftKey = buildProfileDraftKey(profileId, initialName, initialUrl)
     var name by rememberSaveable(draftKey) { mutableStateOf(initialName) }
-    var url by rememberSaveable(draftKey) { mutableStateOf(initialUrl) }
+    // 仅将不超过阈值的常规链接写入 Bundle，大文本保留在内存状态中避免 TransactionTooLargeException
+    var savedUrl by rememberSaveable(draftKey) { mutableStateOf(sanitizeBundleSavedTextOrNull(initialUrl)) }
+    var url by remember(draftKey) { mutableStateOf(savedUrl ?: initialUrl) }
+    val updateUrl: (String) -> Unit = { next ->
+        url = next
+        savedUrl = sanitizeBundleSavedTextOrNull(next)
+    }
+    var isProcessingInput by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
+    val inLargePastePreview = isLargePasteInput(url)
     val context = LocalContext.current
 
     Dialog(
@@ -74,11 +86,24 @@ fun EditProfileInfoDialog(
 
                 Button(
                     onClick = {
-                        val cleanName = name.trim().ifEmpty { "配置订阅" }
-                        val cleanUrl = url.trim()
-                        onSave(cleanName, cleanUrl)
+                        if (isProcessingInput) return@Button
+                        val rawName = name
+                        val rawUrl = url
+                        isProcessingInput = true
+                        scope.launch {
+                            try {
+                                val (cleanName, cleanUrl) =
+                                    sanitizeEditProfileSaveInput(
+                                        rawName = rawName,
+                                        rawUrl = rawUrl,
+                                    )
+                                onSave(cleanName, cleanUrl)
+                            } finally {
+                                isProcessingInput = false
+                            }
+                        }
                     },
-                    enabled = !isInsecureHttpUrl,
+                    enabled = !isInsecureHttpUrl && !isProcessingInput,
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -94,12 +119,13 @@ fun EditProfileInfoDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
+                enabled = !isProcessingInput,
                 label = { Text("配置名称") },
                 placeholder = { Text("例如：我的节点订阅") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
-                    if (name.isNotEmpty()) {
+                    if (name.isNotEmpty() && !isProcessingInput) {
                         IconButton(onClick = { name = "" }) {
                             Icon(
                                 painterResource(R.drawable.ic_clear),
@@ -111,31 +137,44 @@ fun EditProfileInfoDialog(
             )
 
             // URL field
-            ValidatedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = "订阅或节点链接",
-                placeholder = "支持 HTTPS、vless://、vmess:// 等",
-                errorMessage =
-                    if (isInsecureHttpUrl) {
-                        "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
-                    } else {
-                        null
-                    },
-                singleLine = false,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-                trailingIcon = {
-                    if (url.isNotEmpty()) {
-                        IconButton(onClick = { url = "" }) {
-                            Icon(
-                                painterResource(R.drawable.ic_clear),
-                                contentDescription = stringResource(R.string.cd_clear_input),
-                            )
+            val urlError =
+                if (isInsecureHttpUrl) {
+                    "不支持明文 HTTP 订阅，请使用 HTTPS 链接以保障配置传输安全"
+                } else {
+                    null
+                }
+            if (inLargePastePreview) {
+                LargePastePreviewCard(
+                    text = url,
+                    label = "订阅或节点链接",
+                    errorMessage = urlError,
+                    enabled = !isProcessingInput,
+                    onClear = { updateUrl("") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                ValidatedTextField(
+                    value = url,
+                    onValueChange = updateUrl,
+                    label = "订阅或节点链接",
+                    placeholder = "支持 HTTPS、vless://、vmess:// 等",
+                    errorMessage = urlError,
+                    enabled = !isProcessingInput,
+                    singleLine = false,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        if (url.isNotEmpty() && !isProcessingInput) {
+                            IconButton(onClick = { updateUrl("") }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_clear),
+                                    contentDescription = stringResource(R.string.cd_clear_input),
+                                )
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
 
             // Paste from clipboard button
             Row(
@@ -144,14 +183,22 @@ fun EditProfileInfoDialog(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val cleanClip =
-                            readClipboardText(context)
-                                .filter { it >= ' ' || it == '\n' || it == '\r' || it == '\t' }
-                                .trim()
-                        if (cleanClip.isNotEmpty()) {
-                            url = cleanClip
+                        if (isProcessingInput) return@OutlinedButton
+                        val rawClip = readClipboardText(context)
+                        if (rawClip.isBlank()) return@OutlinedButton
+                        isProcessingInput = true
+                        scope.launch {
+                            try {
+                                val cleanClip = sanitizeEditProfileClipboardInput(rawClip)
+                                if (cleanClip.isNotEmpty()) {
+                                    updateUrl(cleanClip)
+                                }
+                            } finally {
+                                isProcessingInput = false
+                            }
                         }
                     },
+                    enabled = !isProcessingInput,
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {

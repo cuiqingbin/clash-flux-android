@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -41,6 +42,7 @@ fun LatencyBadge(
     onClickLabel: String? = null,
 ) {
     val extendedColors = ClashFluxTheme.colors
+    val baseSurface = MaterialTheme.colorScheme.surface
     val liveModifier =
         if (announceChanges) {
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }
@@ -72,8 +74,11 @@ fun LatencyBadge(
                     modifier =
                         contentModifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .then(liveModifier)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant
+                                    .copy(alpha = 0.5f)
+                                    .compositeOver(baseSurface),
+                            ).then(liveModifier)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = untestedDesc
                             }.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -133,7 +138,7 @@ fun LatencyBadge(
                     modifier =
                         contentModifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(color.copy(alpha = 0.15f))
+                            .background(color.copy(alpha = 0.15f).compositeOver(baseSurface))
                             .then(liveModifier)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = spokenDescription

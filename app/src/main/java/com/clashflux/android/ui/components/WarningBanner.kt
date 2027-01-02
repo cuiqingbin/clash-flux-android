@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -28,8 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.clashflux.android.theme.ClashFluxTheme
 
 /**
- * WCAG 2.2 AA compliant warning banner using theme-aware warning text over a 14% amber container
- * and MaterialTheme.colorScheme.primary for the action label.
+ * 符合 WCAG 2.2 AA 标准的警示横幅组件：在主题 surface 上对琥珀容器色执行单层不透明复合，
+ * 隔离父级抬升弹窗或半透明叠加底色，并使用 onPrimaryContainer 保证操作文本的高对比度。
  */
 @Composable
 fun WarningBanner(
@@ -43,12 +44,14 @@ fun WarningBanner(
     lineHeight: TextUnit = 16.sp,
 ) {
     val extendedColors = ClashFluxTheme.colors
+    val containerColor = extendedColors.warningContainer.compositeOver(MaterialTheme.colorScheme.surface)
+    val actionContentColor = MaterialTheme.colorScheme.onPrimaryContainer
     val rowModifier =
         modifier
             .fillMaxWidth()
             .minTouchTarget(minWidth = 0.dp, minHeight = MIN_TOUCH_TARGET_SIZE)
             .clip(RoundedCornerShape(10.dp))
-            .background(extendedColors.warningContainer)
+            .background(containerColor)
             .then(
                 if (liveRegionMode != null) {
                     Modifier.semantics { liveRegion = liveRegionMode }
@@ -87,7 +90,7 @@ fun WarningBanner(
                         text = actionLabel,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = actionContentColor,
                     )
                 }
             } else {
@@ -95,7 +98,7 @@ fun WarningBanner(
                     text = actionLabel,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = actionContentColor,
                 )
             }
         }
