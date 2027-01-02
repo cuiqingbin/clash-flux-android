@@ -42,6 +42,8 @@ class ClashVpnServiceStateMachineTest {
         var onStartTunHook: ((Int) -> Unit)? = null
         var onTeardownUnregisterHook: (() -> Unit)? = null
         var onPromoteForegroundHook: ((String, String) -> Boolean)? = null
+        var onRemoveForegroundNotificationHook: (() -> Unit)? = null
+        var recordForegroundEvents: Boolean = false
 
         var initCoreCalls = 0
         var loadConfigCalls = 0
@@ -78,11 +80,19 @@ class ClashVpnServiceStateMachineTest {
                             body: String,
                         ): Boolean {
                             promoteForegroundCalls++
-                            return onPromoteForegroundHook?.invoke(title, body) ?: true
+                            val result = onPromoteForegroundHook?.invoke(title, body) ?: true
+                            if (recordForegroundEvents) {
+                                lifecycleOrder.add("promoteForeground")
+                            }
+                            return result
                         }
 
                         override fun removeForegroundNotification() {
                             removeForegroundNotificationCalls++
+                            onRemoveForegroundNotificationHook?.invoke()
+                            if (recordForegroundEvents) {
+                                lifecycleOrder.add("removeForegroundNotification")
+                            }
                         }
 
                         override fun stopSelf(startId: Int) {
@@ -811,5 +821,180 @@ class ClashVpnServiceStateMachineTest {
             assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
             assertFalse(h.stateMachine.hasVpnInterface)
             assertEquals(MihomoCoreManager.INVALID_TUN_SESSION_TOKEN, h.stateMachine.activeTunSessionToken)
+        }
+
+    @Test
+    fun `stop teardown cannot preempt concurrent start during foreground promotion and still stops on promotion failure`() =
+        runBlocking {
+            // 场景一：新 START(3) 正在执行 promoteForeground 期间，在途 STOP(2) 到达 teardownLocked 尾段时必须等待，
+            // 且不得窃取 startId = 3 或调用 stopSelf(3)。
+            run {
+                val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    val h = Harness(scope)
+                    assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+                    h.stateMachine.transitionJob?.join()
+                    assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+                    assertTrue(h.stateMachine.isForegroundPromoted)
+
+                    val startEnteredPromote = CountDownLatch(1)
+                    val teardownHookReturned = CountDownLatch(1)
+                    val startEnqueued = CountDownLatch(1)
+                    val startResult = AtomicBoolean(false)
+                    val workerError = AtomicReference<Throwable?>(null)
+
+                    h.onPromoteForegroundHook = { _, _ ->
+                        startEnteredPromote.countDown()
+                        // 等待 STOP 线程离开 teardownResourcesLocked 并尝试竞争 foregroundLock
+                        assertTrue(teardownHookReturned.await(5, TimeUnit.SECONDS))
+                        Thread.sleep(50)
+                        true
+                    }
+                    h.onTeardownUnregisterHook = {
+                        executor.submit {
+                            try {
+                                startResult.set(
+                                    h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 3),
+                                )
+                            } catch (t: Throwable) {
+                                workerError.compareAndSet(null, t)
+                            } finally {
+                                startEnqueued.countDown()
+                            }
+                        }
+                        assertTrue(startEnteredPromote.await(5, TimeUnit.SECONDS))
+                        teardownHookReturned.countDown()
+                    }
+
+                    h.stateMachine.enqueueStop(stopStartId = 2)
+                    assertTrue(startEnqueued.await(5, TimeUnit.SECONDS))
+                    assertNull("Unexpected worker error: ${workerError.get()}", workerError.get())
+                    assertTrue(startResult.get())
+                    h.stateMachine.transitionJob?.join()
+
+                    assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+                    assertTrue(h.stateMachine.isForegroundPromoted)
+                    assertTrue("在途 STOP 不得误调用 stopSelf: ${h.stopSelfStartIds}", h.stopSelfStartIds.isEmpty())
+                } finally {
+                    executor.shutdownNow()
+                    scope.cancel()
+                }
+            }
+
+            // 场景二：新 START(3) 的 promoteForeground 返回 false 时，旧 STOP(2) 仍以最新 startId = 3 正常自停。
+            run {
+                val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    val h = Harness(scope)
+                    assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+                    h.stateMachine.transitionJob?.join()
+                    assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+
+                    val startEnteredPromote = CountDownLatch(1)
+                    val teardownHookReturned = CountDownLatch(1)
+                    val startEnqueued = CountDownLatch(1)
+                    val startResult = AtomicBoolean(true)
+                    val workerError = AtomicReference<Throwable?>(null)
+
+                    h.onPromoteForegroundHook = { _, _ ->
+                        startEnteredPromote.countDown()
+                        assertTrue(teardownHookReturned.await(5, TimeUnit.SECONDS))
+                        Thread.sleep(50)
+                        false
+                    }
+                    h.onTeardownUnregisterHook = {
+                        executor.submit {
+                            try {
+                                startResult.set(
+                                    h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 3),
+                                )
+                            } catch (t: Throwable) {
+                                workerError.compareAndSet(null, t)
+                            } finally {
+                                startEnqueued.countDown()
+                            }
+                        }
+                        assertTrue(startEnteredPromote.await(5, TimeUnit.SECONDS))
+                        teardownHookReturned.countDown()
+                    }
+
+                    h.stateMachine.enqueueStop(stopStartId = 2)
+                    val stopJob = h.stateMachine.transitionJob
+                    assertTrue(startEnqueued.await(5, TimeUnit.SECONDS))
+                    stopJob?.join()
+                    assertNull("Unexpected worker error: ${workerError.get()}", workerError.get())
+                    assertFalse(startResult.get())
+
+                    assertEquals(ConnectionStatus.Disconnected, h.stateMachine.state.value)
+                    assertFalse(h.stateMachine.isForegroundPromoted)
+                    assertEquals(listOf(3), h.stopSelfStartIds)
+                } finally {
+                    executor.shutdownNow()
+                    scope.cancel()
+                }
+            }
+        }
+
+    @Test
+    fun `stop removeForegroundNotification completes before concurrent start promoteForeground`() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val h = Harness(scope)
+                assertTrue(h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 1))
+                h.stateMachine.transitionJob?.join()
+                assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+                assertTrue(h.stateMachine.isForegroundPromoted)
+
+                h.lifecycleOrder.clear()
+                h.recordForegroundEvents = true
+
+                val workerStarted = CountDownLatch(1)
+                val startEnqueued = CountDownLatch(1)
+                val startResult = AtomicBoolean(false)
+                val workerError = AtomicReference<Throwable?>(null)
+
+                h.onRemoveForegroundNotificationHook = {
+                    executor.submit {
+                        try {
+                            workerStarted.countDown()
+                            startResult.set(
+                                h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 3),
+                            )
+                        } catch (t: Throwable) {
+                            workerError.compareAndSet(null, t)
+                        } finally {
+                            startEnqueued.countDown()
+                        }
+                    }
+                    assertTrue(workerStarted.await(5, TimeUnit.SECONDS))
+                    // 给予并发线程进入 foregroundLock 等待队列的时间窗口
+                    Thread.sleep(50)
+                }
+
+                h.stateMachine.enqueueStop(stopStartId = 2)
+                assertTrue(startEnqueued.await(5, TimeUnit.SECONDS))
+                assertNull("Unexpected worker error: ${workerError.get()}", workerError.get())
+                assertTrue(startResult.get())
+                h.stateMachine.transitionJob?.join()
+
+                val removeIdx = h.lifecycleOrder.indexOf("removeForegroundNotification")
+                val promoteIdx = h.lifecycleOrder.indexOf("promoteForeground")
+                assertTrue("应记录 removeForegroundNotification: ${h.lifecycleOrder}", removeIdx >= 0)
+                assertTrue("应记录 promoteForeground: ${h.lifecycleOrder}", promoteIdx >= 0)
+                assertTrue(
+                    "removeForegroundNotification 必须严格先于 promoteForeground 完成: ${h.lifecycleOrder}",
+                    removeIdx < promoteIdx,
+                )
+                assertEquals(listOf(2), h.stopSelfStartIds)
+                assertEquals(ConnectionStatus.Connected, h.stateMachine.state.value)
+                assertTrue(h.stateMachine.isForegroundPromoted)
+            } finally {
+                executor.shutdownNow()
+                scope.cancel()
+            }
         }
 }

@@ -292,13 +292,15 @@ class VpnUnderlyingNetworkMonitorTest {
             assertEquals(1, warnings.size)
 
             val listener = platform.activeListeners.single()
+            platform.currentActiveNetwork = wifiNet
             // In fallback mode, switching to a different unvalidated network must be rejected
             listener.onAvailable(unvalidatedCellNet)
             runCurrent()
             assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
             assertEquals(0, closeCalls.get())
 
-            // Validated different network is accepted and closes stale connections
+            // Validated different network is accepted when it becomes activeNetwork and closes stale connections
+            platform.currentActiveNetwork = validatedCellNet
             listener.onAvailable(validatedCellNet)
             runCurrent()
             assertSame(validatedCellNet, VpnServiceStateBus.currentUnderlyingNetwork)
@@ -884,5 +886,241 @@ class VpnUnderlyingNetworkMonitorTest {
             assertEquals(2, closeCalls.get())
             assertEquals(2, warnings.size)
             assertTrue(warnings.last().contains("onLost"))
+        }
+
+    @Test
+    fun `fallback mode blocks secondary validated network preemption and checks current validity when activeNetwork is unavailable`() =
+        runTest {
+            val platform =
+                FakeUnderlyingNetworkPlatform().apply {
+                    failDefaultRegistration = true
+                }
+            val wifiNet = allocateFakeNetwork()
+            val cellNet = allocateFakeNetwork()
+            val vpnNet = allocateFakeNetwork()
+            val unvalidatedWifiNet = allocateFakeNetwork()
+
+            platform.addNetwork(
+                wifiNet,
+                handle = 10L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("223.5.5.5"),
+            )
+            platform.addNetwork(
+                cellNet,
+                handle = 20L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("119.29.29.29"),
+            )
+            platform.addNetwork(
+                vpnNet,
+                handle = 30L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = false, isValidated = true),
+                dns = listOf("172.19.0.2"),
+            )
+            platform.addNetwork(
+                unvalidatedWifiNet,
+                handle = 40L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = false),
+                dns = listOf("223.6.6.6"),
+            )
+
+            val notifiedDns = mutableListOf<List<String>>()
+            val closeCalls = AtomicInteger(0)
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = {},
+                    notifyDnsChanged = { notifiedDns.add(it) },
+                    closeAllConnections = { closeCalls.incrementAndGet() },
+                    sdkIntProvider = { Build.VERSION_CODES.Q },
+                    platformProvider = { platform },
+                    logWarning = {},
+                )
+
+            // 空态首次绑定：即使在降级模式下仍允许绑定未验证物理网络
+            monitor.register(initialPhysicalNetwork = null, ipv6Enabled = false, clearGlobalStateOnReset = true)
+            val initialListener = platform.activeListeners.single()
+            initialListener.onAvailable(unvalidatedWifiNet)
+            runCurrent()
+            assertSame(unvalidatedWifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.6.6.6:53")), notifiedDns)
+            assertEquals(0, closeCalls.get())
+
+            // 重新注册并绑定 Wi-Fi 为当前活跃网络
+            notifiedDns.clear()
+            platform.currentActiveNetwork = wifiNet
+            monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+            val listener = platform.activeListeners.single()
+            assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+            // Wi-Fi 为系统活跃网络时，次要已验证蜂窝网络反复触发 onAvailable / onCapabilitiesChanged 均不得抢占
+            repeat(3) {
+                listener.onAvailable(cellNet)
+                listener.onCapabilitiesChanged(
+                    cellNet,
+                    NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                )
+            }
+            runCurrent()
+            assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+            assertEquals(0, closeCalls.get())
+
+            // activeNetwork 为 null、VPN 或抛出异常时，只要当前 Wi-Fi 能力仍有效就拒绝次要网络抢占
+            platform.currentActiveNetwork = null
+            listener.onCapabilitiesChanged(
+                cellNet,
+                NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            )
+            platform.currentActiveNetwork = vpnNet
+            listener.onAvailable(cellNet)
+            platform.activeNetworkError = SecurityException("activeNetwork restricted")
+            listener.onCapabilitiesChanged(
+                cellNet,
+                NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            )
+            runCurrent()
+            assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(0, closeCalls.get())
+
+            // 当 activeNetwork 为 VPN 且当前 Wi-Fi 失效后，允许已验证蜂窝网络接管并关闭旧连接
+            platform.activeNetworkError = null
+            platform.currentActiveNetwork = vpnNet
+            platform.capabilities[wifiNet] =
+                NetworkCapabilitiesSnapshot(hasInternet = false, isNotVpn = true, isValidated = false)
+            listener.onCapabilitiesChanged(
+                cellNet,
+                NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            )
+            runCurrent()
+            assertSame(cellNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53"), listOf("119.29.29.29:53")), notifiedDns)
+            assertEquals(1, closeCalls.get())
+        }
+
+    @Test
+    fun `direct onAvailable switch clears stale DNS when new network returns null DNS and resumes onLinkPropertiesChanged`() =
+        runTest {
+            val platform = FakeUnderlyingNetworkPlatform()
+            val wifiNet = allocateFakeNetwork()
+            val cellNullDns = allocateFakeNetwork()
+
+            platform.addNetwork(
+                wifiNet,
+                handle = 10L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("223.5.5.5"),
+            )
+            platform.addNetwork(
+                cellNullDns,
+                handle = 20L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = null,
+            )
+
+            val notifiedDns = mutableListOf<List<String>>()
+            val closeCalls = AtomicInteger(0)
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = {},
+                    notifyDnsChanged = { notifiedDns.add(it) },
+                    closeAllConnections = { closeCalls.incrementAndGet() },
+                    sdkIntProvider = { Build.VERSION_CODES.Q },
+                    platformProvider = { platform },
+                    logWarning = {},
+                )
+
+            monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+            val listener = platform.activeListeners.single()
+            assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+            // 直接切换至 getDnsServerAddresses 返回 null 的蜂窝网络：清空旧 DNS
+            listener.onAvailable(cellNullDns)
+            runCurrent()
+            assertSame(cellNullDns, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53"), emptyList()), notifiedDns)
+            assertEquals(1, closeCalls.get())
+
+            // 同一网络再次触发空 DNS 回调不得重复发送空列表
+            listener.onAvailable(cellNullDns)
+            listener.onLinkPropertiesChanged(cellNullDns, emptyList())
+            runCurrent()
+            assertEquals(listOf(listOf("223.5.5.5:53"), emptyList()), notifiedDns)
+
+            // 后续 onLinkPropertiesChanged 收到有效 DNS（即便与旧网相同）应正常恢复下发
+            listener.onLinkPropertiesChanged(cellNullDns, listOf("223.5.5.5"))
+            runCurrent()
+            assertEquals(
+                listOf(listOf("223.5.5.5:53"), emptyList(), listOf("223.5.5.5:53")),
+                notifiedDns,
+            )
+        }
+
+    @Test
+    fun `direct onAvailable switch clears stale DNS when new network only returns link-local DNS`() =
+        runTest {
+            val platform = FakeUnderlyingNetworkPlatform()
+            val wifiNet = allocateFakeNetwork()
+            val cellLinkLocalDns = allocateFakeNetwork()
+            val anotherCellNoDns = allocateFakeNetwork()
+
+            platform.addNetwork(
+                wifiNet,
+                handle = 10L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("223.5.5.5"),
+            )
+            platform.addNetwork(
+                cellLinkLocalDns,
+                handle = 20L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("fe80::1%rmnet0"),
+            )
+            platform.addNetwork(
+                anotherCellNoDns,
+                handle = 30L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("fe80::2%rmnet1"),
+            )
+
+            val notifiedDns = mutableListOf<List<String>>()
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = {},
+                    notifyDnsChanged = { notifiedDns.add(it) },
+                    sdkIntProvider = { Build.VERSION_CODES.Q },
+                    platformProvider = { platform },
+                    logWarning = {},
+                )
+
+            monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = true, clearGlobalStateOnReset = true)
+            val listener = platform.activeListeners.single()
+            assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+            // 直接切换到仅含链路本地 DNS 的蜂窝网络：清空旧 DNS
+            listener.onAvailable(cellLinkLocalDns)
+            runCurrent()
+            assertSame(cellLinkLocalDns, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53"), emptyList()), notifiedDns)
+
+            // 再次切换到另一张无有效 DNS 的网络：lastNotifiedDnsServers 已为空，不重复发送空列表
+            listener.onAvailable(anotherCellNoDns)
+            runCurrent()
+            assertSame(anotherCellNoDns, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53"), emptyList()), notifiedDns)
+
+            // 后续 onLinkPropertiesChanged 上报有效 DNS 后恢复下发
+            listener.onLinkPropertiesChanged(anotherCellNoDns, listOf("119.29.29.29"))
+            runCurrent()
+            assertEquals(
+                listOf(listOf("223.5.5.5:53"), emptyList(), listOf("119.29.29.29:53")),
+                notifiedDns,
+            )
         }
 }

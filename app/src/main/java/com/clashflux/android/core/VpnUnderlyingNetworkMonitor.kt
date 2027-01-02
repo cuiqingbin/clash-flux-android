@@ -309,26 +309,12 @@ internal class VpnUnderlyingNetworkMonitor(
             return null
         }
         return if (replacement != null) {
-            val synced =
-                syncUnderlyingNetworkAndDnsLocked(
-                    platform = platform,
-                    network = replacement,
-                    rawDnsAddresses = replacementDns,
-                    closeStaleOnSwitch = true,
-                )
-            val replacementHasValidDns =
-                replacementDns != null &&
-                    sanitizeUnderlyingDnsServers(replacementDns, activeIpv6Enabled).isNotEmpty()
-            if (!replacementHasValidDns && shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers)) {
-                lastNotifiedDnsServers = emptyList()
-                val dnsVer = dnsUpdateVersion.incrementAndGet()
-                synced.copy(
-                    dnsServersToNotify = emptyList(),
-                    dnsUpdateVersion = dnsVer,
-                )
-            } else {
-                synced
-            }
+            syncUnderlyingNetworkAndDnsLocked(
+                platform = platform,
+                network = replacement,
+                rawDnsAddresses = replacementDns,
+                closeStaleOnSwitch = true,
+            )
         } else {
             val hadDns = shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers)
             VpnServiceStateBus.setCurrentUnderlyingNetwork(null)
@@ -362,6 +348,7 @@ internal class VpnUnderlyingNetworkMonitor(
         network: Network,
         caps: NetworkCapabilitiesSnapshot,
         isDefaultNetworkCallback: Boolean,
+        canPreemptExistingNetwork: Boolean = true,
     ): Boolean {
         val current = VpnServiceStateBus.currentUnderlyingNetwork
         return shouldAcceptUnderlyingCandidate(
@@ -370,6 +357,7 @@ internal class VpnUnderlyingNetworkMonitor(
             isValidated = caps.isValidated,
             hasExistingDifferentNetwork = current != null && !platform.isSameNetwork(current, network),
             isDefaultNetworkCallback = isDefaultNetworkCallback,
+            canPreemptExistingNetwork = canPreemptExistingNetwork,
         )
     }
 
@@ -388,7 +376,11 @@ internal class VpnUnderlyingNetworkMonitor(
             netVer = underlyingNetworkVersion.incrementAndGet()
             shouldApplyNetworks = shouldManageUnderlyingNetworksExplicitly(sdkIntProvider())
         }
-        val dnsSnapshot = rawDnsAddresses?.let { updateUnderlyingDnsLocked(it) }
+        val dnsSnapshot =
+            updateUnderlyingDnsLocked(
+                rawDnsAddresses = rawDnsAddresses,
+                clearStaleOnEmpty = switched && previous != null,
+            )
         return PendingNetworkSideEffects(
             shouldApplyUnderlyingNetworks = shouldApplyNetworks,
             underlyingNetworksToApply = if (shouldApplyNetworks) arrayOf(network) else null,
@@ -399,18 +391,33 @@ internal class VpnUnderlyingNetworkMonitor(
         )
     }
 
-    private fun updateUnderlyingDnsLocked(rawDnsAddresses: List<String>): Pair<List<String>, Long>? {
+    private fun updateUnderlyingDnsLocked(
+        rawDnsAddresses: List<String>?,
+        clearStaleOnEmpty: Boolean = false,
+    ): Pair<List<String>, Long>? {
         val dnsList =
-            sanitizeUnderlyingDnsServers(
-                rawAddresses = rawDnsAddresses,
-                ipv6Enabled = activeIpv6Enabled,
-            )
-        return if (shouldNotifyDnsUpdate(lastNotifiedDnsServers, dnsList)) {
-            lastNotifiedDnsServers = dnsList
-            val version = dnsUpdateVersion.incrementAndGet()
-            dnsList to version
-        } else {
-            null
+            rawDnsAddresses?.let {
+                sanitizeUnderlyingDnsServers(
+                    rawAddresses = it,
+                    ipv6Enabled = activeIpv6Enabled,
+                )
+            } ?: emptyList()
+        return when {
+            shouldNotifyDnsUpdate(lastNotifiedDnsServers, dnsList) -> {
+                lastNotifiedDnsServers = dnsList
+                val version = dnsUpdateVersion.incrementAndGet()
+                dnsList to version
+            }
+
+            clearStaleOnEmpty && dnsList.isEmpty() && shouldNotifyDnsClearedOnLost(lastNotifiedDnsServers) -> {
+                lastNotifiedDnsServers = emptyList()
+                val version = dnsUpdateVersion.incrementAndGet()
+                emptyList<String>() to version
+            }
+
+            else -> {
+                null
+            }
         }
     }
 
@@ -466,6 +473,7 @@ internal class VpnUnderlyingNetworkMonitor(
             isValidated: Boolean,
             hasExistingDifferentNetwork: Boolean,
             isDefaultNetworkCallback: Boolean = true,
+            canPreemptExistingNetwork: Boolean = true,
         ): Boolean =
             VpnUnderlyingNetworkPolicy.shouldAcceptUnderlyingCandidate(
                 hasInternet = hasInternet,
@@ -473,6 +481,7 @@ internal class VpnUnderlyingNetworkMonitor(
                 isValidated = isValidated,
                 hasExistingDifferentNetwork = hasExistingDifferentNetwork,
                 isDefaultNetworkCallback = isDefaultNetworkCallback,
+                canPreemptExistingNetwork = canPreemptExistingNetwork,
             )
     }
 }

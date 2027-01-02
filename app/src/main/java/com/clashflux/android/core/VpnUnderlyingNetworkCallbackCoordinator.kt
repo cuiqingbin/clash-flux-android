@@ -167,13 +167,42 @@ internal class VpnUnderlyingNetworkCallbackCoordinator(
     @Volatile
     var isDefaultCallbackMode: Boolean = true
 
+    private fun canPreemptExistingInFallbackMode(
+        candidate: Network,
+        caller: String,
+    ): Boolean {
+        if (isDefaultCallbackMode) return true
+        val current =
+            monitor.withNetworkCallbackLock {
+                if (!monitor.isDualGenerationActive(callbackToken, localToken)) {
+                    return false
+                }
+                VpnServiceStateBus.currentUnderlyingNetwork
+            } ?: return true
+        if (platform.isSameNetwork(current, candidate)) return true
+
+        val activePhysical = monitor.findInitialPhysicalNetwork(platform, caller = caller)
+        if (activePhysical != null) {
+            return platform.isSameNetwork(activePhysical, candidate)
+        }
+        val currentCaps = monitor.safeGetNetworkCapabilities(platform, current, caller = caller)
+        return currentCaps == null || !currentCaps.hasInternet || !currentCaps.isNotVpn
+    }
+
     override fun onAvailable(network: Network) {
         if (!monitor.isDualGenerationActive(callbackToken, localToken)) return
         val caps = monitor.safeGetNetworkCapabilities(platform, network, caller = "onAvailable") ?: return
+        val canPreemptExisting = canPreemptExistingInFallbackMode(network, caller = "onAvailable")
         val accepted =
             monitor.withNetworkCallbackLock {
                 monitor.isDualGenerationActive(callbackToken, localToken) &&
-                    monitor.shouldAcceptNetworkLocked(platform, network, caps, isDefaultCallbackMode)
+                    monitor.shouldAcceptNetworkLocked(
+                        platform = platform,
+                        network = network,
+                        caps = caps,
+                        isDefaultNetworkCallback = isDefaultCallbackMode,
+                        canPreemptExistingNetwork = canPreemptExisting,
+                    )
             }
         if (!accepted) return
         monitor.syncAndApplyUnderlyingNetwork(
@@ -190,12 +219,20 @@ internal class VpnUnderlyingNetworkCallbackCoordinator(
         capabilities: NetworkCapabilitiesSnapshot,
     ) {
         if (!monitor.isDualGenerationActive(callbackToken, localToken)) return
+        val canPreemptExisting = canPreemptExistingInFallbackMode(network, caller = "onCapabilitiesChanged")
         val shouldSwitchAndQuery =
             monitor.withNetworkCallbackLock {
                 if (!monitor.isDualGenerationActive(callbackToken, localToken)) {
                     return@withNetworkCallbackLock false
                 }
-                if (!monitor.shouldAcceptNetworkLocked(platform, network, capabilities, isDefaultCallbackMode)) {
+                if (!monitor.shouldAcceptNetworkLocked(
+                        platform = platform,
+                        network = network,
+                        caps = capabilities,
+                        isDefaultNetworkCallback = isDefaultCallbackMode,
+                        canPreemptExistingNetwork = canPreemptExisting,
+                    )
+                ) {
                     return@withNetworkCallbackLock false
                 }
                 VpnUnderlyingNetworkMonitor.shouldQueryLinkPropertiesOnCapabilitiesChanged(
