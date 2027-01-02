@@ -93,9 +93,12 @@ internal object VpnUnderlyingNetworkPolicy {
         isValidated: Boolean,
         hasExistingDifferentNetwork: Boolean,
         isDefaultNetworkCallback: Boolean = true,
+        canPreemptExistingNetwork: Boolean = true,
     ): Boolean {
         if (!hasInternet || !isNotVpn) return false
-        if (!isDefaultNetworkCallback && hasExistingDifferentNetwork && !isValidated) return false
+        if (!isDefaultNetworkCallback && hasExistingDifferentNetwork && (!isValidated || !canPreemptExistingNetwork)) {
+            return false
+        }
         return true
     }
 }
