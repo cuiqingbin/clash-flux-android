@@ -168,8 +168,8 @@ jobs:
         with:
           validate-wrappers: true
           cache-cleanup: on-success
-          # 仅由 ci 作业在 main 推送时写入共享依赖缓存，避免双作业重复上传大体积依赖缓存
-          cache-read-only: true
+          # ci 与 release-smoke 在 main 分支和 v* 标签推送时分别维护各自缓存，PR 中保持只读
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           gradle-home-cache-excludes: |
             caches/transforms-*
