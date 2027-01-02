@@ -17,6 +17,12 @@ internal object DnsSecuritySanitizer {
             "direct-nameserver",
         )
 
+    private val upstreamPolicyKeys =
+        setOf(
+            "nameserver-policy",
+            "proxy-server-nameserver-policy",
+        )
+
     private val allowedDnsSchemes =
         setOf(
             "udp",
@@ -92,7 +98,7 @@ internal object DnsSecuritySanitizer {
                     }
                 }
 
-                lowerKey == "nameserver-policy" -> {
+                lowerKey in upstreamPolicyKeys -> {
                     if (keyStr != lowerKey) {
                         modified = true
                     }
@@ -102,7 +108,7 @@ internal object DnsSecuritySanitizer {
                         continue
                     }
                     @Suppress("UNCHECKED_CAST")
-                    val cleanedPolicy = (out["nameserver-policy"] as? MutableMap<String, Any>) ?: linkedMapOf()
+                    val cleanedPolicy = (out[lowerKey] as? MutableMap<String, Any>) ?: linkedMapOf()
                     for ((domainKeyObj, policyValue) in policyMap) {
                         val domainKey = domainKeyObj?.toString() ?: continue
                         when (policyValue) {
@@ -138,9 +144,9 @@ internal object DnsSecuritySanitizer {
                         }
                     }
                     if (cleanedPolicy.isNotEmpty()) {
-                        out["nameserver-policy"] = cleanedPolicy
+                        out[lowerKey] = cleanedPolicy
                     } else {
-                        out.remove("nameserver-policy")
+                        out.remove(lowerKey)
                         modified = true
                     }
                 }
@@ -149,6 +155,17 @@ internal object DnsSecuritySanitizer {
                     YamlDocumentCodec.normalizeYamlValue(rawValue)?.let { out[keyStr] = it }
                 }
             }
+        }
+
+        val proxyServerNameserverValue = out["proxy-server-nameserver"]
+        val hasSafeProxyServerNameserver =
+            when (proxyServerNameserverValue) {
+                is List<*> -> proxyServerNameserverValue.isNotEmpty()
+                is String -> proxyServerNameserverValue.isNotBlank()
+                else -> false
+            }
+        if (!hasSafeProxyServerNameserver && out.remove("proxy-server-nameserver-policy") != null) {
+            modified = true
         }
 
         val enableValue =
