@@ -750,4 +750,101 @@ class MihomoCoreManagerTest {
                 ioDispatcher.close()
             }
         }
+
+    @Test
+    fun syncGeoAssets_returnsFalseWithoutThrowingWhenHomeDirIsOccupiedByRegularFile() {
+        val occupiedFile = tempFolder.newFile("not_a_directory")
+        val ok =
+            MihomoCoreManager.syncGeoAssets(
+                homeDir = occupiedFile,
+                assetVersion = "v1",
+                openAsset = { "bytes".byteInputStream() },
+            )
+        assertFalse("当 homeDir 被普通文件占用时 syncGeoAssets 必须返回 false 而非抛出异常", ok)
+    }
+
+    @Test
+    fun initCoreInternal_handlesUnusableHomeDirAndGeoSyncFailureWithoutEscapingIoException() =
+        runBlocking {
+            // 1. homeDir 被普通文件占用 -> 捕获 IOException，记录 lastLoadError，isInitialized 保持 false，不遗留 .tmp
+            val occupiedFile = tempFolder.newFile("occupied_home_file")
+            var nativeInitCalls = 0
+            val failed =
+                MihomoCoreManager.initCoreInternal(
+                    homeDir = occupiedFile,
+                    assetVersion = "1-test",
+                    openAsset = { "bytes".byteInputStream() },
+                    nativeInit = { nativeInitCalls++ },
+                )
+            assertFalse(failed)
+            assertFalse(MihomoCoreManager.isInitializedForTesting())
+            assertEquals(0, nativeInitCalls)
+            assertTrue(MihomoCoreManager.lastLoadError.orEmpty().contains("内核主目录不可用"))
+
+            // 2. syncGeoAssets 返回 false 时仅记录告警并继续完成内核初始化
+            val homeDir = tempFolder.newFolder("geo_fail_init_home")
+            val okWithGeoFail =
+                MihomoCoreManager.initCoreInternal(
+                    homeDir = homeDir,
+                    assetVersion = "1-test",
+                    openAsset = { throw java.io.IOException("simulated asset read failure") },
+                    nativeInit = { nativeInitCalls++ },
+                )
+            assertTrue(okWithGeoFail)
+            assertTrue(MihomoCoreManager.isInitializedForTesting())
+            assertEquals(1, nativeInitCalls)
+            assertTrue(File(homeDir, "config.yaml").exists())
+        }
+
+    @Test
+    fun loadConfigWithDeps_catchesInitAndSettingsExceptionsAndPropagatesCancellation() =
+        runBlocking {
+            val homeDir = tempFolder.newFolder("load_deps_home")
+            val profileFile =
+                tempFolder.newFile("valid_profile.yaml").apply {
+                    writeText("proxies: []\nrules:\n  - MATCH,DIRECT\n")
+                }
+
+            // 1. ensureInitCore 抛出非取消异常 -> 返回 false 并记录 lastLoadError
+            val initThrowResult =
+                MihomoCoreManager.loadConfigWithDeps(
+                    configFile = profileFile,
+                    homeDir = homeDir,
+                    ensureInitCore = { throw java.io.IOException("disk full on initCore") },
+                    isCoreInitialized = { true },
+                    readSettingsSnapshot = { AppSettings() },
+                    loadInternal = { _, _, _, _ -> true },
+                )
+            assertFalse(initThrowResult)
+            assertEquals("disk full on initCore", MihomoCoreManager.lastLoadError)
+
+            // 2. readSettingsSnapshot 抛出非取消异常 -> 返回 false 并记录 lastLoadError
+            val settingsThrowResult =
+                MihomoCoreManager.loadConfigWithDeps(
+                    configFile = profileFile,
+                    homeDir = homeDir,
+                    ensureInitCore = { true },
+                    isCoreInitialized = { true },
+                    readSettingsSnapshot = { throw IllegalStateException("datastore unavailable") },
+                    loadInternal = { _, _, _, _ -> true },
+                )
+            assertFalse(settingsThrowResult)
+            assertEquals("datastore unavailable", MihomoCoreManager.lastLoadError)
+
+            // 3. CancellationException 必须原样透传
+            var cancelled = false
+            try {
+                MihomoCoreManager.loadConfigWithDeps(
+                    configFile = profileFile,
+                    homeDir = homeDir,
+                    ensureInitCore = { true },
+                    isCoreInitialized = { true },
+                    readSettingsSnapshot = { throw CancellationException("cancelled during settings read") },
+                    loadInternal = { _, _, _, _ -> true },
+                )
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+            assertTrue("CancellationException 必须向上传播", cancelled)
+        }
 }

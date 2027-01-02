@@ -28,7 +28,24 @@ internal object GeoAssetInstaller {
         assetVersion: String,
         openAsset: (String) -> InputStream,
     ): Boolean {
-        homeDir.mkdirs()
+        val dirResult =
+            runCatching {
+                if (!homeDir.exists()) {
+                    homeDir.mkdirs()
+                }
+                homeDir.isDirectory
+            }
+        if (!dirResult.getOrDefault(false)) {
+            val err = dirResult.exceptionOrNull()
+            runCatching {
+                if (err != null) {
+                    Log.w(TAG, "syncGeoAssets 目录创建异常 ${homeDir.absolutePath}: ${err.message}")
+                } else {
+                    Log.w(TAG, "syncGeoAssets 目标目录不可用 ${homeDir.absolutePath}")
+                }
+            }
+            return false
+        }
         val versionFile = File(homeDir, GEO_ASSETS_VERSION_FILE)
         val forceRefreshGeo = runCatching { versionFile.readText().trim() != assetVersion }.getOrDefault(true)
 

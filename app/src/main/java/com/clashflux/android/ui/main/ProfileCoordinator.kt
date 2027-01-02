@@ -14,12 +14,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -57,43 +57,52 @@ internal class ProfileCoordinator(
 
     fun loadSavedProfiles() {
         scope.launch(ioDispatcher) {
-            val list = profileStore.loadProfiles()
+            val list =
+                runSuspendCatching { profileStore.loadProfiles() }
+                    .getOrElse { err ->
+                        feedbackEnv.showToast(err.message ?: "加载配置列表失败", long = true)
+                        emptyList()
+                    }
             _profiles.value = list
             val selected = list.find { it.isSelected } ?: list.firstOrNull()
             if (selected != null) {
                 if (fileExists(selected.filePath)) {
-                    proxyGroupCoordinator.parseProxyGroupsFromYamlPath(
-                        filePath = selected.filePath,
-                        profileId = selected.id,
-                        resolveProfileIdByPath = ::resolveProfileIdByPath,
-                    )
-                    if (vpnEnv.serviceState.value == ConnectionStatus.Disconnected) {
-                        coreEnv.loadCoreConfig(selected.filePath)
-                        proxyGroupCoordinator.syncSelectorsToCore()
-                        val targetBeforeLiveSync =
-                            YamlProxyGroupParser.resolveGlobalTarget(
-                                proxyGroupCoordinator.proxyGroups.value,
-                            )
-                        proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                        val targetAfterLiveSync =
-                            YamlProxyGroupParser.resolveGlobalTarget(
-                                proxyGroupCoordinator.proxyGroups.value,
-                            )
-                        if (targetAfterLiveSync != null && targetAfterLiveSync != targetBeforeLiveSync) {
+                    runSuspendCatching {
+                        proxyGroupCoordinator.parseProxyGroupsFromYamlPath(
+                            filePath = selected.filePath,
+                            profileId = selected.id,
+                            resolveProfileIdByPath = ::resolveProfileIdByPath,
+                        )
+                        if (vpnEnv.serviceState.value == ConnectionStatus.Disconnected) {
+                            coreEnv.loadCoreConfig(selected.filePath)
+                            proxyGroupCoordinator.syncSelectorsToCore()
+                            val targetBeforeLiveSync =
+                                YamlProxyGroupParser.resolveGlobalTarget(
+                                    proxyGroupCoordinator.proxyGroups.value,
+                                )
+                            proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
+                            val targetAfterLiveSync =
+                                YamlProxyGroupParser.resolveGlobalTarget(
+                                    proxyGroupCoordinator.proxyGroups.value,
+                                )
+                            if (targetAfterLiveSync != null && targetAfterLiveSync != targetBeforeLiveSync) {
+                                proxyGroupCoordinator.syncGlobalSelectorToCore()
+                            }
+                        } else {
+                            proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
                             proxyGroupCoordinator.syncGlobalSelectorToCore()
                         }
-                    } else {
-                        proxyGroupCoordinator.syncLiveProxyGroupsFromCore()
-                        proxyGroupCoordinator.syncGlobalSelectorToCore()
+                        proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
+                    }.onFailure { err ->
+                        feedbackEnv.showToast(err.message ?: "加载当前配置失败", long = true)
                     }
-                    proxyGroupCoordinator.scheduleWarmUpPrimaryGroupDelays()
                 } else if (selected.url.isNotBlank()) {
                     updateProfile(selected.id)
                 }
             }
 
             if (runSuspendCatching { shouldAutoUpdateProfiles() }.getOrDefault(false)) {
-                autoUpdateStaleRemoteProfiles()
+                runSuspendCatching { autoUpdateStaleRemoteProfiles() }
             }
         }
     }
@@ -156,7 +165,11 @@ internal class ProfileCoordinator(
 
     fun updateProfile(profileId: String) {
         scope.launch(ioDispatcher) {
-            updateProfileInternal(profileId, silent = false)
+            runSuspendCatching {
+                updateProfileInternal(profileId, silent = false)
+            }.onFailure { err ->
+                feedbackEnv.showToast(err.message ?: "更新失败", long = true)
+            }
         }
     }
 
@@ -266,7 +279,11 @@ internal class ProfileCoordinator(
                 applied
             }.await()
 
-    suspend fun loadProfileYaml(profileId: String): String = profileStore.readProfileYaml(profileId)
+    suspend fun loadProfileYaml(profileId: String): String =
+        profileStore.readProfileYamlResult(profileId).getOrElse { err ->
+            feedbackEnv.showToast(err.message ?: "读取配置文件失败", long = true)
+            ""
+        }
 
     suspend fun saveProfileYaml(
         profileId: String,
@@ -285,7 +302,11 @@ internal class ProfileCoordinator(
 
     suspend fun loadProfileRulesData(profileId: String): Pair<List<ClashRule>, List<String>> =
         withContext(ioDispatcher) {
-            val yaml = profileStore.readProfileYaml(profileId)
+            val yaml =
+                profileStore.readProfileYamlResult(profileId).getOrElse { err ->
+                    feedbackEnv.showToast(err.message ?: "读取配置文件失败", long = true)
+                    ""
+                }
             val rules = ClashConfigEditor.parseRules(yaml)
             val policies = linkedSetOf("DIRECT", "REJECT")
             policies.addAll(ClashConfigEditor.extractAvailablePolicies(yaml))
@@ -302,8 +323,15 @@ internal class ProfileCoordinator(
     ): Boolean =
         scope
             .async(ioDispatcher) {
-                val yaml = profileStore.readProfileYaml(profileId)
-                if (yaml.isBlank()) return@async false
+                val yaml =
+                    profileStore.readProfileYamlResult(profileId).getOrElse { err ->
+                        feedbackEnv.showToast(err.message ?: "读取配置文件失败，已中止保存", long = true)
+                        return@async false
+                    }
+                if (yaml.isBlank()) {
+                    feedbackEnv.showToast("配置文件内容为空，无法保存规则", long = true)
+                    return@async false
+                }
                 val (updatedYaml, renderedRulesSection) = ClashConfigEditor.saveRulesWithSection(yaml, rules)
                 val syntaxErr =
                     if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
@@ -320,7 +348,11 @@ internal class ProfileCoordinator(
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
-            val yaml = profileStore.readProfileYaml(profileId)
+            val yaml =
+                profileStore.readProfileYamlResult(profileId).getOrElse { err ->
+                    feedbackEnv.showToast(err.message ?: "读取配置文件失败", long = true)
+                    ""
+                }
             ClashConfigEditor.extractProxies(yaml)
         }
 
@@ -330,8 +362,15 @@ internal class ProfileCoordinator(
     ): Boolean =
         scope
             .async(ioDispatcher) {
-                val yaml = profileStore.readProfileYaml(profileId)
-                if (yaml.isBlank()) return@async false
+                val yaml =
+                    profileStore.readProfileYamlResult(profileId).getOrElse { err ->
+                        feedbackEnv.showToast(err.message ?: "读取配置文件失败，已中止保存", long = true)
+                        return@async false
+                    }
+                if (yaml.isBlank()) {
+                    feedbackEnv.showToast("配置文件内容为空，无法保存节点", long = true)
+                    return@async false
+                }
                 val (updatedYaml, renderedSections) = ClashConfigEditor.saveProxiesWithSections(yaml, proxies)
                 val syntaxErr =
                     if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
@@ -444,13 +483,16 @@ internal class ProfileCoordinator(
         silent: Boolean,
         maxConcurrency: Int = MainCoordinator.MAX_CONCURRENT_PROFILE_UPDATES,
     ): List<Boolean> =
-        coroutineScope {
+        supervisorScope {
             val semaphore = Semaphore(maxConcurrency)
             profileIds
                 .map { profileId ->
                     async {
                         semaphore.withPermit {
-                            updateProfileInternal(profileId, silent = silent)
+                            // 单项异常不取消兄弟更新任务，由 updateProfileInternal 的 finally 清理忙碌状态
+                            runSuspendCatching {
+                                updateProfileInternal(profileId, silent = silent)
+                            }.getOrDefault(false)
                         }
                     }
                 }.awaitAll()

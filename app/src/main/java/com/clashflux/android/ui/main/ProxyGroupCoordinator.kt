@@ -225,7 +225,7 @@ internal class ProxyGroupCoordinator(
     }
 
     suspend fun syncLiveProxyGroupsFromCore() {
-        val liveProxies = proxyEnv.queryLiveProxies()
+        val liveProxies = runSuspendCatching { proxyEnv.queryLiveProxies() }.getOrNull()
         if (liveProxies != null && liveProxies.isNotEmpty()) {
             _proxyGroups.update { currentGroups ->
                 YamlProxyGroupParser.mergeLiveProxies(currentGroups, liveProxies)
@@ -238,7 +238,7 @@ internal class ProxyGroupCoordinator(
             if (currentSnapshot.isNotEmpty()) {
                 currentSnapshot.map { it.name }
             } else {
-                proxyEnv.queryNativeGroupNames()
+                runSuspendCatching { proxyEnv.queryNativeGroupNames() }.getOrDefault(emptyList())
             }
         if (fallbackNames.isEmpty()) return
 
@@ -269,7 +269,10 @@ internal class ProxyGroupCoordinator(
             }.getOrDefault(false)
         if (nativeOk) return
 
-        val controllerOk = proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
+        val controllerOk =
+            runSuspendCatching {
+                proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, target)
+            }.getOrDefault(false)
         if (!controllerOk) {
             val primaryName = YamlProxyGroupParser.selectPrimaryGroup(groups)?.name
             if (!primaryName.isNullOrBlank() && primaryName != target) {
@@ -278,7 +281,9 @@ internal class ProxyGroupCoordinator(
                         proxyEnv.patchNativeSelector(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
                     }.getOrDefault(false)
                 if (!primaryNativeOk) {
-                    proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                    runSuspendCatching {
+                        proxyEnv.selectControllerProxy(YamlProxyGroupParser.GLOBAL_GROUP_NAME, primaryName)
+                    }
                 }
             }
         }

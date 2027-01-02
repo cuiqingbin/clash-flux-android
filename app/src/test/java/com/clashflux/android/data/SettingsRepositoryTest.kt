@@ -237,4 +237,69 @@ class SettingsRepositoryTest {
             assertEquals(19891, snapshot.socksPort)
             assertEquals(setOf("com.example.direct"), snapshot.perAppPackages)
         }
+
+    @Test
+    fun setProxyPorts_throwsIllegalArgumentExceptionOnDuplicateOrControllerPortConflict() =
+        runTest {
+            val storeFile = File(tempFolder.root, "port_validation.preferences_pb")
+            val dataStore =
+                PreferenceDataStoreFactory.create(
+                    scope = backgroundScope,
+                    produceFile = { storeFile },
+                )
+            val repo = SettingsRepository(dataStore)
+
+            // 重复端口必须抛出 IllegalArgumentException
+            val duplicateFailure =
+                runCatching {
+                    repo.setProxyPorts(mixedPort = 18000, httpPort = 18000, socksPort = 18001)
+                }
+            assertTrue(duplicateFailure.exceptionOrNull() is IllegalArgumentException)
+
+            // 与控制端口冲突必须抛出 IllegalArgumentException
+            val controllerConflict =
+                runCatching {
+                    repo.setProxyPorts(
+                        mixedPort = MihomoControllerClient.CONTROLLER_PORT,
+                        httpPort = 18000,
+                        socksPort = 18001,
+                    )
+                }
+            assertTrue(controllerConflict.exceptionOrNull() is IllegalArgumentException)
+        }
+
+    @Test
+    fun safeEdit_handlesDataStoreIoExceptionAndPropagatesCancellation() =
+        runTest {
+            var nextException: Throwable = java.io.IOException("disk write failed")
+            val failingDataStore =
+                object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+                    override val data =
+                        kotlinx.coroutines.flow.flowOf(
+                            androidx.datastore.preferences.core
+                                .emptyPreferences(),
+                        )
+
+                    override suspend fun updateData(
+                        transform: suspend (t: androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences,
+                    ): androidx.datastore.preferences.core.Preferences = throw nextException
+                }
+            val repo = SettingsRepository(failingDataStore)
+
+            // IOException 由 safeEdit 统一捕获并安全降级，不抛出未捕获异常
+            repo.setAllowLan(true)
+            repo.setProxyPorts(mixedPort = 18892, httpPort = 18890, socksPort = 18891)
+            repo.setPerAppPackages(setOf("com.example.pkg"))
+            repo.togglePerAppPackage("com.example.pkg")
+
+            // CancellationException 必须立即向上传播
+            nextException = kotlinx.coroutines.CancellationException("cancelled write")
+            var cancelled = false
+            try {
+                repo.setAllowLan(false)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+            }
+            assertTrue("safeEdit 不得吞掉 CancellationException", cancelled)
+        }
 }

@@ -5,6 +5,7 @@ import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.data.SettingsStore
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.model.ProxyMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -164,6 +165,115 @@ class SettingsCoordinatorTest {
             assertFalse(snap.dynamicColor)
         }
 
+    @Test
+    fun `runtime setters roll back release mutex and show toast when core throws`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store =
+                TestSettingsStore(
+                    AppSettings(
+                        proxyMode = ProxyMode.Rule,
+                        allowLan = false,
+                        ipv6Enabled = false,
+                        logLevel = "info",
+                        bypassLan = true,
+                        mixedPort = 7892,
+                        httpPort = 7890,
+                        socksPort = 7891,
+                    ),
+                )
+            val toasts = mutableListOf<String>()
+            var throwOnCore = true
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = {
+                        if (throwOnCore) throw IllegalStateException("core apply boom")
+                        true
+                    },
+                    onLoadCoreConfig = {
+                        if (throwOnCore) throw IllegalStateException("core load boom")
+                        true
+                    },
+                )
+
+            coordinator.setProxyMode(ProxyMode.Global)
+            coordinator.setAllowLan(true)
+            coordinator.setIpv6Enabled(true)
+            coordinator.setLogLevel("debug")
+            coordinator.setBypassLan(false)
+            runCurrent()
+
+            val portResult = coordinator.setProxyPorts(8892, 8890, 8891)
+            assertTrue(portResult.isFailure)
+
+            val snap = store.getSnapshot()
+            assertEquals(ProxyMode.Rule, snap.proxyMode)
+            assertFalse(snap.allowLan)
+            assertFalse(snap.ipv6Enabled)
+            assertEquals("info", snap.logLevel)
+            assertTrue(snap.bypassLan)
+            assertEquals(7892, snap.mixedPort)
+            assertEquals(7890, snap.httpPort)
+            assertEquals(7891, snap.socksPort)
+            assertTrue("各异常路径均应给出失败提示", toasts.size >= 5)
+
+            // 确认互斥锁已释放且作用域未取消，后续正常修改可成功执行
+            throwOnCore = false
+            coordinator.setAllowLan(true)
+            runCurrent()
+            assertTrue(store.getSnapshot().allowLan)
+        }
+
+    @Test
+    fun `persistence setter failure shows toast without cancelling scope and setProxyPorts propagates cancellation`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store =
+                TestSettingsStore(AppSettings(startOnBoot = false, themeMode = ThemeMode.SYSTEM)).apply {
+                    throwOnSetStartOnBoot = IllegalStateException("datastore write failed")
+                }
+            val toasts = mutableListOf<String>()
+            var cancelOnApply = false
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = store,
+                    toasts = toasts,
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = {
+                        if (cancelOnApply) throw CancellationException("cancelled")
+                        true
+                    },
+                )
+
+            coordinator.setStartOnBoot(true)
+            runCurrent()
+            assertTrue(toasts.any { it.contains("保存设置失败") })
+
+            // 作用域存活，后续持久化设置正常工作
+            coordinator.setThemeMode(ThemeMode.DARK)
+            runCurrent()
+            assertEquals(ThemeMode.DARK, store.getSnapshot().themeMode)
+
+            // setProxyPorts 遇 CancellationException 必须透传、回滚端口且不弹误报提示
+            toasts.clear()
+            cancelOnApply = true
+            val cancelled = runCatching { coordinator.setProxyPorts(8892, 8890, 8891) }.exceptionOrNull()
+            assertTrue(cancelled is CancellationException)
+            assertEquals(7892, store.getSnapshot().mixedPort)
+            assertTrue(toasts.isEmpty())
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -214,6 +324,7 @@ class SettingsCoordinatorTest {
     ) : SettingsStore {
         private val flow = MutableStateFlow(initial)
         override val settingsFlow: Flow<AppSettings> = flow
+        var throwOnSetStartOnBoot: Throwable? = null
 
         override suspend fun getSnapshot(): AppSettings = flow.value
 
@@ -226,6 +337,7 @@ class SettingsCoordinatorTest {
         }
 
         override suspend fun setStartOnBoot(enabled: Boolean) {
+            throwOnSetStartOnBoot?.let { throw it }
             flow.update { it.copy(startOnBoot = enabled) }
         }
 

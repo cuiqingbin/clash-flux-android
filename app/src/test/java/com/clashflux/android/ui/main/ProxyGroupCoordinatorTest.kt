@@ -4,6 +4,7 @@ import com.clashflux.android.core.MihomoControllerClient
 import com.clashflux.android.core.YamlProxyGroupParser
 import com.clashflux.android.model.ConnectionStatus
 import com.clashflux.android.model.ProxyNode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -205,6 +206,42 @@ class ProxyGroupCoordinatorTest {
             )
         }
 
+    @Test
+    fun `syncLiveProxyGroupsFromCore and syncGlobalSelectorToCore catch non-cancellation failures and propagate cancellation`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val proxyEnv =
+                FakeProxyControlEnvironment().apply {
+                    liveProxiesProvider = { throw IllegalStateException("controller timeout") }
+                    nativeGroupNamesProvider = { throw IllegalStateException("jni error") }
+                    patchNativeSelectorResult = false
+                    selectControllerProxyProvider = { _, _ -> throw IllegalStateException("http 500") }
+                }
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    proxyEnv = proxyEnv,
+                    files = mapOf("/fake/p1.yaml" to sampleYaml),
+                )
+
+            // 1. 非取消异常均被安全捕获，不向上抛出
+            coordinator.syncLiveProxyGroupsFromCore()
+            coordinator.parseProxyGroupsFromYamlPath("/fake/p1.yaml", profileId = "p1")
+            coordinator.syncGlobalSelectorToCore()
+
+            // 2. CancellationException 必须立即透传
+            proxyEnv.liveProxiesProvider = { throw CancellationException("live cancelled") }
+            val liveCancelled =
+                runCatching { coordinator.syncLiveProxyGroupsFromCore() }.exceptionOrNull()
+            assertTrue(liveCancelled is CancellationException)
+
+            proxyEnv.selectControllerProxyProvider = { _, _ -> throw CancellationException("select cancelled") }
+            val selectCancelled =
+                runCatching { coordinator.syncGlobalSelectorToCore() }.exceptionOrNull()
+            assertTrue(selectCancelled is CancellationException)
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -248,8 +285,11 @@ class ProxyGroupCoordinatorTest {
     private class FakeProxyControlEnvironment : ProxyControlEnvironment {
         val selectors = mutableMapOf<String, String>()
         var liveProxies: Map<String, MihomoControllerClient.LiveProxyInfo>? = null
+        var liveProxiesProvider: (suspend () -> Map<String, MihomoControllerClient.LiveProxyInfo>?)? = null
         var nativeGroupNamesProvider: suspend () -> List<String> = { emptyList() }
         var nativeGroupSnapshotProvider: suspend (String) -> YamlProxyGroupParser.BridgeGroupSnapshot? = { null }
+        var patchNativeSelectorResult: Boolean = true
+        var selectControllerProxyProvider: suspend (String, String) -> Boolean = { _, _ -> true }
 
         override fun getSelectorChoice(groupName: String): String? = selectors[groupName]
 
@@ -263,9 +303,9 @@ class ProxyGroupCoordinatorTest {
         override fun patchNativeSelector(
             groupName: String,
             nodeName: String,
-        ): Boolean = true
+        ): Boolean = patchNativeSelectorResult
 
-        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = liveProxies
+        override suspend fun queryLiveProxies(): Map<String, MihomoControllerClient.LiveProxyInfo>? = liveProxiesProvider?.invoke() ?: liveProxies
 
         override suspend fun queryNativeGroupNames(): List<String> = nativeGroupNamesProvider()
 
@@ -274,6 +314,6 @@ class ProxyGroupCoordinatorTest {
         override suspend fun selectControllerProxy(
             groupName: String,
             nodeName: String,
-        ): Boolean = true
+        ): Boolean = selectControllerProxyProvider(groupName, nodeName)
     }
 }

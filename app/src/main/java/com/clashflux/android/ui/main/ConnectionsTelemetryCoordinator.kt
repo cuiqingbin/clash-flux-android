@@ -88,19 +88,25 @@ internal class ConnectionsTelemetryCoordinator(
     fun closeConnection(connectionId: String) {
         _connections.update { it.filterNot { c -> c.id == connectionId } }
         scope.launch(ioDispatcher) {
-            connectionEnv.closeControllerConnection(connectionId)
+            runSuspendCatching {
+                connectionEnv.closeControllerConnection(connectionId)
+            }
         }
     }
 
     fun closeAllConnections() {
         _connections.value = emptyList()
         scope.launch(ioDispatcher) {
-            connectionEnv.closeAllControllerConnections()
+            runSuspendCatching {
+                connectionEnv.closeAllControllerConnections()
+            }
         }
     }
 
     suspend fun closeAllConnectionsAndClear() {
-        connectionEnv.closeAllControllerConnections()
+        runSuspendCatching {
+            connectionEnv.closeAllControllerConnections()
+        }
         _connections.value = emptyList()
     }
 

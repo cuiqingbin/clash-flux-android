@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.time.ZoneId
@@ -150,13 +151,21 @@ object MihomoCoreManager {
         if (isInitialized) return true
         return coreMutex.withLock {
             if (isInitialized) return@withLock true
-            homeDir.mkdirs()
-            GeoAssetInstaller.syncGeoAssets(homeDir, assetVersion, openAsset)
-            val defaultConfigFile = File(homeDir, "config.yaml")
-            if (!defaultConfigFile.exists()) {
-                AtomicFileOps.writeTextAtomic(defaultConfigFile, RuntimeConfigBackupManager.getDefaultConfig())
-            }
             try {
+                if (!homeDir.exists()) {
+                    homeDir.mkdirs()
+                }
+                if (!homeDir.isDirectory) {
+                    throw IOException("内核主目录不可用: ${homeDir.absolutePath}")
+                }
+                val geoSynced = GeoAssetInstaller.syncGeoAssets(homeDir, assetVersion, openAsset)
+                if (!geoSynced) {
+                    runCatching { Log.w(TAG, "Geo 资源同步未完全成功，继续执行内核初始化") }
+                }
+                val defaultConfigFile = File(homeDir, "config.yaml")
+                if (!defaultConfigFile.exists()) {
+                    AtomicFileOps.writeTextAtomic(defaultConfigFile, RuntimeConfigBackupManager.getDefaultConfig())
+                }
                 nativeInit(homeDir.absolutePath)
                 onSyncTimeZone()
                 onSubscribeLogcat()
@@ -173,7 +182,7 @@ object MihomoCoreManager {
                 throw e
             } catch (e: Throwable) {
                 lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "内核初始化失败"
-                runCatching { Log.e(TAG, "Bridge.nativeInit failed", e) }
+                runCatching { Log.e(TAG, "initCoreInternal failed", e) }
                 false
             }
         }
@@ -226,23 +235,52 @@ object MihomoCoreManager {
     ): Boolean =
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
-            val configFile = File(configPath)
+            loadConfigWithDeps(
+                configFile = File(configPath),
+                homeDir = File(appContext.filesDir, "clash"),
+                forceReload = forceReload,
+                ensureInitCore = { initCore(appContext) },
+                isCoreInitialized = { isInitialized },
+                readSettingsSnapshot = { SettingsRepository.getInstance(appContext).getSnapshot() },
+            )
+        }
+
+    internal suspend fun loadConfigWithDeps(
+        configFile: File,
+        homeDir: File,
+        forceReload: Boolean = false,
+        ensureInitCore: suspend () -> Boolean,
+        isCoreInitialized: () -> Boolean = { isInitialized },
+        readSettingsSnapshot: suspend () -> AppSettings,
+        loadInternal: suspend (File, File, AppSettings, Boolean) -> Boolean = { file, dir, settings, force ->
+            loadConfigInternal(
+                configFile = file,
+                homeDir = dir,
+                settings = settings,
+                forceReload = force,
+            )
+        },
+    ): Boolean =
+        try {
             if (!configFile.exists() || configFile.length() == 0L) {
                 lastLoadError = "配置文件不存在或为空"
-                return@withContext false
+                false
+            } else {
+                val initOk = ensureInitCore()
+                if (!initOk || !isCoreInitialized()) {
+                    if (lastLoadError.isNullOrBlank()) lastLoadError = "内核未初始化"
+                    false
+                } else {
+                    val settings = readSettingsSnapshot()
+                    loadInternal(configFile, homeDir, settings, forceReload)
+                }
             }
-            initCore(appContext)
-            if (!isInitialized) {
-                if (lastLoadError.isNullOrBlank()) lastLoadError = "内核未初始化"
-                return@withContext false
-            }
-            val settings = SettingsRepository.getInstance(appContext).getSnapshot()
-            loadConfigInternal(
-                configFile = configFile,
-                homeDir = File(appContext.filesDir, "clash"),
-                settings = settings,
-                forceReload = forceReload,
-            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            lastLoadError = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "加载配置失败"
+            runCatching { Log.e(TAG, "loadConfig failed", e) }
+            false
         }
 
     internal suspend fun loadConfigInternal(

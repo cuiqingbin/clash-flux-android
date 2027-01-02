@@ -4,7 +4,11 @@ import com.clashflux.android.core.ClashConfigEditor
 import com.clashflux.android.core.NetworkClients
 import com.clashflux.android.model.ClashRule
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Response
@@ -17,6 +21,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
@@ -691,5 +697,118 @@ class ProfileRepositoryTest {
             val multiNode = repo.addProfile("MultiNodes", multiLineNodes)
             assertTrue("正常多行节点链接应导入成功", multiNode.isSuccess)
             assertEquals(2, repo.loadProfiles().size)
+        }
+
+    @Test
+    fun `readProfileYamlResult distinguishes missing profile missing file empty file valid file and io error`() =
+        runBlocking {
+            val dir = tempFolder.newFolder("repo_read_yaml_result")
+            val repo = ProfileRepository(dir)
+            val yaml = "proxies:\n  - name: A\n    type: ss\n    server: 1.2.3.4\n    port: 8388\n    cipher: aes-128-gcm\n    password: pwd\nrules:\n  - MATCH,DIRECT\n"
+            val (_, profile) = repo.importLocalYamlProfile("ReadTest", yaml).getOrThrow()
+
+            // 1. 正常文件 -> Success(yaml)
+            val ok = repo.readProfileYamlResult(profile.id)
+            assertTrue(ok.isSuccess)
+            assertEquals(yaml.trim(), ok.getOrThrow().trim())
+
+            // 2. 不存在的配置 ID -> Failure(NoSuchElementException)
+            val missingProfile = repo.readProfileYamlResult("non-existent-id")
+            assertTrue(missingProfile.isFailure)
+            assertTrue(missingProfile.exceptionOrNull() is NoSuchElementException)
+            assertEquals("", repo.readProfileYaml("non-existent-id"))
+
+            // 3. 空文件 -> Success("")
+            val yamlFile = File(profile.filePath)
+            yamlFile.writeText("")
+            val emptyFile = repo.readProfileYamlResult(profile.id)
+            assertTrue(emptyFile.isSuccess)
+            assertEquals("", emptyFile.getOrThrow())
+
+            // 4. 文件不存在 -> Failure(FileNotFoundException)
+            assertTrue(yamlFile.delete())
+            val missingFile = repo.readProfileYamlResult(profile.id)
+            assertTrue(missingFile.isFailure)
+            assertTrue(missingFile.exceptionOrNull() is FileNotFoundException)
+            assertEquals("", repo.readProfileYaml(profile.id))
+
+            // 5. 路径被目录占用导致读取 I/O 失败 -> Failure(IOException)
+            assertTrue(yamlFile.mkdirs())
+            val ioError = repo.readProfileYamlResult(profile.id)
+            assertTrue(ioError.isFailure)
+            assertTrue(ioError.exceptionOrNull() is IOException)
+            assertEquals("", repo.readProfileYaml(profile.id))
+        }
+
+    @Test
+    fun `concurrent write update restore and delete on same profileId complete without deadlock or leaked mutex`() =
+        runBlocking {
+            val baseYaml =
+                """
+                mode: rule
+                proxies:
+                  - name: NodeA
+                    type: trojan
+                    server: a.example.com
+                    port: 443
+                    password: p1
+                proxy-groups:
+                  - name: Proxy
+                    type: select
+                    proxies: [NodeA, DIRECT]
+                rules:
+                  - MATCH,Proxy
+                """.trimIndent()
+            val updatedYaml = baseYaml.replace("NodeA", "NodeB")
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/sub.yaml") { exchange ->
+                val bytes = updatedYaml.toByteArray(StandardCharsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "text/yaml; charset=utf-8")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            server.start()
+
+            try {
+                val dir = tempFolder.newFolder("repo_concurrent_same_profile")
+                val loopbackClient =
+                    NetworkClients.baseClient
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .build()
+                val repo =
+                    ProfileRepository(
+                        baseDir = dir,
+                        httpClient = loopbackClient,
+                        allowCleartextForTesting = true,
+                    )
+                val url = "http://127.0.0.1:${server.address.port}/sub.yaml"
+                val (_, profile) = repo.addProfile("并发测试配置", url).getOrThrow()
+                // 先写入一次，确保 .bak 存在以覆盖 restoreProfileBackup 路径
+                repo.writeProfileYaml(profile.id, baseYaml).getOrThrow()
+
+                withTimeout(10_000L) {
+                    val jobs =
+                        listOf(
+                            async(Dispatchers.IO) { repo.writeProfileYaml(profile.id, updatedYaml) },
+                            async(Dispatchers.IO) { repo.updateProfile(profile.id) },
+                            async(Dispatchers.IO) { repo.restoreProfileBackup(profile.id) },
+                            async(Dispatchers.IO) { repo.deleteProfile(profile.id) },
+                        )
+                    jobs.awaitAll()
+                }
+
+                // 验证无残留 .tmp 文件，配置已删除且锁映射已清理
+                val remainingTmp = dir.listFiles()?.filter { it.name.contains(".tmp") }.orEmpty()
+                assertTrue("并发操作后不应残留临时文件: $remainingTmp", remainingTmp.isEmpty())
+                assertTrue(repo.loadProfiles().none { it.id == profile.id })
+                assertFalse(
+                    "删除配置后应清理 profileWriteMutexes 对应条目",
+                    repo.hasProfileWriteMutexForTesting(profile.id),
+                )
+            } finally {
+                server.stop(0)
+            }
         }
 }

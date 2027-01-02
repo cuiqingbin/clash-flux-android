@@ -218,4 +218,35 @@ class RemoteSubscriptionFetcherTest {
             assertTrue(e.message?.contains("订阅响应超过") == true)
         }
     }
+
+    @Test
+    fun `falls back cleanly without null when network exception has null or blank message`() =
+        runTest {
+            val timeoutClient = buildClient { throw java.net.SocketTimeoutException() }
+            val timeoutResult =
+                RemoteSubscriptionFetcher(timeoutClient)
+                    .fetchAndResolveConfig("https://example.com/sub", "Default")
+            val timeoutMsg = requireNotNull(timeoutResult.errorMessage)
+            assertTrue(timeoutMsg.startsWith("网络错误: "))
+            assertTrue("异常文案不得包含 null: $timeoutMsg", !timeoutMsg.contains("null"))
+            assertTrue(timeoutMsg.contains("SocketTimeoutException"))
+
+            val eofClient = buildClient { throw java.io.EOFException() }
+            val eofResult =
+                RemoteSubscriptionFetcher(eofClient)
+                    .fetchAndResolveConfig("https://example.com/sub", "Default")
+            val eofMsg = requireNotNull(eofResult.errorMessage)
+            assertTrue(eofMsg.startsWith("网络错误: "))
+            assertTrue("异常文案不得包含 null: $eofMsg", !eofMsg.contains("null"))
+            assertTrue(eofMsg.contains("EOFException"))
+
+            val blankClient = buildClient { throw IOException("   ") }
+            val blankResult =
+                RemoteSubscriptionFetcher(blankClient)
+                    .fetchAndResolveConfig("https://example.com/sub", "Default")
+            val blankMsg = requireNotNull(blankResult.errorMessage)
+            assertTrue(blankMsg.startsWith("网络错误: "))
+            assertTrue("空白消息不得回退为 null: $blankMsg", !blankMsg.contains("null"))
+            assertTrue(blankMsg.contains("IOException"))
+        }
 }

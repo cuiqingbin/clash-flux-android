@@ -4,9 +4,11 @@ import android.content.Context
 import com.clashflux.android.core.AtomicFileOps
 import com.clashflux.android.core.resolveActiveProfileConfig
 import com.clashflux.android.model.Profile
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -29,6 +31,7 @@ internal suspend fun resolveActiveProfileConfig(context: Context): Pair<String?,
 internal class ProfileIndexStore(
     private val baseDir: File,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val readIndexText: (File) -> String = { it.readText() },
 ) {
     private data class CachedIndexSnapshot(
         val rawJson: String,
@@ -65,34 +68,59 @@ internal class ProfileIndexStore(
             }
             return emptyList()
         }
-        return try {
-            val raw = file.readText()
-            if (raw.isBlank()) {
-                throw IllegalStateException("配置索引 profiles.json 为空或仅包含空白字符")
+        val raw =
+            try {
+                readIndexText(file)
+            } catch (e: IOException) {
+                // 瞬时磁盘读取异常不得隔离正常的 profiles.json
+                clearIndexCache()
+                if (failOnUnrecoverableCorruption) {
+                    throw e
+                }
+                return emptyList()
             }
+        if (raw.isBlank()) {
+            return handleCorruptIndexUnlocked(
+                file = file,
+                cause = IllegalStateException("配置索引 profiles.json 为空或仅包含空白字符"),
+                failOnUnrecoverableCorruption = failOnUnrecoverableCorruption,
+            )
+        }
+        return try {
             val parsed = json.decodeFromString<List<Profile>>(raw)
             updateIndexCache(file, raw)
             unrecoveredCorruptIndexName = null
             parsed
-        } catch (e: Exception) {
-            clearIndexCache()
-            val corruptFile = quarantineCorruptIndexFile(file)
-            val recovered = tryRecoverProfilesFromBackup(file)
-            if (recovered != null) {
-                unrecoveredCorruptIndexName = null
-                recovered
-            } else {
-                val corruptName = corruptFile?.name ?: file.name
-                unrecoveredCorruptIndexName = corruptName
-                if (failOnUnrecoverableCorruption) {
-                    throw IllegalStateException(
-                        "配置索引 profiles.json 已损坏且无可用备份（已隔离至 $corruptName），已拒绝静默覆盖",
-                        e,
-                    )
-                }
-                emptyList()
-            }
+        } catch (e: SerializationException) {
+            handleCorruptIndexUnlocked(
+                file = file,
+                cause = e,
+                failOnUnrecoverableCorruption = failOnUnrecoverableCorruption,
+            )
         }
+    }
+
+    private fun handleCorruptIndexUnlocked(
+        file: File,
+        cause: Exception,
+        failOnUnrecoverableCorruption: Boolean,
+    ): List<Profile> {
+        clearIndexCache()
+        val corruptFile = quarantineCorruptIndexFile(file)
+        val recovered = tryRecoverProfilesFromBackup(file)
+        if (recovered != null) {
+            unrecoveredCorruptIndexName = null
+            return recovered
+        }
+        val corruptName = corruptFile?.name ?: file.name
+        unrecoveredCorruptIndexName = corruptName
+        if (failOnUnrecoverableCorruption) {
+            throw IllegalStateException(
+                "配置索引 profiles.json 已损坏且无可用备份（已隔离至 $corruptName），已拒绝静默覆盖",
+                cause,
+            )
+        }
+        return emptyList()
     }
 
     internal fun writeProfilesUnlocked(list: List<Profile>) {

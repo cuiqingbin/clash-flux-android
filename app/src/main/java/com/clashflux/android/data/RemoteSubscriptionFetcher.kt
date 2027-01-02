@@ -164,7 +164,7 @@ internal class RemoteSubscriptionFetcher(
                                 return@use ResolvedConfigPayload(
                                     yamlContent = "",
                                     inferredName = null,
-                                    errorMessage = err.message ?: "读取订阅响应失败",
+                                    errorMessage = err.message?.trim()?.takeIf { it.isNotEmpty() } ?: "读取订阅响应失败",
                                 )
                             }
                         val userInfo =
@@ -197,10 +197,14 @@ internal class RemoteSubscriptionFetcher(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val detail =
+                e.message?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: e.javaClass.simpleName.takeIf { it.isNotBlank() }
+                    ?: "连接异常，请稍后重试"
             return ResolvedConfigPayload(
                 yamlContent = "",
                 inferredName = null,
-                errorMessage = "网络错误: ${e.message}",
+                errorMessage = "网络错误: $detail",
             )
         }
     }

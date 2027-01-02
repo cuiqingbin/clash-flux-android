@@ -156,4 +156,52 @@ class ProfileIndexStoreTest {
             assertTrue(e.message?.contains("已隔离至") == true)
         }
     }
+
+    @Test
+    fun `readProfilesUnlocked does not quarantine profiles json on transient IOException and recovers once readable`() {
+        val p1 =
+            Profile(
+                id = "p1",
+                name = "Stable",
+                url = "https://example.com/sub",
+                filePath = "/tmp/p1.yaml",
+                updatedAt = 1_700_000_000_000L,
+                isSelected = true,
+            )
+        store.writeProfilesUnlocked(listOf(p1))
+        val indexFile = File(tempDir, "profiles.json")
+        val originalJson = indexFile.readText()
+
+        var failWithIo = true
+        val flakyStore =
+            ProfileIndexStore(
+                baseDir = tempDir,
+                readIndexText = { file ->
+                    if (failWithIo) {
+                        throw java.io.IOException("transient storage I/O error")
+                    }
+                    file.readText()
+                },
+            )
+
+        // 只读路径遇到瞬时 IOException 时安全降级为空列表，且不得重命名隔离 profiles.json
+        assertEquals(emptyList<Profile>(), flakyStore.readProfilesUnlocked(failOnUnrecoverableCorruption = false))
+        assertTrue("瞬时 IOException 不得移除或隔离 profiles.json", indexFile.exists())
+        assertEquals(originalJson, indexFile.readText())
+        assertTrue(tempDir.listFiles { f -> f.name.startsWith("profiles.json.corrupt.") }.orEmpty().isEmpty())
+
+        // 写路径 (failOnUnrecoverableCorruption = true) 向上抛出 IOException 且仍不隔离文件
+        try {
+            flakyStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+            fail("Expected IOException to propagate when failOnUnrecoverableCorruption = true")
+        } catch (e: java.io.IOException) {
+            assertEquals("transient storage I/O error", e.message)
+        }
+        assertTrue(indexFile.exists())
+        assertTrue(tempDir.listFiles { f -> f.name.startsWith("profiles.json.corrupt.") }.orEmpty().isEmpty())
+
+        // 磁盘恢复可读后，原索引完好无损可正常加载
+        failWithIo = false
+        assertEquals(listOf(p1), flakyStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true))
+    }
 }
