@@ -116,17 +116,6 @@ internal class ProxyDelayCoordinator(
         jobToCancel?.cancel()
     }
 
-    suspend fun warmUpPrimaryGroupDelays() {
-        val epoch = profileEpoch.get()
-        val isConnected = serviceState.value == ConnectionStatus.Connected
-        synchronized(warmUpStateLock) {
-            if (lastWarmedEpoch == epoch && (lastWarmedConnected || !isConnected)) {
-                return
-            }
-        }
-        runWarmUpPrimaryGroupDelays(epoch = epoch, isConnected = isConnected)
-    }
-
     private suspend fun runWarmUpPrimaryGroupDelays(
         epoch: Long,
         isConnected: Boolean,

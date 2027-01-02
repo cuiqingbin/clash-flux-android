@@ -28,9 +28,6 @@ object ClashConfigEditor {
     internal val sanitizeCallCount: AtomicInteger
         get() = YamlDocumentCodec.sanitizeCallCount
 
-    internal val sanitizeYamlCount: AtomicInteger
-        get() = YamlDocumentCodec.sanitizeYamlCount
-
     internal val topLevelScanCount: AtomicInteger
         get() = YamlDocumentCodec.topLevelScanCount
 
@@ -196,11 +193,6 @@ object ClashConfigEditor {
         yamlContent: String,
         newProxies: List<Map<String, Any>>,
     ): String = ClashProxyGroupEditor.saveProxies(yamlContent, newProxies)
-
-    internal fun parseListSectionWithFallback(
-        sanitizedYaml: String,
-        sectionKey: String,
-    ): List<*>? = YamlDocumentCodec.parseListSectionWithFallback(sanitizedYaml, sectionKey)
 
     internal fun parseListSectionsWithFallbackSanitized(
         sanitizedYaml: String,

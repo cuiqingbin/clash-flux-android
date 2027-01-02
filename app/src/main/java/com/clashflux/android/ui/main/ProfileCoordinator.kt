@@ -321,30 +321,13 @@ internal class ProfileCoordinator(
         profileId: String,
         rules: List<ClashRule>,
     ): Boolean =
-        scope
-            .async(ioDispatcher) {
-                val yaml =
-                    profileStore.readProfileYamlResult(profileId).getOrElse { err ->
-                        feedbackEnv.showToast(err.message ?: "读取配置文件失败，已中止保存", long = true)
-                        return@async false
-                    }
-                if (yaml.isBlank()) {
-                    feedbackEnv.showToast("配置文件内容为空，无法保存规则", long = true)
-                    return@async false
-                }
-                val (updatedYaml, renderedRulesSection) = ClashConfigEditor.saveRulesWithSection(yaml, rules)
-                val syntaxErr =
-                    if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
-                        ClashConfigEditor.validateYamlSectionSyntax(renderedRulesSection)
-                    } else {
-                        ClashConfigEditor.validateYamlSyntax(updatedYaml)
-                    }
-                if (syntaxErr != null) {
-                    feedbackEnv.showToast(syntaxErr, long = true)
-                    return@async false
-                }
-                persistAndApplyProfileYaml(profileId, updatedYaml)
-            }.await()
+        saveProfileSections(
+            profileId = profileId,
+            emptyContentMessage = "配置文件内容为空，无法保存规则",
+        ) { yaml ->
+            val (updatedYaml, renderedRulesSection) = ClashConfigEditor.saveRulesWithSection(yaml, rules)
+            updatedYaml to listOf(renderedRulesSection)
+        }
 
     suspend fun loadProfileProxies(profileId: String): List<Map<String, Any>> =
         withContext(ioDispatcher) {
@@ -360,6 +343,18 @@ internal class ProfileCoordinator(
         profileId: String,
         proxies: List<Map<String, Any>>,
     ): Boolean =
+        saveProfileSections(
+            profileId = profileId,
+            emptyContentMessage = "配置文件内容为空，无法保存节点",
+        ) { yaml ->
+            ClashConfigEditor.saveProxiesWithSections(yaml, proxies)
+        }
+
+    private suspend fun saveProfileSections(
+        profileId: String,
+        emptyContentMessage: String,
+        render: (String) -> Pair<String, List<String>>,
+    ): Boolean =
         scope
             .async(ioDispatcher) {
                 val yaml =
@@ -368,10 +363,10 @@ internal class ProfileCoordinator(
                         return@async false
                     }
                 if (yaml.isBlank()) {
-                    feedbackEnv.showToast("配置文件内容为空，无法保存节点", long = true)
+                    feedbackEnv.showToast(emptyContentMessage, long = true)
                     return@async false
                 }
-                val (updatedYaml, renderedSections) = ClashConfigEditor.saveProxiesWithSections(yaml, proxies)
+                val (updatedYaml, renderedSections) = render(yaml)
                 val syntaxErr =
                     if (ClashConfigEditor.isBlockStyleTopLevelMapping(yaml)) {
                         renderedSections.firstNotNullOfOrNull { ClashConfigEditor.validateYamlSectionSyntax(it) }

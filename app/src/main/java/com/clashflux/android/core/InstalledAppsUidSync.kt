@@ -1,10 +1,19 @@
 package com.clashflux.android.core
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import com.github.kr328.clash.core.bridge.Bridge
+
+internal fun PackageManager.getInstalledPackagesCompat(): List<PackageInfo> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+    } else {
+        @Suppress("DEPRECATION")
+        getInstalledPackages(0)
+    }
 
 /**
  * Synchronizes installed Android UID -> package/sharedUserId mappings into Mihomo for
@@ -24,13 +33,7 @@ internal object InstalledAppsUidSync {
         if (!isCoreInitialized) return
         try {
             val pm = context.applicationContext.packageManager
-            val packages =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getInstalledPackages(0)
-                }
+            val packages = pm.getInstalledPackagesCompat()
             val entries =
                 packages.mapNotNull { pkg ->
                     val appInfo = pkg.applicationInfo ?: return@mapNotNull null

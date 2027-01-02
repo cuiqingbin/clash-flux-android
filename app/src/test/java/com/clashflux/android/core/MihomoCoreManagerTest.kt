@@ -729,7 +729,7 @@ class MihomoCoreManagerTest {
                     threadName.get().orEmpty().startsWith("test-core-version-io"),
                 )
                 assertEquals("Mihomo v1.19.0", MihomoCoreManager.getCachedCoreVersion())
-                assertEquals("Mihomo v1.19.0", MihomoCoreManager.getCoreVersion())
+                assertEquals("Mihomo v1.19.0", MihomoCoreManager.getCoreVersionAsync())
                 assertEquals(1, nativeCalls.get())
 
                 val second =

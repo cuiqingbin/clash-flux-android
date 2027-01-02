@@ -5,14 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,16 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -44,14 +38,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clashflux.android.R
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.model.ConnectionItem
 import com.clashflux.android.model.LogEntry
-import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.AccessibleFilterChip
 import com.clashflux.android.ui.components.LiveStatusText
@@ -60,106 +52,17 @@ import com.clashflux.android.ui.components.MIN_TOUCH_TARGET_SIZE
 import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.SearchField
-import com.clashflux.android.ui.components.TrafficDirection
-import com.clashflux.android.ui.components.TrafficDirectionCounter
-import com.clashflux.android.ui.components.WarningBanner
-import com.clashflux.android.ui.components.copyToClipboard
 import com.clashflux.android.ui.components.minTouchTarget
 import com.clashflux.android.ui.components.semanticHeading
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
-private const val MAX_UID_LABEL_CACHE = 256
 internal const val CONNECTIONS_FILTER_DEBOUNCE_MS = 150L
 
-internal data class ConnectionsDisplayState(
-    val items: List<Pair<ConnectionItem, String>> = emptyList(),
-    val totalDownload: Long = 0L,
-    val totalUpload: Long = 0L,
-    val appliedQuery: String = "",
-)
-
-internal data class LogsDisplayState(
-    val items: List<LogEntry> = emptyList(),
-    val appliedQuery: String = "",
-)
-
 private fun <T> currentListSize(flow: StateFlow<List<T>>): Int = flow.value.size
-
-internal fun sumConnectionTraffic(
-    connections: List<Pair<ConnectionItem, String>>,
-): Pair<Long, Long> {
-    var totalDownload = 0L
-    var totalUpload = 0L
-    for (entry in connections) {
-        totalDownload += entry.first.download
-        totalUpload += entry.first.upload
-    }
-    return totalDownload to totalUpload
-}
-
-internal fun computeConnectionsDisplayState(
-    connections: List<ConnectionItem>,
-    uidLabels: Map<Int, String>,
-    searchQuery: String,
-): ConnectionsDisplayState {
-    val query = searchQuery.trim()
-    val filtered = ArrayList<Pair<ConnectionItem, String>>(connections.size)
-    var totalDownload = 0L
-    var totalUpload = 0L
-    for (item in connections) {
-        val procLabel = formatProcessLabel(item.metadata, uidLabels[item.metadata.uid].orEmpty())
-        val matches =
-            if (query.isEmpty()) {
-                true
-            } else {
-                val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
-                val chain = item.chains.joinToString(" ")
-                host.contains(query, ignoreCase = true) ||
-                    item.rule.contains(query, ignoreCase = true) ||
-                    chain.contains(query, ignoreCase = true) ||
-                    item.metadata.network.contains(query, ignoreCase = true) ||
-                    procLabel.contains(query, ignoreCase = true)
-            }
-        if (matches) {
-            filtered.add(item to procLabel)
-            totalDownload += item.download
-            totalUpload += item.upload
-        }
-    }
-    return ConnectionsDisplayState(
-        items = filtered,
-        totalDownload = totalDownload,
-        totalUpload = totalUpload,
-        appliedQuery = query,
-    )
-}
-
-internal fun filterLogs(
-    logs: List<LogEntry>,
-    selectedLogLevel: String,
-    searchQuery: String,
-): LogsDisplayState {
-    val query = searchQuery.trim()
-    val filtered =
-        logs.filter { log ->
-            val levelMatch = selectedLogLevel == "ALL" || log.type.equals(selectedLogLevel, ignoreCase = true)
-            val queryMatch =
-                query.isEmpty() ||
-                    log.payload.contains(query, ignoreCase = true) ||
-                    log.type.contains(query, ignoreCase = true)
-            levelMatch && queryMatch
-        }
-    return LogsDisplayState(
-        items = filtered,
-        appliedQuery = query,
-    )
-}
 
 @Composable
 fun ConnectionsScreen(
@@ -544,277 +447,6 @@ private fun ConnectionsTabBar(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimary else ClashFluxTheme.colors.mutedText,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectionsTabContent(
-    connectionsFlow: StateFlow<List<ConnectionItem>>,
-    searchQuery: String,
-    uidLabelCache: SnapshotStateMap<Int, String>,
-    uidLabelOrder: ArrayDeque<Int>,
-    uidLabelsVersion: Int,
-    onUidLabelsUpdated: () -> Unit,
-    effectiveConnectionsPaused: Boolean,
-    onToggleConnectionsPaused: () -> Unit,
-    onCloseConnection: (String) -> Unit,
-    listItemWidth: Dp,
-    headerContent: LazyListScope.() -> Unit,
-) {
-    val context = LocalContext.current
-    val connections by connectionsFlow.collectAsStateWithLifecycle()
-
-    LaunchedEffect(connections) {
-        val missingUids =
-            connections
-                .asSequence()
-                .map { it.metadata.uid }
-                .filter { it > 0 && it !in uidLabelCache }
-                .distinct()
-                .toList()
-        if (missingUids.isEmpty()) return@LaunchedEffect
-        val resolved =
-            withContext(Dispatchers.IO) {
-                val pm = context.packageManager
-                missingUids.associateWith { uid -> lookupAppLabelForUid(pm, uid) }
-            }
-        resolved.forEach { (uid, label) ->
-            uidLabelCache[uid] = label
-            uidLabelOrder.remove(uid)
-            uidLabelOrder.addLast(uid)
-        }
-        while (uidLabelOrder.size > MAX_UID_LABEL_CACHE) {
-            val oldestUid = uidLabelOrder.removeFirst()
-            uidLabelCache.remove(oldestUid)
-        }
-        onUidLabelsUpdated()
-    }
-
-    var lastConnectionsRef by remember { mutableStateOf(connections) }
-    var lastUidVersionRef by remember { mutableIntStateOf(uidLabelsVersion) }
-    val displayState by produceState(
-        initialValue = ConnectionsDisplayState(),
-        key1 = connections,
-        key2 = searchQuery,
-        key3 = uidLabelsVersion,
-    ) {
-        val dataChanged = lastConnectionsRef !== connections || lastUidVersionRef != uidLabelsVersion
-        lastConnectionsRef = connections
-        lastUidVersionRef = uidLabelsVersion
-        val uidLabelsSnapshot = uidLabelCache.toMap()
-        if (!dataChanged && searchQuery.isNotBlank()) {
-            delay(CONNECTIONS_FILTER_DEBOUNCE_MS)
-        }
-        value =
-            withContext(Dispatchers.Default) {
-                computeConnectionsDisplayState(
-                    connections = connections,
-                    uidLabels = uidLabelsSnapshot,
-                    searchQuery = searchQuery,
-                )
-            }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        headerContent()
-
-        if (effectiveConnectionsPaused) {
-            item(key = "connections_paused_banner") {
-                WarningBanner(
-                    message = "连接列表实时刷新已暂停 (${connections.size} 条快照 · 仍可关闭单条或全部连接)",
-                    actionLabel = "点击恢复",
-                    onBannerClick = onToggleConnectionsPaused,
-                )
-            }
-        }
-
-        if (displayState.items.isEmpty()) {
-            item(key = "connections_empty") {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LiveStatusText(
-                        text =
-                            if (displayState.appliedQuery.isEmpty()) {
-                                "暂无连接记录（访问网页后将实时显示）"
-                            } else {
-                                "未匹配到相关连接"
-                            },
-                        mode = LiveRegionMode.Polite,
-                        color = ClashFluxTheme.colors.mutedText,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        } else {
-            item(key = "connections_summary") {
-                ResponsiveHeaderRow(
-                    modifier =
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    availableWidth = (listItemWidth - 24.dp).coerceAtLeast(0.dp),
-                    leading = {
-                        Text(
-                            text = "当前 ${displayState.items.size} 条 · 点击复制或长按",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ClashFluxTheme.colors.mutedText,
-                        )
-                    },
-                    trailingSpacing = 10.dp,
-                    trailing = {
-                        TrafficDirectionCounter(
-                            direction = TrafficDirection.DOWNLOAD,
-                            valueText = TrafficStats.formatBytes(displayState.totalDownload),
-                        )
-                        TrafficDirectionCounter(
-                            direction = TrafficDirection.UPLOAD,
-                            valueText = TrafficStats.formatBytes(displayState.totalUpload),
-                        )
-                    },
-                )
-            }
-
-            items(displayState.items, key = { it.first.id }) { (item, processLabel) ->
-                ConnectionItemRow(
-                    item = item,
-                    processLabel = processLabel,
-                    availableWidth = listItemWidth,
-                    onLongClick = {
-                        val target = item.metadata.host.ifEmpty { item.metadata.destinationIP }
-                        val addr =
-                            if (item.metadata.destinationPort.isNotEmpty()) {
-                                "$target:${item.metadata.destinationPort}"
-                            } else {
-                                target
-                            }
-                        val outboundPath = formatConnectionChain(item.chains)
-                        val summary =
-                            buildString {
-                                append(addr)
-                                append(" | ")
-                                append(item.metadata.network.uppercase())
-                                if (processLabel.isNotBlank()) {
-                                    append(" | ")
-                                    append(processLabel)
-                                }
-                                append(" | 规则: ")
-                                append(item.rule)
-                                append(" -> ")
-                                append(outboundPath)
-                            }
-                        copyToClipboard(context, "connection_info", summary, "已复制连接信息")
-                    },
-                    onClose = { onCloseConnection(item.id) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogsTabContent(
-    logsFlow: StateFlow<List<LogEntry>>,
-    isLogPaused: Boolean,
-    pausedLogsSnapshot: List<LogEntry>,
-    selectedLogLevel: String,
-    searchQuery: String,
-    onResumeLogs: () -> Unit,
-    listItemWidth: Dp,
-    headerContent: LazyListScope.() -> Unit,
-) {
-    val context = LocalContext.current
-    val displayedLogs =
-        if (isLogPaused) {
-            pausedLogsSnapshot
-        } else {
-            logsFlow.collectAsStateWithLifecycle().value
-        }
-
-    var lastLogsRef by remember { mutableStateOf(displayedLogs) }
-    var lastLogLevelRef by remember { mutableStateOf(selectedLogLevel) }
-    val logsDisplayState by produceState(
-        initialValue = LogsDisplayState(),
-        key1 = displayedLogs,
-        key2 = selectedLogLevel,
-        key3 = searchQuery,
-    ) {
-        val dataOrLevelChanged = lastLogsRef !== displayedLogs || lastLogLevelRef != selectedLogLevel
-        lastLogsRef = displayedLogs
-        lastLogLevelRef = selectedLogLevel
-        if (!dataOrLevelChanged && searchQuery.isNotBlank()) {
-            delay(CONNECTIONS_FILTER_DEBOUNCE_MS)
-        }
-        value =
-            withContext(Dispatchers.Default) {
-                filterLogs(
-                    logs = displayedLogs,
-                    selectedLogLevel = selectedLogLevel,
-                    searchQuery = searchQuery,
-                )
-            }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        headerContent()
-
-        if (isLogPaused) {
-            item(key = "logs_paused_banner") {
-                WarningBanner(
-                    message = "日志流已暂停 (${displayedLogs.size} 条快照 · 点击复制按钮或长按日志可复制)",
-                    actionLabel = "点击恢复",
-                    onBannerClick = onResumeLogs,
-                )
-            }
-        }
-
-        if (logsDisplayState.items.isEmpty()) {
-            item(key = "logs_empty") {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LiveStatusText(
-                        text =
-                            if (logsDisplayState.appliedQuery.isEmpty()) {
-                                "暂无内核日志记录"
-                            } else {
-                                "未匹配到相关日志"
-                            },
-                        mode = LiveRegionMode.Polite,
-                        color = ClashFluxTheme.colors.mutedText,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        } else {
-            items(logsDisplayState.items, key = { it.id }) { log ->
-                LogEntryRow(
-                    log = log,
-                    availableWidth = listItemWidth,
-                    onLongClick = {
-                        val text = "[${log.timeText}] [${log.type.uppercase()}] ${log.payload}"
-                        copyToClipboard(context, "kernel_log", text, "已复制日志内容")
-                    },
                 )
             }
         }

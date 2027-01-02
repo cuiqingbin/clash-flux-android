@@ -39,6 +39,45 @@ internal object DnsSecuritySanitizer {
         val requiresDefaultFallback: Boolean,
     )
 
+    private data class SanitizedUpstreamValue(
+        val value: Any?,
+        val modified: Boolean,
+    )
+
+    private fun sanitizeDnsUpstreamValue(rawValue: Any?): SanitizedUpstreamValue =
+        when (rawValue) {
+            is List<*> -> {
+                val filtered = mutableListOf<String>()
+                var droppedAny = false
+                for (item in rawValue) {
+                    val entry = item?.toString()?.trim()
+                    if (!entry.isNullOrEmpty() && isSafeDnsUpstream(entry)) {
+                        filtered.add(entry)
+                    } else {
+                        droppedAny = true
+                    }
+                }
+                if (filtered.isNotEmpty()) {
+                    SanitizedUpstreamValue(value = filtered, modified = droppedAny)
+                } else {
+                    SanitizedUpstreamValue(value = null, modified = true)
+                }
+            }
+
+            is String -> {
+                val entry = rawValue.trim()
+                if (entry.isNotEmpty() && isSafeDnsUpstream(entry)) {
+                    SanitizedUpstreamValue(value = entry, modified = false)
+                } else {
+                    SanitizedUpstreamValue(value = null, modified = true)
+                }
+            }
+
+            else -> {
+                SanitizedUpstreamValue(value = null, modified = true)
+            }
+        }
+
     fun sanitizeDnsMap(dnsMap: Map<*, *>): DnsSanitizeResult {
         val out = linkedMapOf<String, Any>()
         var modified = false
@@ -56,45 +95,24 @@ internal object DnsSecuritySanitizer {
                     if (keyStr != lowerKey) {
                         modified = true
                     }
-                    when (rawValue) {
-                        is List<*> -> {
-                            val filtered = mutableListOf<String>()
-                            for (item in rawValue) {
-                                val entry = item?.toString()?.trim()
-                                if (!entry.isNullOrEmpty() && isSafeDnsUpstream(entry)) {
-                                    filtered.add(entry)
-                                } else {
-                                    modified = true
-                                }
-                            }
-                            if (filtered.isNotEmpty()) {
-                                val existing = out[lowerKey] as? List<*>
-                                if (existing != null) {
-                                    val merged = LinkedHashSet<String>()
-                                    existing.mapNotNull { it?.toString() }.forEach { merged.add(it) }
-                                    merged.addAll(filtered)
-                                    out[lowerKey] = merged.toList()
-                                    modified = true
-                                } else {
-                                    out[lowerKey] = filtered
-                                }
-                            } else {
-                                modified = true
-                            }
-                        }
-
-                        is String -> {
-                            val entry = rawValue.trim()
-                            if (entry.isNotEmpty() && isSafeDnsUpstream(entry)) {
-                                out[lowerKey] = entry
-                            } else {
-                                modified = true
-                            }
-                        }
-
-                        else -> {
+                    val sanitized = sanitizeDnsUpstreamValue(rawValue)
+                    if (sanitized.modified) {
+                        modified = true
+                    }
+                    val nextValue = sanitized.value
+                    if (nextValue is List<*>) {
+                        val existing = out[lowerKey] as? List<*>
+                        if (existing != null) {
+                            val merged = LinkedHashSet<String>()
+                            existing.mapNotNull { it?.toString() }.forEach { merged.add(it) }
+                            nextValue.mapNotNull { it?.toString() }.forEach { merged.add(it) }
+                            out[lowerKey] = merged.toList()
                             modified = true
+                        } else {
+                            out[lowerKey] = nextValue
                         }
+                    } else if (nextValue != null) {
+                        out[lowerKey] = nextValue
                     }
                 }
 
@@ -111,36 +129,12 @@ internal object DnsSecuritySanitizer {
                     val cleanedPolicy = (out[lowerKey] as? MutableMap<String, Any>) ?: linkedMapOf()
                     for ((domainKeyObj, policyValue) in policyMap) {
                         val domainKey = domainKeyObj?.toString() ?: continue
-                        when (policyValue) {
-                            is String -> {
-                                val entry = policyValue.trim()
-                                if (entry.isNotEmpty() && isSafeDnsUpstream(entry)) {
-                                    cleanedPolicy[domainKey] = entry
-                                } else {
-                                    modified = true
-                                }
-                            }
-
-                            is List<*> -> {
-                                val filtered = mutableListOf<String>()
-                                for (item in policyValue) {
-                                    val entry = item?.toString()?.trim()
-                                    if (!entry.isNullOrEmpty() && isSafeDnsUpstream(entry)) {
-                                        filtered.add(entry)
-                                    } else {
-                                        modified = true
-                                    }
-                                }
-                                if (filtered.isNotEmpty()) {
-                                    cleanedPolicy[domainKey] = filtered
-                                } else {
-                                    modified = true
-                                }
-                            }
-
-                            else -> {
-                                modified = true
-                            }
+                        val sanitized = sanitizeDnsUpstreamValue(policyValue)
+                        if (sanitized.modified) {
+                            modified = true
+                        }
+                        if (sanitized.value != null) {
+                            cleanedPolicy[domainKey] = sanitized.value
                         }
                     }
                     if (cleanedPolicy.isNotEmpty()) {
