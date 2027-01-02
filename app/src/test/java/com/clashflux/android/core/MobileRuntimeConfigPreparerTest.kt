@@ -287,4 +287,217 @@ class MobileRuntimeConfigPreparerTest {
             assertTrue(expected.message!!.contains("YAML 配置无法通过安全解析"))
         }
     }
+
+    @Test
+    fun prepareRuntimeYaml_sanitizesProxyServerNameserverPolicyInFastAndFullAstPaths() {
+        val blockYaml =
+            """
+            mode: rule
+            dns:
+              enable: true
+              nameserver:
+                - https://1.1.1.1/dns-query
+              proxy-server-nameserver:
+                - https://223.5.5.5/dns-query
+              proxy-server-nameserver-policy:
+                "proxy.example.test":
+                  - http://127.0.0.1:9090/configs
+                  - 169.254.169.254:53
+                  - https://8.8.8.8/dns-query
+            rules:
+              - MATCH,DIRECT
+            """.trimIndent()
+
+        val fastOut = ClashConfigEditor.prepareRuntimeYaml(blockYaml, bypassLan = false)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        assertFalse(fastOut.contains("127.0.0.1:9090"))
+        assertFalse(fastOut.contains("169.254.169.254:53"))
+        assertTrue(fastOut.contains("https://8.8.8.8/dns-query"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val flowYaml =
+            """
+            {mode: rule, dns: {enable: true, nameserver: ["https://1.1.1.1/dns-query"], proxy-server-nameserver: ["https://223.5.5.5/dns-query"], Proxy-Server-Nameserver-Policy: {"proxy.example.test": "http://127.0.0.1:9090/configs"}}, rules: ["MATCH,DIRECT"]}
+            """.trimIndent()
+
+        val astOut = ClashConfigEditor.prepareRuntimeYaml(flowYaml, bypassLan = false)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        assertFalse(astOut.contains("127.0.0.1:9090"))
+        assertFalse(astOut.contains("proxy-server-nameserver-policy"))
+        assertFalse(astOut.contains("Proxy-Server-Nameserver-Policy"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val emptiedProxyNsYaml =
+            """
+            mode: rule
+            dns:
+              enable: true
+              nameserver:
+                - https://1.1.1.1/dns-query
+              proxy-server-nameserver:
+                - 127.0.0.1
+              proxy-server-nameserver-policy:
+                "proxy.example.test": https://8.8.8.8/dns-query
+            rules:
+              - MATCH,DIRECT
+            """.trimIndent()
+
+        val emptiedOut = ClashConfigEditor.prepareRuntimeYaml(emptiedProxyNsYaml, bypassLan = false)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        assertFalse(emptiedOut.contains("proxy-server-nameserver-policy"))
+        assertFalse(emptiedOut.contains("proxy-server-nameserver:"))
+    }
+
+    @Test
+    fun prepareRuntimeYaml_stripsTopLevelNtpInFastAndFullAstPathsWithoutHarmingSnifferExclusions() {
+        val fastPathYaml =
+            """
+            ntp:
+              enable: true
+              write-to-system: false
+              server: 127.0.0.1
+              port: 123
+              interval: 1
+            NTP:
+              enable: true
+              server: 169.254.169.254
+            "ntp":
+              enable: true
+              server: 10.0.0.1
+            sniffer:
+              enable: true
+              skip-domain:
+                - "ntp.*.com"
+            proxies:
+              - name: test-node
+                type: socks5
+                server: 1.1.1.1
+                port: 1080
+            rules:
+              - MATCH,DIRECT
+            """.trimIndent()
+
+        val fastOut = ClashConfigEditor.prepareRuntimeYaml(fastPathYaml, bypassLan = false)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        val fastRoot = YamlDocumentCodec.createSafeYaml().load<Any>(fastOut) as Map<*, *>
+        assertFalse(fastRoot.keys.any { it.toString().equals("ntp", ignoreCase = true) })
+        assertTrue(fastOut.contains("test-node"))
+        assertTrue(fastOut.contains("ntp.*.com"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val fullAstYaml =
+            """
+            {Ntp: {enable: true, write-to-system: false, server: 127.0.0.1, port: 123, interval: 1}, sniffer: {enable: true, skip-domain: ["ntp.*.com"]}, proxies: [{name: test-node, type: socks5, server: 1.1.1.1, port: 1080}]}
+            """.trimIndent()
+
+        val astOut = ClashConfigEditor.prepareRuntimeYaml(fullAstYaml, bypassLan = false)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        val astRoot = YamlDocumentCodec.createSafeYaml().load<Any>(astOut) as Map<*, *>
+        assertFalse(astRoot.keys.any { it.toString().equals("ntp", ignoreCase = true) })
+        assertTrue(astOut.contains("test-node"))
+        assertTrue(astOut.contains("ntp.*.com"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val mergeKeyYaml =
+            """
+            x-injected: &ntp_payload
+              ntp:
+                enable: true
+                server: 127.0.0.1
+            <<: *ntp_payload
+            proxies:
+              - name: test-node
+                type: socks5
+                server: 1.1.1.1
+                port: 1080
+            """.trimIndent()
+
+        val mergedOut = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(mergeKeyYaml)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        val mergedRoot = YamlDocumentCodec.createSafeYaml().load<Any>(mergedOut) as Map<*, *>
+        assertFalse(mergedRoot.keys.any { it.toString().equals("ntp", ignoreCase = true) })
+        assertTrue(mergedOut.contains("test-node"))
+    }
+
+    @Test
+    fun singlePassScan_detectsIndentedFlowRootAndHandlesDocumentEndBoundaries() {
+        val indentedFlowYaml =
+            "\n# 前置注释\n   {mode: rule, ntp: {enable: true, server: 127.0.0.1}} \n"
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(indentedFlowYaml))
+
+        val indentedFlowAfterDocStart = "---\n# 注释\n  {mode: rule}\n"
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(indentedFlowAfterDocStart))
+
+        val preparedFlow = MobileRuntimeConfigPreparer.prepareRuntimeYaml(indentedFlowYaml, bypassLan = false)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        val parsedFlow = YamlDocumentCodec.createSafeYaml().load<Any>(preparedFlow) as Map<*, *>
+        assertFalse(parsedFlow.keys.any { it.toString().equals("ntp", ignoreCase = true) })
+        assertEquals("rule", parsedFlow["mode"])
+
+        // `...` 后仅含空行、注释与缩进行时应留在快速路径并保留文件头注释、段内空行与尾随内容
+        ClashConfigEditor.resetParseCountersForTesting()
+        val withTrailingCommentsAndIndented =
+            """
+            # 文件头注释
+            mode: rule
+
+            rules:
+              - DOMAIN-SUFFIX,example.com,DIRECT
+
+              - MATCH,DIRECT
+            ...
+            # 尾部注释
+              # 缩进尾部注释
+              indented-after-doc-end
+            """.trimIndent()
+
+        assertFalse(MobileRuntimeConfigPreparer.needsFullAstRewrite(withTrailingCommentsAndIndented))
+        val preparedFast = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(withTrailingCommentsAndIndented)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        assertTrue(preparedFast.startsWith("# 文件头注释"))
+        assertTrue(preparedFast.contains("- DOMAIN-SUFFIX,example.com,DIRECT\n\n  - MATCH,DIRECT"))
+        assertTrue(preparedFast.contains("...\n# 尾部注释\n  # 缩进尾部注释\n  indented-after-doc-end"))
+
+        // `...` 后出现第 0 列非注释内容必须触发全量 AST 回退并拒绝多文档流
+        val multiDocAfterEnd = "mode: rule\n...\nmode: global"
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite(multiDocAfterEnd))
+        try {
+            MobileRuntimeConfigPreparer.prepareRuntimeYaml(multiDocAfterEnd, bypassLan = false)
+            fail("`...` 之后出现顶层键应触发全量 AST 回退并拒绝加载")
+        } catch (expected: IllegalArgumentException) {
+            assertNotNull(expected.message)
+        }
+    }
+
+    @Test
+    fun singlePassScan_fallsBackMidDocumentOnDuplicateSpecialSectionAndPreservesNeedsFullAstUnicodeContract() {
+        // 验证 needsFullAstRewrite 直接调用契约对未净化 Unicode 换行符仍返回 true
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\n  indented: 1\u0085"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\n  indented: 1\u2028"))
+        assertTrue(MobileRuntimeConfigPreparer.needsFullAstRewrite("mode: rule\n  indented: 1\u2029"))
+
+        // 前半段为合法块式映射，后半段出现重复 dns 段时中途触发全量 AST 回退
+        val midFallbackYaml =
+            """
+            mode: rule
+            proxies:
+              - name: node-a
+                type: socks5
+                server: 1.1.1.1
+                port: 1080
+            dns:
+              enable: true
+              nameserver:
+                - 1.1.1.1
+            DNS:
+              enable: true
+              nameserver:
+                - 8.8.8.8
+            """.trimIndent()
+
+        val prepared = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(midFallbackYaml)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        assertTrue(prepared.contains("node-a"))
+        assertTrue(prepared.contains("8.8.8.8"))
+    }
 }

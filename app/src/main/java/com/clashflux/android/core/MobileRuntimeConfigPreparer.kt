@@ -35,6 +35,7 @@ internal object MobileRuntimeConfigPreparer {
             "interface-name",
             "routing-mark",
             "tls",
+            "ntp",
         )
 
     private val specialRuntimeSections =
@@ -83,6 +84,13 @@ internal object MobileRuntimeConfigPreparer {
         )
     }
 
+    private data class ScannedDocument(
+        val leadingLines: List<String>,
+        val sections: List<YamlDocumentCodec.TopLevelSection>,
+        val trailingLines: List<String>,
+        val rulesSectionCount: Int,
+    )
+
     private fun prepareRuntimeYamlSanitized(
         sanitized: String,
         bypassLan: Boolean,
@@ -91,55 +99,21 @@ internal object MobileRuntimeConfigPreparer {
         httpPort: Int,
         socksPort: Int,
     ): String {
-        if (needsFullAstRewrite(sanitized)) {
-            val rewritten = ensureMobileRuntimeDefaultsViaFullAst(sanitized, mixedPort, httpPort, socksPort)
-            return if (applyRuntimeRules) {
-                ClashRulesEditor.prepareRuntimeRulesSanitized(rewritten, bypassLan)
-            } else {
-                rewritten
-            }
-        }
+        val scanned =
+            scanAndSliceSanitizedDocument(sanitized)
+                ?: return fallbackFullAstAndOptionalRules(
+                    sanitized,
+                    bypassLan,
+                    applyRuntimeRules,
+                    mixedPort,
+                    httpPort,
+                    socksPort,
+                )
 
-        val leadingLines = mutableListOf<String>()
-        val trailingLines = mutableListOf<String>()
-        val sections = mutableListOf<YamlDocumentCodec.TopLevelSection>()
-        var currentKey: String? = null
-        var currentLines = mutableListOf<String>()
-        var inTrailing = false
-        var rulesSectionCount = 0
-
-        for (line in sanitized.lineSequence()) {
-            if (inTrailing) {
-                trailingLines.add(line)
-                continue
-            }
-            if (YamlDocumentCodec.isTopLevelDocumentEndMarker(line)) {
-                if (currentKey != null) {
-                    sections.add(YamlDocumentCodec.TopLevelSection(currentKey, currentLines))
-                    currentKey = null
-                    currentLines = mutableListOf()
-                }
-                inTrailing = true
-                trailingLines.add(line)
-                continue
-            }
-            val key = YamlDocumentCodec.extractTopLevelKey(line)
-            if (key != null) {
-                if (currentKey != null) {
-                    sections.add(YamlDocumentCodec.TopLevelSection(currentKey, currentLines))
-                }
-                currentKey = key
-                if (key == "rules") rulesSectionCount++
-                currentLines = mutableListOf(line)
-            } else if (currentKey == null) {
-                leadingLines.add(line)
-            } else {
-                currentLines.add(line)
-            }
-        }
-        if (currentKey != null) {
-            sections.add(YamlDocumentCodec.TopLevelSection(currentKey, currentLines))
-        }
+        val leadingLines = scanned.leadingLines
+        val trailingLines = scanned.trailingLines
+        val sections = scanned.sections
+        val rulesSectionCount = scanned.rulesSectionCount
 
         val inlineRulesRewrite = applyRuntimeRules && rulesSectionCount == 1
         val outputChunks = mutableListOf<String>()
@@ -422,46 +396,130 @@ internal object MobileRuntimeConfigPreparer {
             line[0] == '-' &&
             (line.length == 1 || line[1] == ' ' || line[1] == '\t')
 
+    private fun scanAndSliceSanitizedDocument(sanitized: String): ScannedDocument? {
+        val leadingLines = mutableListOf<String>()
+        val trailingLines = mutableListOf<String>()
+        val sections = mutableListOf<YamlDocumentCodec.TopLevelSection>()
+        var currentKey: String? = null
+        var currentLines = mutableListOf<String>()
+        var inTrailing = false
+        var rulesSectionCount = 0
+
+        val ok =
+            scanSanitizedDocument(
+                sanitized = sanitized,
+                onNonKeyLine = { line ->
+                    when {
+                        inTrailing -> trailingLines.add(line)
+                        currentKey == null -> leadingLines.add(line)
+                        else -> currentLines.add(line)
+                    }
+                },
+                onDocumentEnd = { line ->
+                    val activeKey = currentKey
+                    if (activeKey != null) {
+                        sections.add(YamlDocumentCodec.TopLevelSection(activeKey, currentLines))
+                        currentKey = null
+                        currentLines = mutableListOf()
+                    }
+                    inTrailing = true
+                    trailingLines.add(line)
+                },
+                onTopLevelKey = { key, line ->
+                    val activeKey = currentKey
+                    if (activeKey != null) {
+                        sections.add(YamlDocumentCodec.TopLevelSection(activeKey, currentLines))
+                    }
+                    currentKey = key
+                    if (key == "rules") rulesSectionCount++
+                    currentLines = mutableListOf(line)
+                },
+            )
+        if (!ok) return null
+        val activeKey = currentKey
+        if (activeKey != null) {
+            sections.add(YamlDocumentCodec.TopLevelSection(activeKey, currentLines))
+        }
+        return ScannedDocument(
+            leadingLines = leadingLines,
+            sections = sections,
+            trailingLines = trailingLines,
+            rulesSectionCount = rulesSectionCount,
+        )
+    }
+
     internal fun needsFullAstRewrite(yamlContent: String): Boolean {
         for (i in 0 until yamlContent.length) {
             if (YamlDocumentCodec.isUnicodeLineBreak(yamlContent[i])) {
                 return true
             }
         }
+        return !scanSanitizedDocument(
+            sanitized = yamlContent,
+            onNonKeyLine = {},
+            onDocumentEnd = {},
+            onTopLevelKey = { _, _ -> },
+        )
+    }
+
+    private inline fun scanSanitizedDocument(
+        sanitized: String,
+        onNonKeyLine: (String) -> Unit,
+        onDocumentEnd: (String) -> Unit,
+        onTopLevelKey: (String, String) -> Unit,
+    ): Boolean {
         val seenSpecial = hashSetOf<String>()
         var checkedRootStyle = false
         var seenDocStart = false
         var seenDocEnd = false
         var seenContent = false
         var allowZeroIndentSequence = false
-        for (line in yamlContent.lineSequence()) {
+        for (line in sanitized.lineSequence()) {
+            if (line.isEmpty()) {
+                onNonKeyLine(line)
+                continue
+            }
+            // 根节点样式已确认后直接短路缩进行，避免对大规则集逐行分配 line.trim() 临时字符串
+            if (checkedRootStyle && (line[0] == ' ' || line[0] == '\t')) {
+                onNonKeyLine(line)
+                continue
+            }
+
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                onNonKeyLine(line)
+                continue
+            }
 
             if (!checkedRootStyle && !trimmed.startsWith("%")) {
                 val rest = YamlDocumentCodec.stripLeadingYamlNodeProperties(trimmed)
                 if (rest.isNotEmpty() && !rest.startsWith("#")) {
                     checkedRootStyle = true
-                    if (rest.startsWith("{")) return true
+                    if (rest.startsWith("{")) return false
                 }
             }
 
-            if (line[0] == ' ' || line[0] == '\t') continue
+            if (line[0] == ' ' || line[0] == '\t') {
+                onNonKeyLine(line)
+                continue
+            }
 
             // 文档结束标记 `...` 之后若仍有内容，属于多文档流，强制走全量 AST 校验
-            if (seenDocEnd) return true
+            if (seenDocEnd) return false
 
             // 处理文档起始/结束标记：非首行 `---` 或带后缀属性的 `---` 一律回退全量 AST
             if (trimmed.startsWith("---")) {
-                if (!YamlDocumentCodec.isPlainDocumentMarker(trimmed, "---")) return true
-                if (seenContent || seenDocStart) return true
+                if (!YamlDocumentCodec.isPlainDocumentMarker(trimmed, "---")) return false
+                if (seenContent || seenDocStart) return false
                 seenDocStart = true
                 allowZeroIndentSequence = false
+                onNonKeyLine(line)
                 continue
             }
             if (YamlDocumentCodec.isPlainDocumentMarker(trimmed, "...")) {
                 seenDocEnd = true
                 allowZeroIndentSequence = false
+                onDocumentEnd(line)
                 continue
             }
 
@@ -479,26 +537,28 @@ internal object MobileRuntimeConfigPreparer {
                 trimmed.startsWith("<< ") ||
                 trimmed.startsWith("<<\t")
             ) {
-                return true
+                return false
             }
 
             // 顶层映射键（无内联值或仅含注释）之后的合法零缩进 YAML 序列项允许留在快速路径
             if (isZeroIndentSequenceItem(line)) {
-                if (!allowZeroIndentSequence) return true
+                if (!allowZeroIndentSequence) return false
                 seenContent = true
+                onNonKeyLine(line)
                 continue
             }
 
             seenContent = true
             // 未知顶层语法行（无法解析出顶层键）强制回退全量 AST，防止快速路径静默透传
-            val (key, rest) = YamlDocumentCodec.extractTopLevelKeyAndRest(line) ?: return true
-            if (key == "<<") return true
+            val (key, rest) = YamlDocumentCodec.extractTopLevelKeyAndRest(line) ?: return false
+            if (key == "<<") return false
             allowZeroIndentSequence = rest.isEmpty() || rest.startsWith("#")
             val lower = key.lowercase(Locale.ROOT)
             if (lower in specialRuntimeSections && !seenSpecial.add(lower)) {
-                return true
+                return false
             }
+            onTopLevelKey(key, line)
         }
-        return false
+        return true
     }
 }

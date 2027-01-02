@@ -157,6 +157,114 @@ class DnsSecuritySanitizerTest {
     }
 
     @Test
+    fun sanitizeDnsMap_sanitizesProxyServerNameserverPolicyAndMergesCaseVariants() {
+        val raw =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver" to listOf("https://1.1.1.1/dns-query"),
+                "proxy-server-nameserver-policy" to
+                    linkedMapOf<String, Any>(
+                        "proxy.example.test" to listOf("http://127.0.0.1:9090/configs", "169.254.169.254:53", "https://8.8.8.8/dns-query"),
+                        "all-bad.example.test" to listOf("10.0.0.53", "192.168.1.1"),
+                        "bad-type.example.test" to 42,
+                    ),
+                "Proxy-Server-Nameserver-Policy" to
+                    linkedMapOf<String, Any>(
+                        "second.example.test" to "  223.5.5.5  ",
+                        "http-bad.example.test" to "http://1.1.1.1/dns-query",
+                    ),
+            )
+
+        val result = DnsSecuritySanitizer.sanitizeDnsMap(raw)
+
+        assertTrue(result.modified)
+        assertFalse(result.requiresDefaultFallback)
+        assertFalse(result.sanitizedMap.containsKey("Proxy-Server-Nameserver-Policy"))
+        val policy = result.sanitizedMap["proxy-server-nameserver-policy"] as Map<*, *>
+        assertEquals(setOf("proxy.example.test", "second.example.test"), policy.keys)
+        assertEquals(listOf("https://8.8.8.8/dns-query"), policy["proxy.example.test"])
+        assertEquals("223.5.5.5", policy["second.example.test"])
+    }
+
+    @Test
+    fun sanitizeDnsMap_removesProxyServerNameserverPolicyWhenNonMapOrAllEntriesFiltered() {
+        val nonMapPolicy =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver" to listOf("223.5.5.5"),
+                "proxy-server-nameserver-policy" to "not-a-map",
+            )
+        val nonMapResult = DnsSecuritySanitizer.sanitizeDnsMap(nonMapPolicy)
+        assertTrue(nonMapResult.modified)
+        assertFalse(nonMapResult.sanitizedMap.containsKey("proxy-server-nameserver-policy"))
+
+        val allInvalidPolicy =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver" to listOf("223.5.5.5"),
+                "proxy-server-nameserver-policy" to
+                    linkedMapOf<String, Any>(
+                        "proxy.example.test" to listOf("http://127.0.0.1:9090/configs", "169.254.169.254:53"),
+                    ),
+            )
+        val allInvalidResult = DnsSecuritySanitizer.sanitizeDnsMap(allInvalidPolicy)
+        assertTrue(allInvalidResult.modified)
+        assertFalse(allInvalidResult.sanitizedMap.containsKey("proxy-server-nameserver-policy"))
+        assertEquals(listOf("223.5.5.5"), allInvalidResult.sanitizedMap["proxy-server-nameserver"])
+    }
+
+    @Test
+    fun sanitizeDnsMap_removesProxyServerNameserverPolicyWhenProxyServerNameserverMissingOrEmptied() {
+        val emptiedUpstreamRaw =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver" to listOf("127.0.0.1", "http://169.254.169.254/dns-query"),
+                "proxy-server-nameserver-policy" to
+                    linkedMapOf<String, Any>(
+                        "proxy.example.test" to "https://8.8.8.8/dns-query",
+                    ),
+            )
+        val emptiedUpstreamResult = DnsSecuritySanitizer.sanitizeDnsMap(emptiedUpstreamRaw)
+        assertTrue(emptiedUpstreamResult.modified)
+        assertFalse(emptiedUpstreamResult.sanitizedMap.containsKey("proxy-server-nameserver"))
+        assertFalse(emptiedUpstreamResult.sanitizedMap.containsKey("proxy-server-nameserver-policy"))
+
+        val missingUpstreamRaw =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver-policy" to
+                    linkedMapOf<String, Any>(
+                        "proxy.example.test" to "https://8.8.8.8/dns-query",
+                    ),
+            )
+        val missingUpstreamResult = DnsSecuritySanitizer.sanitizeDnsMap(missingUpstreamRaw)
+        assertTrue(missingUpstreamResult.modified)
+        assertFalse(missingUpstreamResult.sanitizedMap.containsKey("proxy-server-nameserver-policy"))
+
+        val cleanWithSingleStringUpstream =
+            linkedMapOf<String, Any>(
+                "enable" to true,
+                "nameserver" to listOf("1.1.1.1"),
+                "proxy-server-nameserver" to "223.5.5.5",
+                "proxy-server-nameserver-policy" to
+                    linkedMapOf<String, Any>(
+                        "proxy.example.test" to "https://8.8.8.8/dns-query",
+                    ),
+            )
+        val cleanResult = DnsSecuritySanitizer.sanitizeDnsMap(cleanWithSingleStringUpstream)
+        assertFalse(cleanResult.modified)
+        assertEquals(
+            mapOf("proxy.example.test" to "https://8.8.8.8/dns-query"),
+            cleanResult.sanitizedMap["proxy-server-nameserver-policy"],
+        )
+    }
+
+    @Test
     fun sanitizeDnsMap_doesNotRequireDefaultFallbackWhenExplicitlyDisabled() {
         val disabledRaw =
             linkedMapOf<String, Any>(
