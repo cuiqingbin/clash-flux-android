@@ -114,4 +114,23 @@ class VpnServiceStateBusTest {
         assertEquals(1, loadCalls)
         assertEquals(TrafficStats(up = 1_050L, down = 2_120L), VpnServiceStateBus.totalTraffic.value)
     }
+
+    @Test
+    fun `tileSyncVersion increments on repeated Disconnected updates and notifyTileStateSync and resets to zero`() {
+        assertEquals(0L, VpnServiceStateBus.tileSyncVersion.value)
+
+        // 重复写入相同 Disconnected 状态仍递增同步版本号，避免被 StateFlow 去重
+        VpnServiceStateBus.updateServiceState(ConnectionStatus.Disconnected)
+        assertEquals(1L, VpnServiceStateBus.tileSyncVersion.value)
+        assertEquals(ConnectionStatus.Disconnected, VpnServiceStateBus.serviceState.value)
+
+        VpnServiceStateBus.updateServiceState(ConnectionStatus.Disconnected)
+        assertEquals(2L, VpnServiceStateBus.tileSyncVersion.value)
+
+        VpnServiceStateBus.notifyTileStateSync()
+        assertEquals(3L, VpnServiceStateBus.tileSyncVersion.value)
+
+        VpnServiceStateBus.resetForTesting()
+        assertEquals(0L, VpnServiceStateBus.tileSyncVersion.value)
+    }
 }

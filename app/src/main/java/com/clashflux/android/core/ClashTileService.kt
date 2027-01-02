@@ -21,9 +21,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class ClashTileService : TileService() {
     private val tileScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -33,10 +37,14 @@ class ClashTileService : TileService() {
     private var pendingStartCheckJob: Job? = null
 
     @Volatile
+    private var optimisticStartWatchdogJob: Job? = null
+
+    @Volatile
     private var isListening: Boolean = false
 
     companion object {
         private const val TAG = "ClashTileService"
+        internal const val OPTIMISTIC_CONNECTING_TIMEOUT_MS = 5_000L
 
         internal fun canStartTileProfileCheck(
             state: ConnectionStatus,
@@ -94,6 +102,7 @@ class ClashTileService : TileService() {
             onStartVpn: suspend () -> Boolean,
             onRollbackToDisconnected: () -> Unit,
             onOpenMainActivity: () -> Unit,
+            onStartAccepted: suspend () -> Unit = {},
         ) {
             try {
                 val usable = hasUsableProfile()
@@ -102,7 +111,11 @@ class ClashTileService : TileService() {
                 }
                 if (usable) {
                     val started = onStartVpn()
-                    if (!started && currentState() == ConnectionStatus.Disconnected) {
+                    if (started) {
+                        if (currentCoroutineContext().isActive && currentState() == ConnectionStatus.Disconnected) {
+                            onStartAccepted()
+                        }
+                    } else if (currentState() == ConnectionStatus.Disconnected) {
                         onRollbackToDisconnected()
                     }
                 } else {
@@ -121,7 +134,41 @@ class ClashTileService : TileService() {
             }
         }
 
+        /**
+         * 等待乐观连接状态得到服务侧确认；若收到异步失败信号或超时仍处于 Disconnected，则回滚磁贴状态。
+         */
+        internal suspend fun awaitOptimisticConnectingConfirmation(
+            serviceState: StateFlow<ConnectionStatus>,
+            tileSyncVersion: StateFlow<Long>,
+            lastError: StateFlow<String?>,
+            baselineSyncVersion: Long,
+            timeoutMs: Long = OPTIMISTIC_CONNECTING_TIMEOUT_MS,
+            onRollbackToDisconnected: () -> Unit,
+        ) {
+            val confirmation =
+                withTimeoutOrNull(timeoutMs) {
+                    combine(serviceState, tileSyncVersion, lastError) { state, syncVersion, error ->
+                        Triple(state, syncVersion, error)
+                    }.first { (state, syncVersion, error) ->
+                        state != ConnectionStatus.Disconnected ||
+                            syncVersion > baselineSyncVersion ||
+                            error != null
+                    }
+                }
+            if (confirmation == null) {
+                if (serviceState.value == ConnectionStatus.Disconnected) {
+                    onRollbackToDisconnected()
+                }
+                return
+            }
+            val (state, syncVersion, error) = confirmation
+            if (state == ConnectionStatus.Disconnected && (syncVersion > baselineSyncVersion || error != null)) {
+                onRollbackToDisconnected()
+            }
+        }
+
         fun requestTileUpdate(context: Context) {
+            VpnServiceStateBus.notifyTileStateSync()
             try {
                 requestListeningState(
                     context.applicationContext,
@@ -142,7 +189,12 @@ class ClashTileService : TileService() {
         stateCollectorJob?.cancel()
         stateCollectorJob =
             tileScope.launch {
-                ClashVpnService.serviceState.collect { status ->
+                combine(
+                    ClashVpnService.serviceState,
+                    ClashVpnService.tileSyncVersion,
+                ) { _, _ ->
+                    ClashVpnService.serviceState.value
+                }.collect { status ->
                     if (status == ConnectionStatus.Disconnected && pendingStartCheckJob?.isActive == true) {
                         return@collect
                     }
@@ -155,6 +207,8 @@ class ClashTileService : TileService() {
         isListening = false
         stateCollectorJob?.cancel()
         stateCollectorJob = null
+        optimisticStartWatchdogJob?.cancel()
+        optimisticStartWatchdogJob = null
         super.onStopListening()
     }
 
@@ -167,13 +221,18 @@ class ClashTileService : TileService() {
             onCancelPendingCheck = {
                 pendingStartCheckJob?.cancel()
                 pendingStartCheckJob = null
+                optimisticStartWatchdogJob?.cancel()
+                optimisticStartWatchdogJob = null
             },
             onSyncTileState = { syncTileState(it) },
             onStopVpn = { ClashVpnService.stop(applicationContext) },
             onOpenMainActivity = { openMainActivity() },
             onLaunchProfileCheck = {
+                optimisticStartWatchdogJob?.cancel()
+                optimisticStartWatchdogJob = null
                 val checkJob =
                     tileScope.launch(Dispatchers.IO) {
+                        var baselineSyncVersion = ClashVpnService.tileSyncVersion.value
                         executeTileProfileCheck(
                             isListening = { isListening },
                             currentState = { ClashVpnService.serviceState.value },
@@ -181,10 +240,16 @@ class ClashTileService : TileService() {
                             onStartVpn = {
                                 withContext(Dispatchers.Main) {
                                     if (ClashVpnService.serviceState.value == ConnectionStatus.Disconnected) {
+                                        baselineSyncVersion = ClashVpnService.tileSyncVersion.value
                                         ClashVpnService.startWithResult(applicationContext)
                                     } else {
                                         true
                                     }
+                                }
+                            },
+                            onStartAccepted = {
+                                withContext(Dispatchers.Main) {
+                                    startOptimisticConnectingWatchdog(baselineSyncVersion)
                                 }
                             },
                             onRollbackToDisconnected = {
@@ -218,6 +283,35 @@ class ClashTileService : TileService() {
                 }
             },
         )
+    }
+
+    private fun startOptimisticConnectingWatchdog(baselineSyncVersion: Long) {
+        optimisticStartWatchdogJob?.cancel()
+        optimisticStartWatchdogJob = null
+        if (!isListening || ClashVpnService.serviceState.value != ConnectionStatus.Disconnected) {
+            return
+        }
+        val watchdogJob =
+            tileScope.launch(Dispatchers.Main) {
+                awaitOptimisticConnectingConfirmation(
+                    serviceState = ClashVpnService.serviceState,
+                    tileSyncVersion = ClashVpnService.tileSyncVersion,
+                    lastError = ClashVpnService.lastError,
+                    baselineSyncVersion = baselineSyncVersion,
+                    onRollbackToDisconnected = {
+                        syncTileState(ConnectionStatus.Disconnected)
+                        if (!isListening) {
+                            requestTileUpdate(applicationContext)
+                        }
+                    },
+                )
+            }
+        optimisticStartWatchdogJob = watchdogJob
+        watchdogJob.invokeOnCompletion {
+            if (optimisticStartWatchdogJob === watchdogJob) {
+                optimisticStartWatchdogJob = null
+            }
+        }
     }
 
     private fun openMainActivity() {
@@ -272,6 +366,8 @@ class ClashTileService : TileService() {
     override fun onDestroy() {
         pendingStartCheckJob?.cancel()
         pendingStartCheckJob = null
+        optimisticStartWatchdogJob?.cancel()
+        optimisticStartWatchdogJob = null
         tileScope.cancel()
         super.onDestroy()
     }

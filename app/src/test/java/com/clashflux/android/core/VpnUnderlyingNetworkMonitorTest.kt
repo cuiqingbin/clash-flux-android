@@ -45,6 +45,8 @@ class VpnUnderlyingNetworkMonitorTest {
 
         var failDefaultRegistration: Boolean = false
         var failFallbackRegistration: Boolean = false
+        var activeNetworkError: Throwable? = null
+        var getNetworkCapabilitiesError: Throwable? = null
         var onBeforeDefaultRegisterCommit: (() -> Unit)? = null
         var onActiveNetworkQuery: (() -> Unit)? = null
 
@@ -68,10 +70,14 @@ class VpnUnderlyingNetworkMonitorTest {
 
         override fun activeNetwork(): Network? {
             onActiveNetworkQuery?.invoke()
+            activeNetworkError?.let { throw it }
             return currentActiveNetwork
         }
 
-        override fun getNetworkCapabilities(network: Network): NetworkCapabilitiesSnapshot? = capabilities[network]
+        override fun getNetworkCapabilities(network: Network): NetworkCapabilitiesSnapshot? {
+            getNetworkCapabilitiesError?.let { throw it }
+            return capabilities[network]
+        }
 
         override fun getDnsServerAddresses(network: Network): List<String>? = dnsServers[network]
 
@@ -695,5 +701,188 @@ class VpnUnderlyingNetworkMonitorTest {
             listener3.onLost(wifiNet)
             runCurrent()
             assertSame(fasterNet, VpnServiceStateBus.currentUnderlyingNetwork)
+        }
+
+    @Test
+    fun `findInitialPhysicalNetwork catches activeNetwork and getNetworkCapabilities exceptions and recovers`() =
+        runTest {
+            val platform = FakeUnderlyingNetworkPlatform()
+            val wifiNet = allocateFakeNetwork()
+            platform.addNetwork(
+                wifiNet,
+                handle = 100L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            )
+            platform.currentActiveNetwork = wifiNet
+
+            val warnings = mutableListOf<String>()
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = {},
+                    platformProvider = { platform },
+                    logWarning = { warnings.add(it) },
+                )
+
+            // activeNetwork() 抛 SecurityException 时降级返回 null 并记录告警
+            platform.activeNetworkError = SecurityException("b/175055271 activeNetwork denied")
+            assertNull(monitor.findInitialPhysicalNetwork(platform))
+            assertEquals(1, warnings.size)
+            assertTrue(warnings.last().contains("findInitialPhysicalNetwork"))
+            assertTrue(warnings.last().contains("SecurityException"))
+
+            // getNetworkCapabilities() 抛 RuntimeException 时降级返回 null 并记录告警
+            platform.activeNetworkError = null
+            platform.getNetworkCapabilitiesError = RuntimeException("binder failure")
+            assertNull(monitor.findInitialPhysicalNetwork(platform))
+            assertEquals(2, warnings.size)
+            assertTrue(warnings.last().contains("RuntimeException"))
+
+            // 异常恢复后可正常探测到物理网络
+            platform.getNetworkCapabilitiesError = null
+            assertSame(wifiNet, monitor.findInitialPhysicalNetwork(platform))
+        }
+
+    @Test
+    fun `onAvailable and onLinkPropertiesChanged catch getNetworkCapabilities exceptions and recover`() =
+        runTest {
+            val platform = FakeUnderlyingNetworkPlatform()
+            val wifiNet = allocateFakeNetwork()
+            val cellNet = allocateFakeNetwork()
+            platform.addNetwork(
+                wifiNet,
+                handle = 10L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("223.5.5.5"),
+            )
+            platform.addNetwork(
+                cellNet,
+                handle = 20L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("119.29.29.29"),
+            )
+
+            val warnings = mutableListOf<String>()
+            val notifiedDns = mutableListOf<List<String>>()
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = {},
+                    notifyDnsChanged = { notifiedDns.add(it) },
+                    sdkIntProvider = { Build.VERSION_CODES.Q },
+                    platformProvider = { platform },
+                    logWarning = { warnings.add(it) },
+                )
+
+            monitor.register(initialPhysicalNetwork = null, ipv6Enabled = false, clearGlobalStateOnReset = true)
+            val listener = platform.activeListeners.single()
+
+            // onAvailable 查询能力抛 SecurityException 时跳过绑定且不崩溃
+            platform.getNetworkCapabilitiesError = SecurityException("OEM capability bug")
+            listener.onAvailable(wifiNet)
+            runCurrent()
+            assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(1, warnings.size)
+            assertTrue(warnings.last().contains("onAvailable"))
+
+            // onLinkPropertiesChanged 在无当前网络时查询能力抛 RuntimeException 时跳过绑定且不崩溃
+            platform.getNetworkCapabilitiesError = RuntimeException("transient IPC error")
+            listener.onLinkPropertiesChanged(wifiNet, listOf("223.5.5.5"))
+            runCurrent()
+            assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+            assertTrue(notifiedDns.isEmpty())
+            assertEquals(2, warnings.size)
+            assertTrue(warnings.last().contains("onLinkPropertiesChanged"))
+
+            // 异常恢复后，onAvailable 与 onCapabilitiesChanged 均可正常绑定与切换物理网络
+            platform.getNetworkCapabilitiesError = null
+            listener.onAvailable(wifiNet)
+            runCurrent()
+            assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf(listOf("223.5.5.5:53")), notifiedDns)
+
+            listener.onCapabilitiesChanged(
+                cellNet,
+                NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+            )
+            runCurrent()
+            assertSame(cellNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf("119.29.29.29:53"), notifiedDns.last())
+        }
+
+    @Test
+    fun `onLost catches replacement probe exceptions, clears state and DNS, closes stale connections, and recovers`() =
+        runTest {
+            val platform = FakeUnderlyingNetworkPlatform()
+            val wifiNet = allocateFakeNetwork()
+            val cellNet = allocateFakeNetwork()
+            platform.addNetwork(
+                wifiNet,
+                handle = 10L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("223.5.5.5"),
+            )
+            platform.addNetwork(
+                cellNet,
+                handle = 20L,
+                caps = NetworkCapabilitiesSnapshot(hasInternet = true, isNotVpn = true, isValidated = true),
+                dns = listOf("119.29.29.29"),
+            )
+
+            val warnings = mutableListOf<String>()
+            val appliedNetworks = mutableListOf<Array<Network>?>()
+            val notifiedDns = mutableListOf<List<String>>()
+            val closeCalls = AtomicInteger(0)
+
+            val monitor =
+                VpnUnderlyingNetworkMonitor(
+                    contextProvider = { throw UnsupportedOperationException("not needed") },
+                    serviceScope = this,
+                    setUnderlyingNetworks = { appliedNetworks.add(it) },
+                    notifyDnsChanged = { notifiedDns.add(it) },
+                    closeAllConnections = { closeCalls.incrementAndGet() },
+                    sdkIntProvider = { Build.VERSION_CODES.P },
+                    platformProvider = { platform },
+                    logWarning = { warnings.add(it) },
+                )
+
+            monitor.register(initialPhysicalNetwork = wifiNet, ipv6Enabled = false, clearGlobalStateOnReset = true)
+            val listener = platform.activeListeners.single()
+            assertSame(wifiNet, VpnServiceStateBus.currentUnderlyingNetwork)
+
+            // onLost 查找替代网络时 activeNetwork() 抛异常 -> 降级为无替代网络，执行既定清空与关闭旧连接
+            platform.currentActiveNetwork = cellNet
+            platform.activeNetworkError = SecurityException("activeNetwork failed during onLost")
+            listener.onLost(wifiNet)
+            runCurrent()
+
+            assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+            assertNull(appliedNetworks.last())
+            assertEquals(emptyList<String>(), notifiedDns.last())
+            assertEquals(1, closeCalls.get())
+            assertEquals(1, warnings.size)
+            assertTrue(warnings.last().contains("onLost"))
+
+            // 异常恢复后可重新绑定物理网络
+            platform.activeNetworkError = null
+            listener.onAvailable(cellNet)
+            runCurrent()
+            assertSame(cellNet, VpnServiceStateBus.currentUnderlyingNetwork)
+            assertEquals(listOf("119.29.29.29:53"), notifiedDns.last())
+
+            // onLost 查找替代网络时 getNetworkCapabilities() 抛异常 -> 同样降级清空并关闭旧连接
+            platform.currentActiveNetwork = wifiNet
+            platform.getNetworkCapabilitiesError = RuntimeException("capabilities failed during onLost")
+            listener.onLost(cellNet)
+            runCurrent()
+
+            assertNull(VpnServiceStateBus.currentUnderlyingNetwork)
+            assertNull(appliedNetworks.last())
+            assertEquals(emptyList<String>(), notifiedDns.last())
+            assertEquals(2, closeCalls.get())
+            assertEquals(2, warnings.size)
+            assertTrue(warnings.last().contains("onLost"))
         }
 }

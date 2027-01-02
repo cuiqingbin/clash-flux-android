@@ -389,6 +389,9 @@ class ClashVpnService : VpnService() {
         val serviceState: StateFlow<ConnectionStatus>
             get() = VpnServiceStateBus.serviceState
 
+        internal val tileSyncVersion: StateFlow<Long>
+            get() = VpnServiceStateBus.tileSyncVersion
+
         val isRunning: StateFlow<Boolean>
             get() = VpnServiceStateBus.isRunning
 

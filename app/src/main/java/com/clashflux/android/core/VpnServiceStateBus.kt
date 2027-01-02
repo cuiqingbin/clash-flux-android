@@ -35,6 +35,9 @@ internal object VpnServiceStateBus {
     private val _serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
     val serviceState: StateFlow<ConnectionStatus> = _serviceState.asStateFlow()
 
+    private val _tileSyncVersion = MutableStateFlow(0L)
+    val tileSyncVersion: StateFlow<Long> = _tileSyncVersion.asStateFlow()
+
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
@@ -100,6 +103,12 @@ internal object VpnServiceStateBus {
     fun updateServiceState(state: ConnectionStatus) {
         _serviceState.value = state
         _isRunning.value = state == ConnectionStatus.Connected
+        notifyTileStateSync()
+    }
+
+    /** 递增磁贴状态同步版本号，确保相同状态回写也能唤醒快捷设置磁贴刷新。 */
+    fun notifyTileStateSync() {
+        _tileSyncVersion.update { it + 1L }
     }
 
     fun setLastError(error: String?) {
@@ -204,6 +213,7 @@ internal object VpnServiceStateBus {
         hasActiveServiceInstance = false
         _appliedRouteSnapshot.value = null
         _serviceState.value = ConnectionStatus.Disconnected
+        _tileSyncVersion.value = 0L
         _isRunning.value = false
         _lastError.value = null
         _connectedDurationSeconds.value = 0L
