@@ -1,5 +1,7 @@
 package com.clashflux.android.ui.profiles
 
+import androidx.compose.ui.unit.dp
+import com.clashflux.android.ui.components.shouldStackResponsiveHeader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -565,5 +567,41 @@ class EditProxiesHelperTest {
             }
         val matched = filterProxyItems(largeList, "Node-499")
         assertEquals(11, matched.size) // 499, 4990..4999
+    }
+
+    @Test
+    fun computeProxyHeaderAvailableWidth_deductsCardPaddingClampsAtZeroAndAlignsWithStackThreshold() {
+        assertEquals(0.dp, computeProxyHeaderAvailableWidth(0.dp))
+        assertEquals(0.dp, computeProxyHeaderAvailableWidth(20.dp))
+        assertEquals(0.dp, computeProxyHeaderAvailableWidth(24.dp))
+        assertEquals(299.dp, computeProxyHeaderAvailableWidth(323.dp))
+        assertEquals(300.dp, computeProxyHeaderAvailableWidth(324.dp))
+
+        // 临界宽度 300.dp：容器 323.dp 扣除 24.dp 后为 299.dp -> 触发堆叠；324.dp 扣除后为 300.dp -> 保持横排
+        assertTrue(
+            shouldStackResponsiveHeader(
+                availableWidth = computeProxyHeaderAvailableWidth(323.dp),
+                stackThreshold = 300.dp,
+                fontScale = 1.0f,
+                fontScaleStackThreshold = 1.5f,
+            ),
+        )
+        assertFalse(
+            shouldStackResponsiveHeader(
+                availableWidth = computeProxyHeaderAvailableWidth(324.dp),
+                stackThreshold = 300.dp,
+                fontScale = 1.0f,
+                fontScaleStackThreshold = 1.5f,
+            ),
+        )
+        // 大字号 fontScale >= 1.5f 时即使宽度充足也应堆叠
+        assertTrue(
+            shouldStackResponsiveHeader(
+                availableWidth = computeProxyHeaderAvailableWidth(420.dp),
+                stackThreshold = 300.dp,
+                fontScale = 1.5f,
+                fontScaleStackThreshold = 1.5f,
+            ),
+        )
     }
 }

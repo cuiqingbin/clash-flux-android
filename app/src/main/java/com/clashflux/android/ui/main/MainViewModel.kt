@@ -2,6 +2,7 @@ package com.clashflux.android.ui.main
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
@@ -9,6 +10,7 @@ import com.clashflux.android.core.ClashVpnService
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.ui.profiles.ProfileEditorDraftStore
+import com.clashflux.android.ui.settings.PerAppInstalledAppsCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +65,11 @@ class MainViewModel private constructor(
     // 跨配置变更存活的独立配置编辑草稿存储
     val profileEditorDraftStore = ProfileEditorDraftStore()
 
+    // 分应用代理已安装应用列表缓存（带短 TTL，避免页面退出重进重复全量 PackageManager IPC）
+    val perAppAppsCache = PerAppInstalledAppsCache<Pair<String, ApplicationInfo>>()
+
     override fun onCleared() {
+        perAppAppsCache.invalidate()
         profileEditorDraftStore.clearAll()
         coordinatorScope.cancel()
         super.onCleared()

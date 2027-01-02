@@ -28,9 +28,55 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val LARGE_FILE_PREVIEW_THRESHOLD_CHARS = 250_000
-private const val PREVIEW_MAX_LINES = 2_000
+internal const val LARGE_FILE_PREVIEW_THRESHOLD_CHARS = 250_000
+internal const val PREVIEW_MAX_LINES = 2_000
 private const val LINE_COUNT_DEBOUNCE_MS = 150L
+
+internal fun isLargeTextForEditor(
+    text: String,
+    thresholdChars: Int = LARGE_FILE_PREVIEW_THRESHOLD_CHARS,
+): Boolean = text.length > thresholdChars
+
+internal fun buildLargeTextPreviewLines(
+    text: String,
+    maxLines: Int = PREVIEW_MAX_LINES,
+    truncationNotice: String = "...（文件过大，预览已截断至前 $maxLines 行）",
+): List<String> {
+    if (text.isEmpty() || maxLines <= 0) return emptyList()
+    val lines = text.lineSequence().take(maxLines + 1).toList()
+    return if (lines.size > maxLines) {
+        lines.take(maxLines) + truncationNotice
+    } else {
+        lines
+    }
+}
+
+@Composable
+internal fun LargeTextReadOnlyPreviewList(
+    previewLines: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(10.dp))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(10.dp),
+                ).padding(10.dp),
+    ) {
+        itemsIndexed(previewLines) { idx, line ->
+            Text(
+                text = "${idx + 1} | $line",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            )
+        }
+    }
+}
 
 internal fun countLines(text: String): Int {
     if (text.isEmpty()) return 0
@@ -96,13 +142,13 @@ internal fun EditProfileFileDialogContent(
     val activeSaveError = draft.saveError
     val isLargeInitialContent =
         remember(initialContent) {
-            initialContent.length > LARGE_FILE_PREVIEW_THRESHOLD_CHARS
+            isLargeTextForEditor(initialContent)
         }
     val inReadOnlyPreview = isLargeInitialContent && !forceEditLargeFile
     val lineCountKey = if (inReadOnlyPreview) initialContent else content
     val initialLineCount =
         remember(initialContent) {
-            if (initialContent.length <= LARGE_FILE_PREVIEW_THRESHOLD_CHARS) countLines(initialContent) else null
+            if (!isLargeTextForEditor(initialContent)) countLines(initialContent) else null
         }
     val lineCount by produceState<Int?>(
         initialValue = initialLineCount,
@@ -128,12 +174,11 @@ internal fun EditProfileFileDialogContent(
                 emptyList()
             } else {
                 withContext(Dispatchers.Default) {
-                    val lines = initialContent.lineSequence().take(PREVIEW_MAX_LINES + 1).toList()
-                    if (lines.size > PREVIEW_MAX_LINES) {
-                        lines.take(PREVIEW_MAX_LINES) + "...（文件过大，预览已截断至前 $PREVIEW_MAX_LINES 行）"
-                    } else {
-                        lines
-                    }
+                    buildLargeTextPreviewLines(
+                        text = initialContent,
+                        maxLines = PREVIEW_MAX_LINES,
+                        truncationNotice = "...（文件过大，预览已截断至前 $PREVIEW_MAX_LINES 行）",
+                    )
                 }
             }
     }
@@ -168,28 +213,13 @@ internal fun EditProfileFileDialogContent(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            LazyColumn(
+            LargeTextReadOnlyPreviewList(
+                previewLines = previewLines,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant,
-                            RoundedCornerShape(10.dp),
-                        ).padding(10.dp),
-            ) {
-                itemsIndexed(previewLines) { idx, line ->
-                    Text(
-                        text = "${idx + 1} | $line",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                    )
-                }
-            }
+                        .weight(1f),
+            )
         } else {
             // 文本编辑区域
             ValidatedTextField(

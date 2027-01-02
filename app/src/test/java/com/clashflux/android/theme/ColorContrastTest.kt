@@ -251,4 +251,46 @@ class ColorContrastTest {
             }
         }
     }
+
+    private fun surfaceAtTonalElevation6dp(
+        surface: Color,
+        surfaceTint: Color,
+    ): Color {
+        // Material 3 6.dp 色调抬升公式：((4.5 * ln(elevation + 1)) + 2) / 100f ≈ 0.10756f
+        val alpha = ((4.5 * kotlin.math.ln(6.0 + 1.0)) + 2.0).toFloat() / 100f
+        return compositeOver(surfaceTint.copy(alpha = alpha), surface)
+    }
+
+    @Test
+    fun primaryContainerAndDialogSurfaces_meetWcagAaInLightAndDark() {
+        listOf(
+            "Light" to (LightColorScheme to LightClashFluxExtendedColors),
+            "Dark" to (DarkColorScheme to DarkClashFluxExtendedColors),
+        ).forEach { (mode, pair) ->
+            val (scheme, ext) = pair
+
+            // 语义容器令牌对：选中态 AccessibleFilterChip 与 EditProxiesDialog 协议徽章（目标 >= 7.0:1，远超 4.5:1）
+            assertContrastAtLeast(
+                "$mode onPrimaryContainer/primaryContainer",
+                scheme.onPrimaryContainer,
+                scheme.primaryContainer,
+                7.0,
+            )
+
+            // AlertDialog 默认容器表面 surfaceContainerHigh 上的常规文本与非文本控件
+            assertContrastAtLeast("$mode primary/surfaceContainerHigh", scheme.primary, scheme.surfaceContainerHigh, 4.5)
+            assertContrastAtLeast("$mode onSurface/surfaceContainerHigh", scheme.onSurface, scheme.surfaceContainerHigh, 4.5)
+            assertContrastAtLeast("$mode mutedText/surfaceContainerHigh", ext.mutedText, scheme.surfaceContainerHigh, 4.5)
+            assertContrastAtLeast("$mode outline/surfaceContainerHigh", scheme.outline, scheme.surfaceContainerHigh, 3.0)
+            // 选中态芯片 1.dp primary 边框相对 surfaceContainerHigh 需满足 SC 1.4.11 (>= 3.0:1)
+            assertContrastAtLeast("$mode active chip border/surfaceContainerHigh", scheme.primary, scheme.surfaceContainerHigh, 3.0)
+
+            // AccessibleDialogSurface 默认 6.dp 抬升表面上的文本与非文本控件
+            val elevatedDialogSurface = surfaceAtTonalElevation6dp(scheme.surface, scheme.primary)
+            assertContrastAtLeast("$mode primary/6dp dialog surface", scheme.primary, elevatedDialogSurface, 4.5)
+            assertContrastAtLeast("$mode onSurface/6dp dialog surface", scheme.onSurface, elevatedDialogSurface, 4.5)
+            assertContrastAtLeast("$mode mutedText/6dp dialog surface", ext.mutedText, elevatedDialogSurface, 4.5)
+            assertContrastAtLeast("$mode outline/6dp dialog surface", scheme.outline, elevatedDialogSurface, 3.0)
+        }
+    }
 }
