@@ -2,12 +2,18 @@ package com.clashflux.android.core
 
 import com.clashflux.android.model.ConnectionStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ClashTileServiceTest {
     @Test
     fun executeTileProfileCheck_rollsBackToDisconnectedOnException() =
@@ -293,4 +299,196 @@ class ClashTileServiceTest {
         assertEquals(0, launchProfileCheckCalls)
         assertTrue(capturedError is SecurityException)
     }
+
+    @Test
+    fun awaitOptimisticConnectingConfirmation_rollsBackOnAsyncLastErrorAndFastFailRace() =
+        runTest {
+            // 场景 1：启动后异步写入 lastError，应在超时前立即回滚
+            val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+            val tileSyncVersion = MutableStateFlow(3L)
+            val lastError = MutableStateFlow<String?>(null)
+            var rollbackCalls = 0
+
+            val job =
+                launch {
+                    ClashTileService.awaitOptimisticConnectingConfirmation(
+                        serviceState = serviceState,
+                        tileSyncVersion = tileSyncVersion,
+                        lastError = lastError,
+                        baselineSyncVersion = 3L,
+                        onRollbackToDisconnected = { rollbackCalls++ },
+                    )
+                }
+
+            runCurrent()
+            assertEquals(0, rollbackCalls)
+            assertTrue(job.isActive)
+
+            advanceTimeBy(100L)
+            lastError.value = ClashVpnService.FOREGROUND_PROMOTION_ERROR
+            runCurrent()
+
+            assertEquals(1, rollbackCalls)
+            assertTrue(job.isCompleted)
+
+            // 场景 2：快失败竞态——等待开始前 lastError 已写入，应立即回滚
+            var fastFailRollbacks = 0
+            ClashTileService.awaitOptimisticConnectingConfirmation(
+                serviceState = serviceState,
+                tileSyncVersion = tileSyncVersion,
+                lastError = MutableStateFlow(ClashVpnService.FOREGROUND_PROMOTION_ERROR),
+                baselineSyncVersion = 3L,
+                onRollbackToDisconnected = { fastFailRollbacks++ },
+            )
+            assertEquals(1, fastFailRollbacks)
+        }
+
+    @Test
+    fun awaitOptimisticConnectingConfirmation_rollsBackOnTileSyncVersionIncrementAndFastFailRace() =
+        runTest {
+            // 场景 1：异步递增 tileSyncVersion 但状态仍为 Disconnected，应立即回滚
+            val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+            val tileSyncVersion = MutableStateFlow(10L)
+            val lastError = MutableStateFlow<String?>(null)
+            var rollbackCalls = 0
+
+            val job =
+                launch {
+                    ClashTileService.awaitOptimisticConnectingConfirmation(
+                        serviceState = serviceState,
+                        tileSyncVersion = tileSyncVersion,
+                        lastError = lastError,
+                        baselineSyncVersion = 10L,
+                        onRollbackToDisconnected = { rollbackCalls++ },
+                    )
+                }
+
+            runCurrent()
+            assertEquals(0, rollbackCalls)
+
+            advanceTimeBy(200L)
+            tileSyncVersion.value = 11L
+            runCurrent()
+
+            assertEquals(1, rollbackCalls)
+            assertTrue(job.isCompleted)
+
+            // 场景 2：快失败竞态——等待开始前版本号已超过基线，应立即回滚
+            var fastFailRollbacks = 0
+            ClashTileService.awaitOptimisticConnectingConfirmation(
+                serviceState = serviceState,
+                tileSyncVersion = MutableStateFlow(11L),
+                lastError = lastError,
+                baselineSyncVersion = 10L,
+                onRollbackToDisconnected = { fastFailRollbacks++ },
+            )
+            assertEquals(1, fastFailRollbacks)
+        }
+
+    @Test
+    fun awaitOptimisticConnectingConfirmation_rollsBackAfterTimeoutWhenStillDisconnected() =
+        runTest {
+            val serviceState = MutableStateFlow(ConnectionStatus.Disconnected)
+            val tileSyncVersion = MutableStateFlow(1L)
+            val lastError = MutableStateFlow<String?>(null)
+            var rollbackCalls = 0
+
+            val job =
+                launch {
+                    ClashTileService.awaitOptimisticConnectingConfirmation(
+                        serviceState = serviceState,
+                        tileSyncVersion = tileSyncVersion,
+                        lastError = lastError,
+                        baselineSyncVersion = 1L,
+                        onRollbackToDisconnected = { rollbackCalls++ },
+                    )
+                }
+
+            runCurrent()
+            advanceTimeBy(ClashTileService.OPTIMISTIC_CONNECTING_TIMEOUT_MS - 1L)
+            runCurrent()
+            assertEquals(0, rollbackCalls)
+            assertTrue(job.isActive)
+
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(1, rollbackCalls)
+            assertTrue(job.isCompleted)
+        }
+
+    @Test
+    fun awaitOptimisticConnectingConfirmation_doesNotRollbackWhenStateBecomesConnectingOrConnected() =
+        runTest {
+            // 场景 1：正常进入 Connecting 且递增版本号，不应误回滚
+            val connectingState = MutableStateFlow(ConnectionStatus.Disconnected)
+            val connectingSyncVersion = MutableStateFlow(5L)
+            val lastError = MutableStateFlow<String?>(null)
+            var connectingRollbacks = 0
+
+            val connectingJob =
+                launch {
+                    ClashTileService.awaitOptimisticConnectingConfirmation(
+                        serviceState = connectingState,
+                        tileSyncVersion = connectingSyncVersion,
+                        lastError = lastError,
+                        baselineSyncVersion = 5L,
+                        onRollbackToDisconnected = { connectingRollbacks++ },
+                    )
+                }
+
+            runCurrent()
+            advanceTimeBy(500L)
+            connectingState.value = ConnectionStatus.Connecting
+            connectingSyncVersion.value = 6L
+            runCurrent()
+
+            assertTrue(connectingJob.isCompleted)
+            advanceTimeBy(ClashTileService.OPTIMISTIC_CONNECTING_TIMEOUT_MS)
+            runCurrent()
+            assertEquals(0, connectingRollbacks)
+
+            // 场景 2：已直接进入 Connected，不应误回滚
+            var connectedRollbacks = 0
+            ClashTileService.awaitOptimisticConnectingConfirmation(
+                serviceState = MutableStateFlow(ConnectionStatus.Connected),
+                tileSyncVersion = MutableStateFlow(7L),
+                lastError = lastError,
+                baselineSyncVersion = 6L,
+                onRollbackToDisconnected = { connectedRollbacks++ },
+            )
+            assertEquals(0, connectedRollbacks)
+        }
+
+    @Test
+    fun executeTileProfileCheck_invokesOnStartAcceptedOnlyWhenStartedAndStillDisconnected() =
+        runTest {
+            var acceptedCalls = 0
+            var state = ConnectionStatus.Disconnected
+
+            ClashTileService.executeTileProfileCheck(
+                isListening = { true },
+                currentState = { state },
+                hasUsableProfile = { true },
+                onStartVpn = { true },
+                onRollbackToDisconnected = {},
+                onOpenMainActivity = {},
+                onStartAccepted = { acceptedCalls++ },
+            )
+            assertEquals(1, acceptedCalls)
+
+            // 若 onStartVpn 期间状态已推进为 Connecting，则无需再启动看门狗
+            ClashTileService.executeTileProfileCheck(
+                isListening = { true },
+                currentState = { state },
+                hasUsableProfile = { true },
+                onStartVpn = {
+                    state = ConnectionStatus.Connecting
+                    true
+                },
+                onRollbackToDisconnected = {},
+                onOpenMainActivity = {},
+                onStartAccepted = { acceptedCalls++ },
+            )
+            assertEquals(1, acceptedCalls)
+        }
 }

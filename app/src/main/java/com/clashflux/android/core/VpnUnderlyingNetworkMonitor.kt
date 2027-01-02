@@ -244,15 +244,39 @@ internal class VpnUnderlyingNetworkMonitor(
 
     fun findInitialPhysicalNetwork(cm: ConnectivityManager): Network? = findInitialPhysicalNetwork(AndroidUnderlyingNetworkPlatform(cm))
 
-    internal fun findInitialPhysicalNetwork(platform: UnderlyingNetworkPlatform): Network? {
-        val active = platform.activeNetwork() ?: return null
-        val caps = platform.getNetworkCapabilities(active) ?: return null
+    internal fun findInitialPhysicalNetwork(platform: UnderlyingNetworkPlatform): Network? = findInitialPhysicalNetwork(platform, caller = "findInitialPhysicalNetwork")
+
+    private fun findInitialPhysicalNetwork(
+        platform: UnderlyingNetworkPlatform,
+        caller: String,
+    ): Network? {
+        val active = safeActiveNetwork(platform, caller) ?: return null
+        val caps = safeGetNetworkCapabilities(platform, active, caller) ?: return null
         return if (caps.hasInternet && caps.isNotVpn) {
             active
         } else {
             null
         }
     }
+
+    private fun safeActiveNetwork(
+        platform: UnderlyingNetworkPlatform,
+        caller: String,
+    ): Network? =
+        runCatching { platform.activeNetwork() }
+            .onFailure { error ->
+                logWarning("[$caller] 查询 activeNetwork 失败，已降级忽略: ${error.javaClass.simpleName}: ${error.message}")
+            }.getOrNull()
+
+    private fun safeGetNetworkCapabilities(
+        platform: UnderlyingNetworkPlatform,
+        network: Network,
+        caller: String,
+    ): NetworkCapabilitiesSnapshot? =
+        runCatching { platform.getNetworkCapabilities(network) }
+            .onFailure { error ->
+                logWarning("[$caller] 查询 getNetworkCapabilities 失败，已降级忽略: ${error.javaClass.simpleName}: ${error.message}")
+            }.getOrNull()
 
     fun register(
         initialPhysicalNetwork: Network?,
@@ -280,7 +304,7 @@ internal class VpnUnderlyingNetworkMonitor(
             object : UnderlyingNetworkListener {
                 override fun onAvailable(network: Network) {
                     if (!isDualGenerationActive(callbackToken, localToken)) return
-                    val caps = platform.getNetworkCapabilities(network) ?: return
+                    val caps = safeGetNetworkCapabilities(platform, network, caller = "onAvailable") ?: return
                     val accepted =
                         synchronized(networkCallbackLock) {
                             isDualGenerationActive(callbackToken, localToken) &&
@@ -337,7 +361,7 @@ internal class VpnUnderlyingNetworkMonitor(
                         }
                     val caps =
                         if (needsCapabilityValidation) {
-                            platform.getNetworkCapabilities(network)
+                            safeGetNetworkCapabilities(platform, network, caller = "onLinkPropertiesChanged")
                         } else {
                             null
                         }
@@ -394,7 +418,7 @@ internal class VpnUnderlyingNetworkMonitor(
                     if (!isCurrentLost) return
 
                     val replacement =
-                        findInitialPhysicalNetwork(platform)?.takeUnless { candidate ->
+                        findInitialPhysicalNetwork(platform, caller = "onLost")?.takeUnless { candidate ->
                             platform.isSameNetwork(candidate, network) ||
                                 platform.networkHandleOf(candidate) == lostHandle
                         }

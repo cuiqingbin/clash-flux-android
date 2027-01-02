@@ -432,7 +432,6 @@ internal class VpnTransitionStateMachine(
             }
             if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
                 stateStore.updateError(ClashVpnService.FOREGROUND_PROMOTION_ERROR)
-                serviceCallbacks.requestTileUpdate()
             }
             val (shouldStopSelf, effectiveStartId) =
                 synchronized(transitionLock) {
@@ -450,8 +449,11 @@ internal class VpnTransitionStateMachine(
             if (shouldStopSelf) {
                 if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
                     stateStore.updateState(ConnectionStatus.Disconnected)
+                    serviceCallbacks.requestTileUpdate()
                 }
                 serviceCallbacks.stopSelf(effectiveStartId)
+            } else if (serviceCallbacks.isServiceInstanceActive() && !destroyed.get()) {
+                serviceCallbacks.requestTileUpdate()
             }
             return false
         }
