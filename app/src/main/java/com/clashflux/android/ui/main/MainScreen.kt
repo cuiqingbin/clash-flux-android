@@ -569,6 +569,7 @@ private fun PerAppProxyRoute(
         appliedPerAppMode = appliedRouteSnapshot?.perAppMode,
         appliedPerAppPackages = appliedRouteSnapshot?.perAppPackages,
         appsCache = viewModel.perAppAppsCache,
+        iconCache = viewModel.perAppIconCache,
         onModeChange = { viewModel.setPerAppMode(it) },
         onTogglePackage = { viewModel.togglePerAppPackage(it) },
         onSetPackages = { viewModel.setPerAppPackages(it) },
