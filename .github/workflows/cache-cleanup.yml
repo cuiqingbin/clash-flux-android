@@ -61,7 +61,7 @@ jobs:
           }
 
           # 1. 删除所有遗留 *-v1[-|]*、已废弃的 gradle-transforms-v2-*，以及不在活跃作业白名单（ci、release-smoke，需与 ci.yml 活跃作业保持一致）内的 gradle-home-v2|* 缓存条目
-          # 2. 对其余 gradle-*-v2[-|]* 条目按前缀（管道符键按前缀+平台+作业名）分组：大体积 gradle-dependencies-v2 仅保留最近访问的 1 个条目，其余分组保留最近访问的 2 个条目
+          # 2. 对其余 gradle-*-v2[-|]* 条目按前缀（管道符键按前缀+平台+作业名）分组，各分组均保留最近访问的 2 个条目（覆盖 ci 与 release-smoke 双作业依赖缓存和构建缓存）
           mapfile -t ids_to_delete < <(
             printf '%s' "$caches_json" | jq -r '
               def is_obsolete:
@@ -79,7 +79,7 @@ jobs:
                   null
                 end;
               def keep_count($prefix):
-                if $prefix == "gradle-dependencies-v2" then 1 else 2 end;
+                2;
               (
                 [ .[] | select(is_obsolete) | .id ]
               ) + (
