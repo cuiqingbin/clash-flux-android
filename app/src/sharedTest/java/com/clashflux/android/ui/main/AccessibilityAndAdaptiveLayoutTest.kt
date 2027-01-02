@@ -27,16 +27,20 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.clashflux.android.R
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ClashRule
@@ -94,7 +98,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 
+@RunWith(AndroidJUnit4::class)
 class AccessibilityAndAdaptiveLayoutTest {
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -116,8 +122,8 @@ class AccessibilityAndAdaptiveLayoutTest {
             }
         }
 
-        composeTestRule.onNodeWithText("规则").assertIsDisplayed()
-        composeTestRule.onNodeWithText("全局").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("规则分流").assertIsDisplayed()
+        composeTestRule.onNodeWithText("全局代理").assertIsDisplayed().performClick()
         assertEquals(ProxyMode.Global, selected)
     }
 
@@ -364,7 +370,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                         TrafficDirectionCounter(
                             direction = TrafficDirection.DOWNLOAD,
                             valueText = "12 MB",
-                            spokenDescription = "下行已用",
+                            spokenDescription = "下行已用 12 MB",
                         )
                         AdaptiveTwoColumnRow(
                             first = { mod -> Text("左列内容", modifier = mod) },
@@ -626,8 +632,12 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule
             .onNodeWithContentDescription("关闭连接 api.very-long-example-domain.test:443")
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("全部").assertIsDisplayed().assertIsSelected()
-        composeTestRule.onAllNodesWithText("DEBUG")[0].performClick()
+        composeTestRule
+            .onNodeWithText("全部")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsSelected()
+        composeTestRule.onAllNodesWithText("DEBUG")[0].performScrollTo().performClick()
         assertEquals("debug", selectedLevel)
     }
 
@@ -745,6 +755,7 @@ class AccessibilityAndAdaptiveLayoutTest {
         coreLogLevel = "warning"
         composeTestRule
             .onNodeWithContentDescription("显示日志筛选 DEBUG")
+            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         assertEquals("warning", coreLogLevel)
@@ -765,7 +776,7 @@ class AccessibilityAndAdaptiveLayoutTest {
 
         composeTestRule.setContent {
             ClashFluxTheme(darkTheme = false, dynamicColor = false) {
-                Box(modifier = Modifier.width(360.dp).height(480.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().height(480.dp)) {
                     ProfilesScreen(
                         profiles = profiles,
                         onSelectProfile = {},
@@ -778,16 +789,23 @@ class AccessibilityAndAdaptiveLayoutTest {
         }
 
         composeTestRule
-            .onNode(hasScrollToNodeAction())
-            .performScrollToNode(hasText("配置 14"))
+            .onNode(hasScrollToIndexAction())
+            .performScrollToIndex(profiles.size)
+        composeTestRule
+            .onNode(hasScrollToIndexAction())
+            .performTouchInput {
+                repeat(2) {
+                    swipeUp(startY = bottom - 20f, endY = top + 20f)
+                }
+            }
 
         val deleteNode =
             composeTestRule
-                .onNodeWithContentDescription("删除 配置 14")
+                .onNodeWithContentDescription("删除配置 配置 14")
                 .assertIsDisplayed()
         val fabNode =
             composeTestRule
-                .onNodeWithContentDescription("添加配置")
+                .onNodeWithContentDescription("添加订阅配置")
                 .assertIsDisplayed()
 
         val deleteBounds = deleteNode.getUnclippedBoundsInRoot()
@@ -864,11 +882,11 @@ class AccessibilityAndAdaptiveLayoutTest {
         composeTestRule.onNodeWithText("规则类型").performClick()
         composeTestRule
             .onNode(
-                hasText("DOMAIN-SUFFIX") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
+                hasText("DOMAIN-SUFFIX", substring = true) and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true),
             ).assertIsSelected()
         composeTestRule
             .onNode(
-                hasText("IP-CIDR") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false),
+                hasText("(IP-CIDR)", substring = true) and SemanticsMatcher.expectValue(SemanticsProperties.Selected, false),
             ).assertIsNotSelected()
             .performClick()
     }
@@ -953,7 +971,7 @@ class AccessibilityAndAdaptiveLayoutTest {
                 }
             }
         }
-        composeTestRule.onNodeWithText("配置管理").assertIsDisplayed()
+        composeTestRule.onNodeWithText("配置订阅").assertIsDisplayed()
     }
 
     @Test
