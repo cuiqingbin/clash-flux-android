@@ -250,6 +250,24 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.maxHeapSize = "2048m"
+            }
+        }
+    }
+
+    sourceSets {
+        getByName("test") {
+            kotlin.directories.add("src/sharedTest/java")
+        }
+        getByName("androidTest") {
+            kotlin.directories.add("src/sharedTest/java")
+        }
+    }
+
     lint {
         ignoreTestSources = true
         checkTestSources = false
@@ -283,6 +301,7 @@ kotlin {
 dependencies {
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
+    testImplementation(composeBom)
     androidTestImplementation(composeBom)
 
     // Core Android dependencies
@@ -310,9 +329,12 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    // Local tests: jUnit, coroutines, Android runner
+    // Local tests: jUnit, coroutines, Compose UI & Robolectric
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
 
     // Instrumented tests: jUnit rules and runners
     androidTestImplementation(libs.androidx.test.core)

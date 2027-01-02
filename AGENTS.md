@@ -18,11 +18,29 @@ CI_GRADLE_JVMARGS="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 
 > 说明：`gradle.properties` 中默认配置为 `-Xmx2048m` 以兼顾轻量本地开发；在本地复现 CI 完整构建或 R8 混淆时，建议显式传入上述 `CI_GRADLE_JVMARGS` 参数。
 
-### 1. 格式检查、Debug 单元测试、AndroidTest 编译与 Lint（对应 `ci` 作业）
+### 1. 格式检查、Debug 单元测试（含 Robolectric Compose UI 测试）、AndroidTest 编译与 Lint（对应 `ci` 作业）
 
 ```bash
 ./gradlew spotlessCheck testDebugUnitTest compileDebugAndroidTestKotlin lintDebug --continue \
   -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+```
+
+`:app:testDebugUnitTest` 通过 Robolectric（配置见 `app/src/test/resources/robolectric.properties`）在本地 JVM 中同时执行纯 Kotlin 单元测试与 `app/src/sharedTest/java/` 下的全部 Compose UI 测试，无需启动 Android 模拟器或连接真机。
+
+如需单独执行或定向筛选 Compose UI 测试：
+
+```bash
+# 运行全部 5 个 Compose UI 测试套件
+./gradlew :app:testDebugUnitTest \
+  --tests "com.clashflux.android.ui.main.DashboardScreenTest" \
+  --tests "com.clashflux.android.ui.main.DashboardTelemetryRecompositionTest" \
+  --tests "com.clashflux.android.ui.profiles.ProfileEditorDraftPersistenceTest" \
+  --tests "com.clashflux.android.ui.main.ScreenComponentsTest" \
+  --tests "com.clashflux.android.ui.main.AccessibilityAndAdaptiveLayoutTest"
+
+# 运行单个测试类或单个测试方法
+./gradlew :app:testDebugUnitTest --tests "com.clashflux.android.ui.main.ScreenComponentsTest"
+./gradlew :app:testDebugUnitTest --tests "com.clashflux.android.ui.main.DashboardScreenTest.displaysCurrentProfileNodeAndTrafficSummary"
 ```
 
 如需自动格式化全仓 Kotlin 源码（`app/src/**/*.kt`）与 Gradle Kotlin DSL 脚本（`*.gradle.kts`、`app/*.gradle.kts`）：
@@ -32,8 +50,13 @@ CI_GRADLE_JVMARGS="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 ```
 
 产物报告路径：
-- 单元测试报告：`app/build/reports/tests/testDebugUnitTest/`
+- 单元测试报告（含 Compose UI 测试）：`app/build/reports/tests/testDebugUnitTest/`
 - Android Lint 报告：`app/build/reports/lint-results-debug.html`
+
+#### 测试源集分层约定
+- `app/src/test/java/`：纯 JVM 单元测试（不依赖 Android UI 渲染）。
+- `app/src/sharedTest/java/`：纯 Jetpack Compose UI 测试（仅依赖 `createComposeRule()`、Compose 语义树与基础资源加载，不调用原生 JNI 或 `VpnService`）。该目录同时挂载到 `test` 与 `androidTest` 源集，测试类需标注 `@RunWith(AndroidJUnit4::class)`，以便在 JVM（Robolectric）与真机/模拟器中共享同一套源码。
+- `app/src/androidTest/java/`：依赖真实 JNI（`libbridge.so`、`libclash.so`）或 `VpnService` 系统能力的真机集成测试。
 
 ### 2. Release/R8 冒烟构建与关键 Lint（对应 `release-smoke` 作业）
 

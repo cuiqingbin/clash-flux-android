@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.clashflux.android.model.TrafficStats
 import com.clashflux.android.theme.ClashFluxTheme
 import com.clashflux.android.ui.components.VergeWaveSpeedChart
@@ -17,7 +18,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 
+@RunWith(AndroidJUnit4::class)
 class DashboardTelemetryRecompositionTest {
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -77,7 +80,7 @@ class DashboardTelemetryRecompositionTest {
             initialCount,
             outerRecompositions,
         )
-        composeTestRule.onNodeWithText("7.0 KB/s", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("7.0 KB/s").assertIsDisplayed()
         composeTestRule.onNodeWithText("峰值 7.0 KB/s", substring = true).assertIsDisplayed()
     }
 

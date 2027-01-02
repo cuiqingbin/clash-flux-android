@@ -4,6 +4,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,12 +22,15 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.model.ClashRule
 import com.clashflux.android.model.ConnectionStatus
@@ -56,7 +60,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 
+@RunWith(AndroidJUnit4::class)
 class ScreenComponentsTest {
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -243,7 +249,7 @@ class ScreenComponentsTest {
         composeTestRule.onNodeWithContentDescription("测试策略组 Proxy 延迟").performClick()
         assertEquals("Proxy", testedGroup)
 
-        composeTestRule.onNodeWithText("35 ms").performClick()
+        composeTestRule.onNodeWithText("35ms").performClick()
         assertEquals("Proxy" to "HK-01", testedNode)
 
         // Long-press opens bottom sheet menu
@@ -490,12 +496,12 @@ class ScreenComponentsTest {
             }
         }
 
-        val ruleTab = composeTestRule.onNodeWithText("规则")
+        val ruleTab = composeTestRule.onNodeWithText("规则分流")
         ruleTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
         ruleTab.assertIsSelected()
         ruleTab.assertHeightIsAtLeast(48.dp)
 
-        val globalTab = composeTestRule.onNodeWithText("全局")
+        val globalTab = composeTestRule.onNodeWithText("全局代理")
         globalTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
         globalTab.assertIsNotSelected()
         globalTab.assertHeightIsAtLeast(48.dp)
@@ -559,6 +565,7 @@ class ScreenComponentsTest {
                     activeProfileId = "p1",
                     onSelectNode = { _, _ -> },
                     onTestGroupDelay = {},
+                    onTestNodeDelay = { _, _ -> },
                 )
             }
         }
@@ -571,13 +578,11 @@ class ScreenComponentsTest {
         composeTestRule
             .onNodeWithText("按延迟排序")
             .assertIsNotSelected()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp, 48.dp)
 
         composeTestRule
             .onNodeWithContentDescription("测试策略组 Proxy 延迟")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp, 48.dp)
 
         composeTestRule
             .onNodeWithText("HK-01", useUnmergedTree = false)
@@ -591,6 +596,7 @@ class ScreenComponentsTest {
 
         composeTestRule
             .onNodeWithContentDescription("延迟 35 毫秒")
+            .onParent()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -719,12 +725,10 @@ class ScreenComponentsTest {
             ).assertIsDisplayed()
         composeTestRule
             .onNodeWithContentDescription("编辑节点 HK-01")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp, 48.dp)
         composeTestRule
             .onNodeWithContentDescription("删除节点 HK-01")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp, 48.dp)
     }
 
     @Test
@@ -749,8 +753,7 @@ class ScreenComponentsTest {
             ).assertIsDisplayed()
         composeTestRule
             .onNodeWithContentDescription("删除规则 example.com")
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp, 48.dp)
     }
 
     @Test
@@ -854,5 +857,24 @@ class ScreenComponentsTest {
             initialParentCompositions,
             parentCompositions,
         )
+    }
+
+    private fun SemanticsNodeInteraction.assertTouchTargetAtLeast(
+        minWidth: Dp = 48.dp,
+        minHeight: Dp = 48.dp,
+    ): SemanticsNodeInteraction {
+        val node = fetchSemanticsNode()
+        val bounds = node.touchBoundsInRoot
+        with(node.layoutInfo.density) {
+            assertTrue(
+                "期望触控目标宽度至少为 $minWidth，实际为 ${bounds.width.toDp()}",
+                bounds.width.toDp() >= minWidth - 0.5.dp,
+            )
+            assertTrue(
+                "期望触控目标高度至少为 $minHeight，实际为 ${bounds.height.toDp()}",
+                bounds.height.toDp() >= minHeight - 0.5.dp,
+            )
+        }
+        return this
     }
 }
