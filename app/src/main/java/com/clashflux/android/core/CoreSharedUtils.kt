@@ -3,6 +3,7 @@ package com.clashflux.android.core
 import com.clashflux.android.model.Profile
 import java.io.File
 import java.time.Instant
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -38,15 +39,18 @@ internal object TunNetworkConfig {
 }
 
 private val SHARED_CLOCK_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+private val ISO_LOCAL_DATE_TIME_CLOCK_REGEX =
+    Regex("""^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2}:\d{2})(?:$|[.\sZ+-])""")
+private val PLAIN_CLOCK_TIME_REGEX = Regex("""^\d{2}:\d{2}:\d{2}$""")
 private const val MAX_EPOCH_MILLIS: Long = 253_402_300_799_999L // 9999-12-31T23:59:59.999Z
 
 /**
- * Formats an ISO-8601 offset timestamp (and optionally Unix epoch seconds/millis when
- * [acceptNumericEpoch] is true) into `HH:mm:ss` in [zoneId].
+ * 将 ISO-8601 带时区偏移时间戳（在 [acceptNumericEpoch] 为 `true` 时同时支持 Unix 秒/毫秒时间戳）
+ * 格式化为 [zoneId] 下的 `HH:mm:ss` 字符串。
  *
- * Returns `null` for blank input (or out-of-range numeric values when [acceptNumericEpoch] is true).
- * When ISO parsing fails, falls back to extracting `HH:mm:ss` after `'T'`, or returns the trimmed
- * string (optionally truncated to [fallbackTruncateLength]).
+ * 空白输入或超出范围的数值时间戳返回 `null`。当 `OffsetDateTime.parse` 失败后，仅接受匹配
+ * `yyyy-MM-dd[T ]HH:mm:ss` 前缀或纯 `HH:mm:ss` 且通过 `LocalTime.parse` 校验的时间字符串；
+ * 其他无法解析的非空字符串在 [fallbackTruncateLength] 非空时返回截断后的文本，否则返回 `null`。
  */
 internal fun formatClockTime(
     raw: String?,
@@ -73,11 +77,16 @@ internal fun formatClockTime(
     runCatching {
         return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(SHARED_CLOCK_FORMATTER)
     }
-    val tIdx = clean.indexOf('T')
-    if (tIdx != -1 && clean.length >= tIdx + 9) {
-        return clean.substring(tIdx + 1, tIdx + 9)
+    val candidateClock =
+        ISO_LOCAL_DATE_TIME_CLOCK_REGEX.find(clean)?.groupValues?.get(1)
+            ?: clean.takeIf { PLAIN_CLOCK_TIME_REGEX.matches(it) }
+    if (candidateClock != null) {
+        val parsedTime = runCatching { LocalTime.parse(candidateClock, SHARED_CLOCK_FORMATTER) }.getOrNull()
+        if (parsedTime != null) {
+            return parsedTime.format(SHARED_CLOCK_FORMATTER)
+        }
     }
-    return if (fallbackTruncateLength != null) clean.take(fallbackTruncateLength) else clean
+    return fallbackTruncateLength?.let { clean.take(it) }
 }
 
 /**

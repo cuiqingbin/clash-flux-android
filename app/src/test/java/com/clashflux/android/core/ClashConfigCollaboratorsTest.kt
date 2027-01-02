@@ -219,4 +219,143 @@ class ClashConfigCollaboratorsTest {
             )
         assertEquals(emptyList<ClashRule>(), ClashRulesEditor.parseRulesFromSectionLines(malformedLines, generateIds = false))
     }
+
+    @Test
+    fun clashProxyGroupEditor_preservesLeadingAndMiddleBuiltInPoliciesWhenAddingProxies() {
+        val yaml =
+            """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 198.51.100.1
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+              - name: NodeMid
+                type: ss
+                server: 198.51.100.9
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+            proxy-groups:
+              - name: DirectFirst
+                type: select
+                proxies:
+                  - DIRECT
+                  - NodeA
+                  - REJECT
+              - name: MiddleBuiltIn
+                type: select
+                proxies:
+                  - NodeA
+                  - REJECT
+                  - NodeMid
+                  - DIRECT
+              - name: ReplaceAllWithLeadingDirect
+                type: select
+                proxies:
+                  - DIRECT
+                  - NodeA
+              - name: ReplaceAllWithTrailingDirect
+                type: select
+                proxies:
+                  - NodeA
+                  - DIRECT
+            """.trimIndent()
+
+        // 新增 NodeB 时，首部/中间内置策略保持原位，仅插在尾部连续内置策略之前
+        val addedYaml =
+            ClashProxyGroupEditor.saveProxies(
+                yaml,
+                listOf(
+                    mapOf("name" to "NodeA", "type" to "ss", "server" to "198.51.100.1", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                    mapOf("name" to "NodeMid", "type" to "ss", "server" to "198.51.100.9", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                    mapOf("name" to "NodeB", "type" to "ss", "server" to "198.51.100.2", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                ),
+            )
+        val addedGroups = YamlProxyGroupParser.parse(addedYaml).groups.associateBy { it.name }
+        assertEquals(listOf("DIRECT", "NodeA", "NodeB", "REJECT"), addedGroups["DirectFirst"]!!.all.map { it.name })
+        assertEquals(listOf("NodeA", "REJECT", "NodeMid", "NodeB", "DIRECT"), addedGroups["MiddleBuiltIn"]!!.all.map { it.name })
+
+        // 删除全部原有节点并新增 1 个新节点（2 -> 1 避免按位重命名），验证首项内置策略仍在首位、尾项仍在尾部
+        val replacedAllYaml =
+            ClashProxyGroupEditor.saveProxies(
+                yaml,
+                listOf(
+                    mapOf("name" to "NewB", "type" to "ss", "server" to "198.51.100.3", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                ),
+            )
+        val replacedGroups = YamlProxyGroupParser.parse(replacedAllYaml).groups.associateBy { it.name }
+        assertEquals(
+            listOf("DIRECT", "NewB"),
+            replacedGroups["ReplaceAllWithLeadingDirect"]!!.all.map { it.name },
+        )
+        assertEquals(
+            listOf("NewB", "DIRECT"),
+            replacedGroups["ReplaceAllWithTrailingDirect"]!!.all.map { it.name },
+        )
+    }
+
+    @Test
+    fun clashProxyGroupEditor_doesNotMisclassifyDeleteAndAddAsPositionalRenameAndKeepsInPlaceRename() {
+        val yaml =
+            """
+            proxies:
+              - name: NodeA
+                type: ss
+                server: 198.51.100.1
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+              - name: NodeB
+                type: ss
+                server: 198.51.100.2
+                port: 443
+                cipher: aes-128-gcm
+                password: pwd
+            proxy-groups:
+              - name: OnlyA
+                type: select
+                proxies:
+                  - NodeA
+                  - DIRECT
+              - name: AllNodes
+                type: select
+                proxies:
+                  - NodeA
+                  - NodeB
+                  - DIRECT
+            """.trimIndent()
+
+        // 同次编辑删除 NodeA 并在末尾新增 NodeC（总长度保持 2）：不应将 NodeA 误重命名为 NodeB
+        val deleteAndAddYaml =
+            ClashProxyGroupEditor.saveProxies(
+                yaml,
+                listOf(
+                    mapOf("name" to "NodeB", "type" to "ss", "server" to "198.51.100.2", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                    mapOf("name" to "NodeC", "type" to "ss", "server" to "198.51.100.3", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                ),
+            )
+        val deleteAndAddGroups = YamlProxyGroupParser.parse(deleteAndAddYaml).groups.associateBy { it.name }
+        assertEquals(listOf("NodeC", "DIRECT"), deleteAndAddGroups["OnlyA"]!!.all.map { it.name })
+        assertEquals(listOf("NodeB", "NodeC", "DIRECT"), deleteAndAddGroups["AllNodes"]!!.all.map { it.name })
+
+        // 原地重命名单个节点（NodeA -> NodeA-Renamed）仍正常同步引用
+        val renamedYaml =
+            ClashProxyGroupEditor.saveProxies(
+                yaml,
+                listOf(
+                    mapOf("name" to "NodeA-Renamed", "type" to "ss", "server" to "198.51.100.1", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                    mapOf("name" to "NodeB", "type" to "ss", "server" to "198.51.100.2", "port" to 443, "cipher" to "aes-128-gcm", "password" to "pwd"),
+                ),
+            )
+        val renamedGroups = YamlProxyGroupParser.parse(renamedYaml).groups.associateBy { it.name }
+        assertEquals(listOf("NodeA-Renamed", "DIRECT"), renamedGroups["OnlyA"]!!.all.map { it.name })
+        assertEquals(listOf("NodeA-Renamed", "NodeB", "DIRECT"), renamedGroups["AllNodes"]!!.all.map { it.name })
+    }
+
+    @Test
+    fun clashRulesEditor_rendersEmptyRulesAsExplicitEmptyYamlList() {
+        assertEquals("rules: []", ClashRulesEditor.renderRulesSection(emptyList()))
+    }
 }

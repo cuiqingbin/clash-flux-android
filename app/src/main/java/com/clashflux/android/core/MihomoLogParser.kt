@@ -17,8 +17,8 @@ internal object MihomoLogParser {
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val PLAIN_LOG_REGEX =
         Regex(
-            """^\[?(debug|info|warn|warning|error|err|fatal)\]?\s*[:\-]?\s*(.+)$""",
-            RegexOption.IGNORE_CASE,
+            """^(?:\[(debug|info|warn|warning|error|err|fatal)\](?:\s*[:\-]\s*|\s+)|(debug|info|warn|warning|error|err|fatal)\s*[:\-]\s*)(.+)$""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -52,9 +52,13 @@ internal object MihomoLogParser {
             }
         }
 
-        val bracketMatch = PLAIN_LOG_REGEX.find(trimmed)
-        val level = if (bracketMatch != null) normalizeLogLevel(bracketMatch.groupValues[1]) else "INFO"
-        val payload = if (bracketMatch != null) bracketMatch.groupValues[2].trim() else trimmed
+        val plainMatch = PLAIN_LOG_REGEX.find(trimmed)
+        val rawLevel =
+            plainMatch?.let { match ->
+                match.groupValues[1].ifEmpty { match.groupValues[2] }
+            }
+        val level = if (rawLevel != null) normalizeLogLevel(rawLevel) else "INFO"
+        val payload = if (plainMatch != null) plainMatch.groupValues[3].trim() else trimmed
         if (payload.isEmpty() || payload.contains("Skip once health check")) return null
         return LogEntry(type = level, payload = payload, timeText = currentClockTime())
     }

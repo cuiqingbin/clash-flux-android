@@ -548,4 +548,82 @@ class ClashConfigEditorTest {
         assertEquals(listOf("src"), srcAndNoResolve.extraFlags)
         assertTrue(srcAndNoResolve.noResolve)
     }
+
+    @Test
+    fun `saveRules clears rules to empty list on both block and flow root documents`() {
+        val blockYaml =
+            """
+            mode: rule
+            proxies: []
+            rules:
+              - DOMAIN-SUFFIX,example.com,DIRECT
+              - MATCH,DIRECT
+            """.trimIndent()
+
+        val clearedBlock = ClashConfigEditor.saveRules(blockYaml, emptyList())
+        assertTrue(clearedBlock.contains("rules: []"))
+        assertEquals(emptyList<ClashRule>(), ClashConfigEditor.parseRules(clearedBlock))
+        assertNull(ClashConfigEditor.validateYamlSyntax(clearedBlock))
+
+        val flowYaml = "{mode: rule, proxies: [], rules: ['DOMAIN-SUFFIX,example.com,DIRECT', 'MATCH,DIRECT']}"
+        val clearedFlow = ClashConfigEditor.saveRules(flowYaml, emptyList())
+        assertEquals(emptyList<ClashRule>(), ClashConfigEditor.parseRules(clearedFlow))
+        assertNull(ClashConfigEditor.validateYamlSyntax(clearedFlow))
+    }
+
+    @Test
+    fun `ClashRule fast paths preserve semantics for standard rules control chars quotes and extraFlags`() {
+        // 3 段普通规则快速路径
+        val standard = ClashRule.fromLine("  - DOMAIN-SUFFIX,example.com,DIRECT", generateId = false)
+        assertNotNull(standard)
+        assertEquals("DOMAIN-SUFFIX", standard!!.type)
+        assertEquals("example.com", standard.payload)
+        assertEquals("DIRECT", standard.policy)
+        assertFalse(standard.noResolve)
+        assertEquals(emptyList<String>(), standard.extraFlags)
+        assertEquals("  - 'DOMAIN-SUFFIX,example.com,DIRECT'", standard.toRuleLine())
+
+        // 含控制字符输入与单引号转义往返
+        val withControlAndQuote =
+            ClashRule.fromLine("  - 'DOMAIN-SUFFIX,example.com,Node''s\u0007' # custom", generateId = false)
+        assertNotNull(withControlAndQuote)
+        assertEquals("example.com", withControlAndQuote!!.payload)
+        assertEquals("Node's", withControlAndQuote.policy)
+        assertTrue(withControlAndQuote.isCustom)
+        assertEquals("  - 'DOMAIN-SUFFIX,example.com,Node''s' # custom", withControlAndQuote.toRuleLine())
+
+        // 尾部多余逗号、空白项、重复大小写扩展标志与 no-resolve 组合
+        val complexFlags =
+            ClashRule.fromLine(
+                "  - IP-CIDR,10.0.0.0/8,DIRECT, ,Src,NO-RESOLVE,src,CustomFlag,customflag,no-resolve,",
+                generateId = false,
+            )
+        assertNotNull(complexFlags)
+        assertEquals(listOf("Src", "CustomFlag"), complexFlags!!.extraFlags)
+        assertTrue(complexFlags.noResolve)
+        assertEquals("  - 'IP-CIDR,10.0.0.0/8,DIRECT,Src,CustomFlag,no-resolve'", complexFlags.toRuleLine())
+
+        // toRuleLine 直接构造带空白/重复大小写/no-resolve 的 extraFlags 保持去重与顺序
+        val manualFlags =
+            ClashRule(
+                id = "",
+                type = "IP-CIDR",
+                payload = "172.16.0.0/12",
+                policy = "PROXY",
+                noResolve = true,
+                extraFlags = listOf("  ", "src", "no-resolve", "SRC", "ExtraOne", "extraone"),
+            )
+        assertEquals("  - 'IP-CIDR,172.16.0.0/12,PROXY,src,ExtraOne,no-resolve'", manualFlags.toRuleLine())
+
+        // 仅含 no-resolve 且 extraFlags 为空的快速路径
+        val noResolveOnly =
+            ClashRule(
+                id = "",
+                type = "GEOIP",
+                payload = "lan",
+                policy = "DIRECT",
+                noResolve = true,
+            )
+        assertEquals("  - 'GEOIP,lan,DIRECT,no-resolve'", noResolveOnly.toRuleLine())
+    }
 }

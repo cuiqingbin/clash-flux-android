@@ -199,8 +199,31 @@ class MihomoCoreManagerParserTest {
                 MihomoCoreManager.InstalledAppEntry(uid = 10301, packageName = "com.weird:pkg,name"),
             )
 
+        assertEquals("1000:android.uid.system,10199:org.mozilla.firefox,10248:com.android.vending,10301:com.weirdpkgname", MihomoCoreManager.formatInstalledAppsUidList(entries))
+    }
+
+    @Test
+    fun formatInstalledAppsUidList_preservesMultiUserWorkProfileAndSharedUserIdUids() {
+        val entries =
+            listOf(
+                // 同一包名在主用户与工作资料（不同 UID）均应保留
+                MihomoCoreManager.InstalledAppEntry(uid = 10100, packageName = "com.example.chat"),
+                MihomoCoreManager.InstalledAppEntry(uid = 1010100, packageName = "com.example.chat"),
+                // 同一 sharedUserId 在不同用户下对应不同 UID 时均应保留
+                MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "android", sharedUserId = "android.uid.system"),
+                MihomoCoreManager.InstalledAppEntry(uid = 1000, packageName = "com.android.settings", sharedUserId = "android.uid.system"),
+                MihomoCoreManager.InstalledAppEntry(uid = 1001000, packageName = "android", sharedUserId = "android.uid.system"),
+                MihomoCoreManager.InstalledAppEntry(uid = 1001000, packageName = "com.android.settings", sharedUserId = "android.uid.system"),
+                // 同一 UID 下重复的相同包名去重后仍保留包名而非 sharedUserId
+                MihomoCoreManager.InstalledAppEntry(uid = 10200, packageName = "org.mozilla.firefox", sharedUserId = "org.mozilla.firefox.sharedID"),
+                MihomoCoreManager.InstalledAppEntry(uid = 10200, packageName = "org.mozilla.firefox", sharedUserId = "org.mozilla.firefox.sharedID"),
+                // 同一 UID 下多包名且 sharedUserId 均为空时回退首个包名
+                MihomoCoreManager.InstalledAppEntry(uid = 10300, packageName = "com.dual.first", sharedUserId = null),
+                MihomoCoreManager.InstalledAppEntry(uid = 10300, packageName = "com.dual.second", sharedUserId = null),
+            )
+
         assertEquals(
-            "1000:android.uid.system,10199:org.mozilla.firefox,10248:com.android.vending,10301:com.weirdpkgname",
+            "1000:android.uid.system,10100:com.example.chat,10200:org.mozilla.firefox,10300:com.dual.first,1001000:android.uid.system,1010100:com.example.chat",
             MihomoCoreManager.formatInstalledAppsUidList(entries),
         )
     }
@@ -280,7 +303,7 @@ class MihomoCoreManagerParserTest {
         assertNull("超过 9999-12-31T23:59:59.999Z 上界应返回 null", formatClockTime("253402300800000", utc, acceptNumericEpoch = true))
         assertNull("纳秒级时间戳应返回 null 而非抛异常", formatClockTime("1797203658657000000", utc, acceptNumericEpoch = true))
         assertNull("Long.MAX_VALUE 应返回 null 而非抛异常", formatClockTime(Long.MAX_VALUE.toString(), utc, acceptNumericEpoch = true))
-        assertEquals("1704067200", formatClockTime("1704067200", utc, acceptNumericEpoch = false))
+        assertNull(formatClockTime("1704067200", utc, acceptNumericEpoch = false))
         assertEquals("08:09:10", formatClockTime("08:09:10", utc, acceptNumericEpoch = false))
         assertEquals("abcdef", formatClockTime("abcdefghij", utc, acceptNumericEpoch = false, fallbackTruncateLength = 6))
         assertNull(formatClockTime("   ", utc))
@@ -293,6 +316,73 @@ class MihomoCoreManagerParserTest {
         assertEquals("ERROR", hugeEpochLog!!.type)
         assertEquals("overflow ts", hugeEpochLog.payload)
         assertTrue(clockPattern.matches(hugeEpochLog.timeText))
+    }
+
+    @Test
+    fun parseLogMessage_preservesEnglishPrefixUnpairedBracketsAndMultilinePayloads() {
+        val infoWordEntry = MihomoCoreManager.parseLogMessage("Information: connected")
+        assertNotNull(infoWordEntry)
+        assertEquals("INFO", infoWordEntry!!.type)
+        assertEquals("Information: connected", infoWordEntry.payload)
+
+        val errorsWordEntry = MihomoCoreManager.parseLogMessage("Errors detected in config")
+        assertNotNull(errorsWordEntry)
+        assertEquals("INFO", errorsWordEntry!!.type)
+        assertEquals("Errors detected in config", errorsWordEntry.payload)
+
+        val unpairedLeft = MihomoCoreManager.parseLogMessage("[error incomplete bracket")
+        assertNotNull(unpairedLeft)
+        assertEquals("INFO", unpairedLeft!!.type)
+        assertEquals("[error incomplete bracket", unpairedLeft.payload)
+
+        val unpairedRight = MihomoCoreManager.parseLogMessage("error] unmatched bracket")
+        assertNotNull(unpairedRight)
+        assertEquals("INFO", unpairedRight!!.type)
+        assertEquals("error] unmatched bracket", unpairedRight.payload)
+
+        val multilineBracket =
+            MihomoCoreManager.parseLogMessage("[error] panic: runtime error\ngoroutine 1 [running]:\nmain.go:42")
+        assertNotNull(multilineBracket)
+        assertEquals("ERROR", multilineBracket!!.type)
+        assertEquals("panic: runtime error\ngoroutine 1 [running]:\nmain.go:42", multilineBracket.payload)
+
+        val multilinePlain = MihomoCoreManager.parseLogMessage("WARN: first line\nsecond line")
+        assertNotNull(multilinePlain)
+        assertEquals("WARN", multilinePlain!!.type)
+        assertEquals("first line\nsecond line", multilinePlain.payload)
+    }
+
+    @Test
+    fun formatClockTimeAndFormatLogTime_rejectInvalidTTextAndOutOfRangeClockValues() {
+        val utc = java.time.ZoneId.of("UTC")
+        val clockPattern = Regex("""^\d{2}:\d{2}:\d{2}$""")
+
+        // 不带时区偏移的合法 ISO 日期时间与空格分隔格式仍正常提取 HH:mm:ss
+        assertEquals("10:15:30", formatClockTime("2026-12-14T10:15:30", utc))
+        assertEquals("10:15:30", formatClockTime("2026-12-14 10:15:30.456", utc))
+
+        // 含 'T' 的非法文本与越界时钟在未指定截断长度时返回 null，触发 formatLogTime 回退
+        assertNull(formatClockTime("Timeout occurred", utc))
+        assertNull(formatClockTime("UTC 12:34:56", utc))
+        assertNull(formatClockTime("99:99:99", utc))
+        assertNull(formatClockTime("2026-12-14T25:61:00", utc))
+
+        // 指定 fallbackTruncateLength 时按长度截断回退
+        assertEquals("Timeout", formatClockTime("Timeout occurred", utc, fallbackTruncateLength = 7))
+        assertEquals("99:99", formatClockTime("99:99:99", utc, fallbackTruncateLength = 5))
+
+        assertEquals("00:00:00", MihomoCoreManager.formatLogTime("Timeout occurred", "00:00:00", utc))
+        assertEquals("00:00:00", MihomoCoreManager.formatLogTime("UTC 12:34:56", "00:00:00", utc))
+        assertEquals("00:00:00", MihomoCoreManager.formatLogTime("99:99:99", "00:00:00", utc))
+
+        val invalidTimeJson =
+            MihomoCoreManager.parseLogMessage(
+                """{"level":"warn","payload":"bad time","time":"Timeout occurred"}""",
+            )
+        assertNotNull(invalidTimeJson)
+        assertEquals("WARN", invalidTimeJson!!.type)
+        assertEquals("bad time", invalidTimeJson.payload)
+        assertTrue(clockPattern.matches(invalidTimeJson.timeText))
     }
 
     @Test
