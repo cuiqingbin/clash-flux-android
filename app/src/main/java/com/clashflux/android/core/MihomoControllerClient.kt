@@ -125,6 +125,34 @@ object MihomoControllerClient {
     private const val CONTROL_MAX_REQUESTS_PER_HOST = 16
     private const val PROBE_MAX_REQUESTS = 24
     private const val PROBE_MAX_REQUESTS_PER_HOST = 12
+    private const val START_TIME_CACHE_MAX_ZONES = 4
+    private const val START_TIME_CACHE_MAX_ENTRIES_PER_ZONE = 1024
+
+    private val startTimeCacheLock = Any()
+    private val startTimeCacheByZone =
+        object : LinkedHashMap<ZoneId, LinkedHashMap<String, String>>(
+            START_TIME_CACHE_MAX_ZONES + 1,
+            0.75f,
+            true,
+        ) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<ZoneId, LinkedHashMap<String, String>>?,
+            ): Boolean = size > START_TIME_CACHE_MAX_ZONES
+        }
+
+    internal val startTimeParseCount = AtomicInteger(0)
+
+    internal fun clearStartTimeCacheForTesting() {
+        synchronized(startTimeCacheLock) {
+            startTimeCacheByZone.clear()
+        }
+        startTimeParseCount.set(0)
+    }
+
+    private fun createStartTimeZoneBucket(): LinkedHashMap<String, String> =
+        object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > START_TIME_CACHE_MAX_ENTRIES_PER_ZONE
+        }
 
     private fun createLocalDispatcher(
         namePrefix: String,
@@ -220,6 +248,11 @@ object MihomoControllerClient {
             put("socks-port", settings.socksPort)
             put("redir-port", 0)
             put("tproxy-port", 0)
+            put("ss-config", "")
+            put("vmess-config", "")
+            putJsonObject("tuic-server") {
+                put("enable", false)
+            }
             put("geo-auto-update", false)
             put("find-process-mode", "strict")
             putJsonObject("dns") {
@@ -665,13 +698,25 @@ object MihomoControllerClient {
     internal fun formatStartTime(
         raw: String,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): String =
-        formatClockTime(
-            raw = raw,
-            zoneId = zoneId,
-            acceptNumericEpoch = false,
-            fallbackTruncateLength = 19,
-        ).orEmpty()
+    ): String {
+        if (raw.isBlank()) return ""
+        synchronized(startTimeCacheLock) {
+            startTimeCacheByZone[zoneId]?.get(raw)?.let { return it }
+        }
+        startTimeParseCount.incrementAndGet()
+        val formatted =
+            formatClockTime(
+                raw = raw,
+                zoneId = zoneId,
+                acceptNumericEpoch = false,
+                fallbackTruncateLength = 19,
+            ).orEmpty()
+        synchronized(startTimeCacheLock) {
+            val bucket = startTimeCacheByZone.getOrPut(zoneId) { createStartTimeZoneBucket() }
+            bucket[raw] = formatted
+        }
+        return formatted
+    }
 
     internal fun encodePathSegment(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 }

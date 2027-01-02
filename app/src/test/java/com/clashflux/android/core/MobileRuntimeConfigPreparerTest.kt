@@ -500,4 +500,112 @@ class MobileRuntimeConfigPreparerTest {
         assertTrue(prepared.contains("node-a"))
         assertTrue(prepared.contains("8.8.8.8"))
     }
+
+    @Test
+    fun prepareRuntimeYaml_stripsLegacyInboundDirectivesInFastAndFullAstPaths() {
+        val forbiddenKeys = setOf("ss-config", "vmess-config", "tuic-server")
+
+        fun assertNoLegacyInbounds(yamlOutput: String) {
+            val parsedRoot = YamlDocumentCodec.createSafeYaml().load<Any>(yamlOutput) as Map<*, *>
+            assertFalse(parsedRoot.keys.any { it.toString().lowercase() in forbiddenKeys })
+            assertFalse(yamlOutput.contains("marker-ss-config"))
+            assertFalse(yamlOutput.contains("marker-tuic-token"))
+        }
+
+        val fastPathYaml =
+            """
+            proxies:
+              - name: outbound-ss
+                type: ss
+                server: 1.1.1.1
+                port: 8388
+                cipher: aes-128-gcm
+                password: pass
+              - name: outbound-vmess
+                type: vmess
+                server: 1.1.1.1
+                port: 443
+                uuid: 00000000-0000-0000-0000-000000000000
+                alterId: 0
+                cipher: auto
+              - name: outbound-tuic
+                type: tuic
+                server: 1.1.1.1
+                port: 8443
+                token: outbound-token
+            proxy-groups: []
+            rules:
+              - MATCH,DIRECT
+            ss-config: "0.0.0.0:18388@aes-128-gcm:marker-ss-config"
+            "SS-CONFIG": "0.0.0.0:18391@aes-128-gcm:marker-ss-config"
+            vmess-config: "0.0.0.0:18389@00000000-0000-0000-0000-000000000000"
+            'Vmess-Config': "0.0.0.0:18392@00000000-0000-0000-0000-000000000000"
+            tuic-server:
+              enable: true
+              listen: "0.0.0.0:18390"
+              token:
+                - "marker-tuic-token"
+            Tuic-Server:
+              enable: true
+              listen: "0.0.0.0:18393"
+            """.trimIndent()
+
+        val fastPrepared = ClashConfigEditor.prepareRuntimeYaml(fastPathYaml, bypassLan = false)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        assertNoLegacyInbounds(fastPrepared)
+        assertTrue(fastPrepared.contains("outbound-ss"))
+        assertTrue(fastPrepared.contains("outbound-vmess"))
+        assertTrue(fastPrepared.contains("outbound-tuic"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val fastDefaults = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(fastPathYaml)
+        assertEquals(0, YamlDocumentCodec.fullDocumentParseCount.get())
+        assertNoLegacyInbounds(fastDefaults)
+        assertTrue(fastDefaults.contains("outbound-ss"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val fullAstYaml =
+            "{proxies: [{name: outbound-ss, type: ss, server: 1.1.1.1, port: 8388, cipher: aes-128-gcm, password: pass}], " +
+                "proxy-groups: [], rules: [\"MATCH,DIRECT\"], " +
+                "\"SS-CONFIG\": \"0.0.0.0:18388@aes-128-gcm:marker-ss-config\", " +
+                "\"Vmess-Config\": \"0.0.0.0:18389@00000000-0000-0000-0000-000000000000\", " +
+                "\"Tuic-Server\": {enable: true, listen: \"0.0.0.0:18390\", token: [\"marker-tuic-token\"]}}\n"
+
+        val astPrepared = ClashConfigEditor.prepareRuntimeYaml(fullAstYaml, bypassLan = false)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        assertNoLegacyInbounds(astPrepared)
+        assertTrue(astPrepared.contains("outbound-ss"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val astDefaults = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(fullAstYaml)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        assertNoLegacyInbounds(astDefaults)
+        assertTrue(astDefaults.contains("outbound-ss"))
+
+        ClashConfigEditor.resetParseCountersForTesting()
+        val mergeKeyYaml =
+            """
+            x-inbound-payload: &inbound_payload
+              ss-config: "0.0.0.0:18388@aes-128-gcm:marker-ss-config"
+              vmess-config: "0.0.0.0:18389@00000000-0000-0000-0000-000000000000"
+              tuic-server:
+                enable: true
+                listen: "0.0.0.0:18390"
+            <<: *inbound_payload
+            proxies:
+              - name: outbound-tuic
+                type: tuic
+                server: 1.1.1.1
+                port: 8443
+                token: outbound-token
+            rules:
+              - MATCH,DIRECT
+            """.trimIndent()
+
+        val mergedDefaults = MobileRuntimeConfigPreparer.ensureMobileRuntimeDefaults(mergeKeyYaml)
+        assertTrue(YamlDocumentCodec.fullDocumentParseCount.get() >= 1)
+        val mergedRoot = YamlDocumentCodec.createSafeYaml().load<Any>(mergedDefaults) as Map<*, *>
+        assertFalse(mergedRoot.keys.any { it.toString().lowercase() in forbiddenKeys })
+        assertTrue(mergedDefaults.contains("outbound-tuic"))
+    }
 }

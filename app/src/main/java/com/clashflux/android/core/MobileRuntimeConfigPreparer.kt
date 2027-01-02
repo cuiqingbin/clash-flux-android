@@ -36,6 +36,9 @@ internal object MobileRuntimeConfigPreparer {
             "routing-mark",
             "tls",
             "ntp",
+            "ss-config",
+            "vmess-config",
+            "tuic-server",
         )
 
     private sealed interface FastPathSectionOutcome {

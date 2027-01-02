@@ -19,13 +19,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MihomoControllerClientTest {
+    @Before
+    fun setUp() {
+        MihomoControllerClient.clearStartTimeCacheForTesting()
+    }
+
     @Test
     fun `buildOverrideJson includes controller secret and settings`() {
         val jsonStr =
@@ -817,4 +824,130 @@ class MihomoControllerClientTest {
             }
             assertTrue("Expected OkHttp Call to be cancelled", callCanceled.get())
         }
+
+    @Test
+    fun `formatStartTime caches immutable connection start timestamps across 1 Hz polls and isolates zones`() {
+        val utc = ZoneId.of("UTC")
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val payload =
+            """
+            {
+              "connections": [
+                {
+                  "id": "conn-a",
+                  "metadata": { "host": "a.example.com" },
+                  "start": "2026-11-13T10:15:30.123456Z"
+                },
+                {
+                  "id": "conn-b",
+                  "metadata": { "host": "b.example.com" },
+                  "start": "2026-11-13T11:22:33.654321Z"
+                },
+                {
+                  "id": "conn-blank",
+                  "metadata": { "host": "c.example.com" },
+                  "start": "   "
+                }
+              ]
+            }
+            """.trimIndent()
+
+        // 连续多轮轮询同一批活跃连接，仅首次触发解析，空白时间戳走快速路径不计入解析次数
+        repeat(5) {
+            val items = MihomoControllerClient.parseConnectionsJson(payload, utc)
+            assertEquals(listOf("10:15:30", "11:22:33", ""), items.map { it.start })
+        }
+        assertEquals(2, MihomoControllerClient.startTimeParseCount.get())
+
+        // 切换时区后应返回目标时区结果且不污染 UTC 缓存
+        val shanghaiItems = MihomoControllerClient.parseConnectionsJson(payload, shanghai)
+        assertEquals(listOf("18:15:30", "19:22:33", ""), shanghaiItems.map { it.start })
+        assertEquals(4, MihomoControllerClient.startTimeParseCount.get())
+
+        val utcItemsAgain = MihomoControllerClient.parseConnectionsJson(payload, utc)
+        assertEquals(listOf("10:15:30", "11:22:33", ""), utcItemsAgain.map { it.start })
+        assertEquals(4, MihomoControllerClient.startTimeParseCount.get())
+    }
+
+    @Test
+    fun `formatStartTime caches non RFC3339 fallback strings and evicts LRU entries cleanly`() {
+        val utc = ZoneId.of("UTC")
+        val fallbackRaw = "invalid-time-string-longer-than-19"
+        val plainClock = "09:08:07"
+
+        repeat(4) {
+            assertEquals("invalid-time-string", MihomoControllerClient.formatStartTime(fallbackRaw, utc))
+            assertEquals("09:08:07", MihomoControllerClient.formatStartTime(plainClock, utc))
+        }
+        assertEquals(2, MihomoControllerClient.startTimeParseCount.get())
+
+        // 写入超过单桶上限（1024）的唯一时间戳，触发 LRU 淘汰后仍能输出正确结果
+        MihomoControllerClient.clearStartTimeCacheForTesting()
+        val totalUnique = 1100
+        for (i in 0 until totalUnique) {
+            val hour = (i / 3600) % 24
+            val minute = (i / 60) % 60
+            val second = i % 60
+            val raw = "2026-11-13T%02d:%02d:%02d.000Z".format(hour, minute, second)
+            val expected = "%02d:%02d:%02d".format(hour, minute, second)
+            assertEquals(expected, MihomoControllerClient.formatStartTime(raw, utc))
+        }
+        assertEquals(totalUnique, MihomoControllerClient.startTimeParseCount.get())
+
+        // 最近访问的条目仍在缓存中（不会增加解析次数）
+        val newestRaw = "2026-11-13T00:18:19.000Z"
+        assertEquals("00:18:19", MihomoControllerClient.formatStartTime(newestRaw, utc))
+        assertEquals(totalUnique, MihomoControllerClient.startTimeParseCount.get())
+
+        // 最早写入的条目已被 LRU 淘汰，重新查询后会重新解析并返回正确结果
+        val oldestRaw = "2026-11-13T00:00:00.000Z"
+        assertEquals("00:00:00", MihomoControllerClient.formatStartTime(oldestRaw, utc))
+        assertEquals(totalUnique + 1, MihomoControllerClient.startTimeParseCount.get())
+
+        // 超过最大时区桶数（4）后淘汰最久未使用的时区桶，切回时仍返回正确结果
+        MihomoControllerClient.clearStartTimeCacheForTesting()
+        val sampleRaw = "2026-11-13T10:15:30Z"
+        val zones =
+            listOf(
+                ZoneId.of("UTC"),
+                ZoneId.of("Asia/Shanghai"),
+                ZoneId.of("Asia/Tokyo"),
+                ZoneId.of("Europe/London"),
+                ZoneId.of("America/New_York"),
+            )
+        zones.forEach { zone -> MihomoControllerClient.formatStartTime(sampleRaw, zone) }
+        assertEquals(5, MihomoControllerClient.startTimeParseCount.get())
+        assertEquals("10:15:30", MihomoControllerClient.formatStartTime(sampleRaw, ZoneId.of("UTC")))
+        assertEquals(6, MihomoControllerClient.startTimeParseCount.get())
+    }
+
+    @Test
+    fun `parseConnectionsJson 300 active connections over 60 one Hz polls parses each start timestamp once`() {
+        val utc = ZoneId.of("UTC")
+        val connectionCount = 300
+        val pollRounds = 60
+        val connectionsJson =
+            buildString {
+                append("""{"connections":[""")
+                for (i in 0 until connectionCount) {
+                    if (i > 0) append(',')
+                    val minute = (i / 60) % 60
+                    val second = i % 60
+                    val rawStart = "2026-11-13T08:%02d:%02d.%06dZ".format(minute, second, i)
+                    append("""{"id":"conn-$i","metadata":{"host":"host-$i.example.com"},"start":"$rawStart"}""")
+                }
+                append("]}")
+            }
+
+        var lastItems = emptyList<com.clashflux.android.model.ConnectionItem>()
+        repeat(pollRounds) {
+            lastItems = MihomoControllerClient.parseConnectionsJson(connectionsJson, utc)
+        }
+
+        assertEquals(connectionCount, lastItems.size)
+        assertEquals("08:00:00", lastItems.first().start)
+        assertEquals("08:04:59", lastItems.last().start)
+        // 300 条活跃连接连续 60 次 1 Hz 轮询，解析次数由 18000 次降至 300 次
+        assertEquals(connectionCount, MihomoControllerClient.startTimeParseCount.get())
+    }
 }
