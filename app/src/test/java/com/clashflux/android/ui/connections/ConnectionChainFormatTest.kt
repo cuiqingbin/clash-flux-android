@@ -80,6 +80,51 @@ class ConnectionChainFormatTest {
             )
         assertEquals(listOf(10099), extractMissingUids(connections, cachedUids = setOf(10042)))
         assertEquals(listOf(10042, 10099), extractMissingUids(connections, cachedUids = emptySet()))
+        assertEquals(emptyList<Int>(), extractMissingUids(connections, cachedUids = setOf(10042, 10099)))
+        assertEquals(emptyList<Int>(), extractMissingUids(emptyList(), cachedUids = emptySet()))
+    }
+
+    @Test
+    fun computeConnectionsDisplayState_matchesSingleSegmentAndCrossSegmentWhitespaceChainQueries() {
+        val connections =
+            listOf(
+                ConnectionItem(
+                    id = "c1",
+                    metadata = ConnectionMetadata(host = "example.com"),
+                    chains = listOf("HK-01", "🚀 节点选择", "GLOBAL"),
+                    rule = "MATCH",
+                ),
+                ConnectionItem(
+                    id = "c2",
+                    metadata = ConnectionMetadata(host = "direct.example.com"),
+                    chains = listOf("DIRECT"),
+                    rule = "DIRECT",
+                ),
+            )
+
+        // 单段链路大小写不敏感匹配
+        assertEquals(
+            listOf("c1"),
+            computeConnectionsDisplayState(connections, emptyMap(), "hk-01").items.map { it.first.id },
+        )
+        // 单段内含空格匹配
+        assertEquals(
+            listOf("c1"),
+            computeConnectionsDisplayState(connections, emptyMap(), "🚀 节点").items.map { it.first.id },
+        )
+        // 跨段含空格关键字匹配（等价于 joinToString(" ")）
+        assertEquals(
+            listOf("c1"),
+            computeConnectionsDisplayState(connections, emptyMap(), "hk-01 🚀 节点选择").items.map { it.first.id },
+        )
+        assertEquals(
+            listOf("c1"),
+            computeConnectionsDisplayState(connections, emptyMap(), "节点选择 global").items.map { it.first.id },
+        )
+        // 不存在的跨段含空格关键字不误匹配
+        assertTrue(
+            computeConnectionsDisplayState(connections, emptyMap(), "hk-01 direct").items.isEmpty(),
+        )
     }
 
     @Test

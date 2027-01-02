@@ -1,7 +1,12 @@
 package com.clashflux.android.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import java.util.concurrent.atomic.AtomicLong
 
+private val nextLogEntryId = AtomicLong(0L)
+
+@Immutable
 @Serializable
 data class ConnectionMetadata(
     val network: String = "tcp",
@@ -16,6 +21,7 @@ data class ConnectionMetadata(
     val uid: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class ConnectionItem(
     val id: String,
@@ -30,10 +36,7 @@ data class ConnectionItem(
 
 @Serializable
 data class LogEntry(
-    val id: String =
-        java.util.UUID
-            .randomUUID()
-            .toString(),
+    val id: String = nextLogEntryId.incrementAndGet().toString(),
     val type: String, // info, warning, error, debug
     val payload: String,
     val timeText: String = "",

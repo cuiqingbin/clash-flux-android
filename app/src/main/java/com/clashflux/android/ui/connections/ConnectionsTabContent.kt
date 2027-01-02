@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_UID_LABEL_CACHE = 256
 
+@Immutable
 internal data class ConnectionsDisplayState(
     val items: List<Pair<ConnectionItem, String>> = emptyList(),
     val totalDownload: Long = 0L,
@@ -59,13 +61,31 @@ internal data class ConnectionsDisplayState(
 internal fun extractMissingUids(
     connections: List<ConnectionItem>,
     cachedUids: Set<Int>,
-): List<Int> =
-    connections
-        .asSequence()
-        .map { it.metadata.uid }
-        .filter { it > 0 && it !in cachedUids }
-        .distinct()
-        .toList()
+): List<Int> {
+    var missing: MutableList<Int>? = null
+    var seen: MutableSet<Int>? = null
+    for (item in connections) {
+        val uid = item.metadata.uid
+        if (uid > 0 && uid !in cachedUids) {
+            val seenSet = seen ?: HashSet<Int>().also { seen = it }
+            if (seenSet.add(uid)) {
+                val list = missing ?: ArrayList<Int>().also { missing = it }
+                list.add(uid)
+            }
+        }
+    }
+    return missing ?: emptyList()
+}
+
+private fun matchesConnectionChains(
+    chains: List<String>,
+    query: String,
+    queryHasWhitespace: Boolean,
+): Boolean {
+    if (chains.isEmpty()) return false
+    if (chains.any { it.contains(query, ignoreCase = true) }) return true
+    return queryHasWhitespace && chains.size > 1 && chains.joinToString(" ").contains(query, ignoreCase = true)
+}
 
 internal fun computeConnectionsDisplayState(
     connections: List<ConnectionItem>,
@@ -73,6 +93,7 @@ internal fun computeConnectionsDisplayState(
     searchQuery: String,
 ): ConnectionsDisplayState {
     val query = searchQuery.trim()
+    val queryHasWhitespace = query.any { it.isWhitespace() }
     val filtered = ArrayList<Pair<ConnectionItem, String>>(connections.size)
     var totalDownload = 0L
     var totalUpload = 0L
@@ -83,12 +104,11 @@ internal fun computeConnectionsDisplayState(
                 true
             } else {
                 val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
-                val chain = item.chains.joinToString(" ")
                 host.contains(query, ignoreCase = true) ||
                     item.rule.contains(query, ignoreCase = true) ||
-                    chain.contains(query, ignoreCase = true) ||
                     item.metadata.network.contains(query, ignoreCase = true) ||
-                    procLabel.contains(query, ignoreCase = true)
+                    procLabel.contains(query, ignoreCase = true) ||
+                    matchesConnectionChains(item.chains, query, queryHasWhitespace)
             }
         if (matches) {
             filtered.add(item to procLabel)
@@ -147,6 +167,7 @@ internal fun ConnectionsTabContent(
             }
     }
 
+    val uidLabelsSnapshot = remember(uidLabelCache, uidLabelsVersion) { uidLabelCache.toMap() }
     var lastConnectionsRef by remember { mutableStateOf(connections) }
     var lastUidVersionRef by remember { mutableIntStateOf(uidLabelsVersion) }
     val displayState by produceState(
@@ -158,7 +179,6 @@ internal fun ConnectionsTabContent(
         val dataChanged = lastConnectionsRef !== connections || lastUidVersionRef != uidLabelsVersion
         lastConnectionsRef = connections
         lastUidVersionRef = uidLabelsVersion
-        val uidLabelsSnapshot = uidLabelCache.toMap()
         if (!dataChanged && searchQuery.isNotBlank()) {
             delay(CONNECTIONS_FILTER_DEBOUNCE_MS)
         }

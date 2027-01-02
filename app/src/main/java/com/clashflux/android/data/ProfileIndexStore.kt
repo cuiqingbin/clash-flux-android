@@ -35,6 +35,7 @@ internal class ProfileIndexStore(
 ) {
     private data class CachedIndexSnapshot(
         val rawJson: String,
+        val profiles: List<Profile>,
         val lastModified: Long,
         val length: Long,
     )
@@ -68,6 +69,16 @@ internal class ProfileIndexStore(
             }
             return emptyList()
         }
+        val cached = cachedIndexSnapshot
+        val currentLength = file.length()
+        if (cached != null &&
+            currentLength > 0L &&
+            cached.lastModified == file.lastModified() &&
+            cached.length == currentLength
+        ) {
+            unrecoveredCorruptIndexName = null
+            return cached.profiles
+        }
         val raw =
             try {
                 readIndexText(file)
@@ -88,7 +99,7 @@ internal class ProfileIndexStore(
         }
         return try {
             val parsed = json.decodeFromString<List<Profile>>(raw)
-            updateIndexCache(file, raw)
+            updateIndexCache(file, raw, parsed)
             unrecoveredCorruptIndexName = null
             parsed
         } catch (e: SerializationException) {
@@ -150,17 +161,19 @@ internal class ProfileIndexStore(
             }
         }
         AtomicFileOps.writeTextAtomic(indexFile, encoded)
-        updateIndexCache(indexFile, encoded)
+        updateIndexCache(indexFile, encoded, list)
         unrecoveredCorruptIndexName = null
     }
 
     private fun updateIndexCache(
         indexFile: File,
         rawJson: String,
+        profiles: List<Profile>,
     ) {
         cachedIndexSnapshot =
             CachedIndexSnapshot(
                 rawJson = rawJson,
+                profiles = profiles.toList(),
                 lastModified = indexFile.lastModified(),
                 length = indexFile.length(),
             )
@@ -252,7 +265,7 @@ internal class ProfileIndexStore(
             if (raw.isBlank()) return@runCatching null
             val parsed = json.decodeFromString<List<Profile>>(raw)
             AtomicFileOps.writeTextAtomic(indexFile, raw)
-            updateIndexCache(indexFile, raw)
+            updateIndexCache(indexFile, raw, parsed)
             parsed
         }.getOrNull()
     }

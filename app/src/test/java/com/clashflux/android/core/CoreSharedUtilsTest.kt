@@ -84,6 +84,28 @@ class CoreSharedUtilsTest {
     }
 
     @Test
+    fun formatClockTime_handlesLocalDateTimeAndInvalidClockValuesGracefully() {
+        // 不带时区偏移的本地日期时间字符串（T 与空格分隔、含小数秒）
+        assertEquals("08:05:09", formatClockTime(raw = "2026-06-15T08:05:09"))
+        assertEquals("14:25:36", formatClockTime(raw = "2026-06-15 14:25:36.123"))
+        assertEquals(
+            "16:05:09",
+            formatClockTime(raw = "2026-06-15t08:05:09z", zoneId = ZoneOffset.ofHours(8)),
+        )
+
+        // 超界纯时钟与超界本地日期时间须返回 null 或按 fallbackTruncateLength 截断
+        assertNull(formatClockTime(raw = "25:61:00"))
+        assertNull(formatClockTime(raw = "24:00:00"))
+        assertNull(formatClockTime(raw = "99:99:99"))
+        assertEquals("25:61:00", formatClockTime(raw = "25:61:00", fallbackTruncateLength = 19))
+        assertNull(formatClockTime(raw = "2026-06-15T25:61:00"))
+        assertEquals(
+            "2026-06-15T25:61:00",
+            formatClockTime(raw = "2026-06-15T25:61:00.999", fallbackTruncateLength = 19),
+        )
+    }
+
+    @Test
     fun resolveActiveProfileConfig_prefersSelectedThenFirstValidProfile() =
         runTest {
             val filesDir = tempFolder.newFolder("files-level1")
