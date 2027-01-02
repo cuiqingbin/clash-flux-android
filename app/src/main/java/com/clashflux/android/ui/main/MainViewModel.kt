@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import com.clashflux.android.core.ClashVpnService
 import com.clashflux.android.data.ProfileRepository
 import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.ui.profiles.ProfileEditorDraftStore
+import com.clashflux.android.ui.settings.PerAppIconCache
 import com.clashflux.android.ui.settings.PerAppInstalledAppsCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -68,8 +70,12 @@ class MainViewModel private constructor(
     // 分应用代理已安装应用列表缓存（带短 TTL，避免页面退出重进重复全量 PackageManager IPC）
     val perAppAppsCache = PerAppInstalledAppsCache<Pair<String, ApplicationInfo>>()
 
+    // 分应用代理图标有界并发加载与受控容量内存缓存（跨页面重进与配置变更复用，onCleared 统一释放）
+    val perAppIconCache = PerAppIconCache<ImageBitmap>()
+
     override fun onCleared() {
         perAppAppsCache.invalidate()
+        perAppIconCache.clear()
         profileEditorDraftStore.clearAll()
         coordinatorScope.cancel()
         super.onCleared()

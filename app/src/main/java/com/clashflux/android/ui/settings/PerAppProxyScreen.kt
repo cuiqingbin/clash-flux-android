@@ -2,7 +2,6 @@ package com.clashflux.android.ui.settings
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -321,6 +320,7 @@ fun PerAppProxyScreen(
     appliedPerAppMode: PerAppMode? = null,
     appliedPerAppPackages: Set<String>? = null,
     appsCache: PerAppInstalledAppsCache<Pair<String, ApplicationInfo>>? = null,
+    iconCache: PerAppIconCache<ImageBitmap>? = null,
 ) {
     val context = LocalContext.current
     var localAppliedMode by remember { mutableStateOf(appliedPerAppMode ?: settings.perAppMode) }
@@ -362,7 +362,7 @@ fun PerAppProxyScreen(
 
     val effectiveCache = appsCache ?: remember { PerAppInstalledAppsCache() }
     val initialCachedSnapshot = remember(effectiveCache) { effectiveCache.peekValidSnapshot() }
-    val iconCache = remember { LruCache<String, ImageBitmap>(120) }
+    val effectiveIconCache = iconCache ?: remember { PerAppIconCache() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var apps by remember(effectiveCache) { mutableStateOf(initialCachedSnapshot?.apps.orEmpty()) }
     var isLoading by remember(effectiveCache) {
@@ -535,7 +535,7 @@ fun PerAppProxyScreen(
                     app = app,
                     isChecked = isChecked,
                     enabled = settings.perAppMode != PerAppMode.ALL,
-                    iconCache = iconCache,
+                    iconCache = effectiveIconCache,
                     onToggle = { onTogglePackage(app.packageName) },
                 )
             }

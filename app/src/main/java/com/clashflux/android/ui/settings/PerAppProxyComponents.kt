@@ -1,6 +1,6 @@
 package com.clashflux.android.ui.settings
 
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -50,8 +50,133 @@ import com.clashflux.android.ui.components.ResponsiveChipGroup
 import com.clashflux.android.ui.components.ResponsiveHeaderRow
 import com.clashflux.android.ui.components.VergeCard
 import com.clashflux.android.ui.components.semanticHeading
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+
+internal const val PER_APP_ICON_LOAD_CONCURRENCY = 4
+internal const val PER_APP_ICON_CACHE_MAX_ENTRIES = 120
+internal const val PER_APP_ICON_SIZE_PX = 72
+
+/**
+ * 分应用代理图标有界并发加载与受控容量内存缓存：
+ * - 通过 [Semaphore] 限制底层 PackageManager IPC 与位图解码并发度；
+ * - 对同一 packageName 的在途请求去重，并在领跑协程取消时允许等待方自动接管；
+ * - 在等待许可前与解码前响应协程取消信号，避免滑出视口的列表项浪费解码开销；
+ * - 通过 [LruCache] 限制内存占用，并在 [clear] 后阻止旧代际在途结果回填。
+ */
+class PerAppIconCache<T : Any>(
+    maxEntries: Int = PER_APP_ICON_CACHE_MAX_ENTRIES,
+    concurrency: Int = PER_APP_ICON_LOAD_CONCURRENCY,
+) {
+    private class InFlightLoad<T>(
+        val deferred: CompletableDeferred<T?> = CompletableDeferred(),
+    )
+
+    private class LeaderCancelledException : Exception()
+
+    private val cache = LruCache<String, T>(maxEntries.coerceAtLeast(1))
+    private val semaphore = Semaphore(concurrency.coerceAtLeast(1))
+    private val inFlightMutex = Mutex()
+    private val inFlight = HashMap<String, InFlightLoad<T>>()
+    private val clearGeneration = AtomicLong(0L)
+
+    fun get(packageName: String): T? = cache[packageName]
+
+    fun put(
+        packageName: String,
+        icon: T,
+    ) {
+        cache.put(packageName, icon)
+    }
+
+    fun size(): Int = cache.size()
+
+    fun clear() {
+        clearGeneration.incrementAndGet()
+        cache.evictAll()
+    }
+
+    suspend fun getOrLoad(
+        packageName: String,
+        decode: suspend () -> T?,
+    ): T? {
+        cache[packageName]?.let { return it }
+        currentCoroutineContext().ensureActive()
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            var isLeader = false
+            var entry: InFlightLoad<T>? = null
+            var startGeneration = 0L
+
+            val hit =
+                inFlightMutex.withLock {
+                    cache[packageName]?.let { return@withLock it }
+                    val existing = inFlight[packageName]
+                    if (existing != null) {
+                        entry = existing
+                    } else {
+                        val created = InFlightLoad<T>()
+                        inFlight[packageName] = created
+                        entry = created
+                        isLeader = true
+                        startGeneration = clearGeneration.get()
+                    }
+                    null
+                }
+            if (hit != null) return hit
+
+            val activeEntry = checkNotNull(entry)
+            if (!isLeader) {
+                try {
+                    return activeEntry.deferred.await()
+                } catch (_: LeaderCancelledException) {
+                    // 领跑协程已取消，检查当前协程仍活跃后重新尝试获取或接管加载
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+
+            var decoded: T? = null
+            var completedNormally = false
+            try {
+                currentCoroutineContext().ensureActive()
+                decoded =
+                    semaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        loadAppIconSafely { decode() }
+                    }
+                if (decoded != null && clearGeneration.get() == startGeneration) {
+                    cache.put(packageName, decoded)
+                }
+                completedNormally = true
+                return decoded
+            } finally {
+                withContext(NonCancellable) {
+                    inFlightMutex.withLock {
+                        if (inFlight[packageName] === activeEntry) {
+                            inFlight.remove(packageName)
+                        }
+                    }
+                }
+                if (completedNormally) {
+                    activeEntry.deferred.complete(decoded)
+                } else {
+                    activeEntry.deferred.completeExceptionally(LeaderCancelledException())
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PerAppProxyTopHeader(
@@ -186,7 +311,7 @@ internal fun PerAppProxyAppCard(
     app: AppInfo,
     isChecked: Boolean,
     enabled: Boolean,
-    iconCache: LruCache<String, ImageBitmap>,
+    iconCache: PerAppIconCache<ImageBitmap>,
     onToggle: () -> Unit,
 ) {
     VergeCard(modifier = Modifier.fillMaxWidth()) {
@@ -273,24 +398,35 @@ internal fun PerAppProxyReconnectDialog(
 @Composable
 private fun AppIconThumbnail(
     packageName: String,
-    iconCache: LruCache<String, ImageBitmap>,
+    iconCache: PerAppIconCache<ImageBitmap>,
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = iconCache.get(packageName), key1 = packageName) {
-        if (value == null) {
+    val cachedBitmap = iconCache.get(packageName)
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = cachedBitmap,
+        key1 = packageName,
+        key2 = iconCache,
+    ) {
+        val currentCached = iconCache.get(packageName)
+        if (currentCached != null) {
+            value = currentCached
+        } else {
+            value = null
             value =
-                withContext(Dispatchers.IO) {
-                    loadAppIconSafely {
+                iconCache.getOrLoad(packageName) {
+                    withContext(Dispatchers.IO) {
                         val drawable = context.packageManager.getApplicationIcon(packageName)
-                        drawable.toBitmap(width = 72, height = 72).asImageBitmap()
-                    }?.also { loaded ->
-                        iconCache.put(packageName, loaded)
+                        drawable
+                            .toBitmap(
+                                width = PER_APP_ICON_SIZE_PX,
+                                height = PER_APP_ICON_SIZE_PX,
+                            ).asImageBitmap()
                     }
                 }
         }
     }
 
-    val loaded = bitmap
+    val loaded = cachedBitmap ?: bitmap
     if (loaded != null) {
         Image(
             bitmap = loaded,

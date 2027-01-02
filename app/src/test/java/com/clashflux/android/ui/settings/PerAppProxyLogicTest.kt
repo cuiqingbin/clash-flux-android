@@ -3,7 +3,14 @@ package com.clashflux.android.ui.settings
 import com.clashflux.android.data.PerAppMode
 import com.clashflux.android.model.AppInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -446,5 +453,236 @@ class PerAppProxyLogicTest {
                     )
                 }
             assertTrue(fallback.isEmpty())
+        }
+
+    @Test
+    fun `PerAppIconCache bounds concurrent icon decodes to configured limit`() =
+        runTest {
+            val cache = PerAppIconCache<String>(maxEntries = 64, concurrency = PER_APP_ICON_LOAD_CONCURRENCY)
+            val inFlight = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+            val decodeCalls = AtomicInteger(0)
+
+            val results =
+                (1..32)
+                    .map { idx ->
+                        val pkg = "com.example.icon$idx"
+                        async {
+                            cache.getOrLoad(pkg) {
+                                decodeCalls.incrementAndGet()
+                                val active = inFlight.incrementAndGet()
+                                maxConcurrent.accumulateAndGet(active, ::maxOf)
+                                try {
+                                    delay(5)
+                                    "bitmap:$pkg"
+                                } finally {
+                                    inFlight.decrementAndGet()
+                                }
+                            }
+                        }
+                    }.awaitAll()
+
+            assertEquals(32, results.size)
+            assertEquals(32, decodeCalls.get())
+            assertTrue(
+                "峰值并发解码数不应超过 $PER_APP_ICON_LOAD_CONCURRENCY，实际为 ${maxConcurrent.get()}",
+                maxConcurrent.get() <= PER_APP_ICON_LOAD_CONCURRENCY,
+            )
+            assertTrue(
+                "峰值并发解码数应大于 1 以验证并行加载，实际为 ${maxConcurrent.get()}",
+                maxConcurrent.get() > 1,
+            )
+            assertEquals("bitmap:com.example.icon1", cache.get("com.example.icon1"))
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `PerAppIconCache deduplicates in-flight requests for same package and handles leader cancellation`() =
+        runTest {
+            val cache = PerAppIconCache<String>(maxEntries = 16, concurrency = 4)
+            val decodeCalls = AtomicInteger(0)
+            val gate = CompletableDeferred<Unit>()
+
+            // 1. 同包名 8 个并发在途请求仅触发 1 次底层解码
+            val deferreds =
+                List(8) {
+                    async {
+                        cache.getOrLoad("com.example.dup") {
+                            decodeCalls.incrementAndGet()
+                            gate.await()
+                            "icon-dup"
+                        }
+                    }
+                }
+            runCurrent()
+            assertEquals(1, decodeCalls.get())
+
+            gate.complete(Unit)
+            val results = deferreds.awaitAll()
+            assertEquals(List(8) { "icon-dup" }, results)
+            assertEquals(1, decodeCalls.get())
+            assertEquals("icon-dup", cache.get("com.example.dup"))
+
+            // 2. 领跑协程被取消后，仍在等待的协程自动接管并完成解码
+            val leaderStarted = CompletableDeferred<Unit>()
+            val leaderGate = CompletableDeferred<Unit>()
+            val handoverDecodeCalls = AtomicInteger(0)
+
+            val leader =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    cache.getOrLoad("com.example.handover") {
+                        handoverDecodeCalls.incrementAndGet()
+                        leaderStarted.complete(Unit)
+                        leaderGate.await()
+                        "from-leader"
+                    }
+                }
+            leaderStarted.await()
+
+            val waiter =
+                async {
+                    cache.getOrLoad("com.example.handover") {
+                        handoverDecodeCalls.incrementAndGet()
+                        "from-waiter"
+                    }
+                }
+            runCurrent()
+            assertEquals(1, handoverDecodeCalls.get())
+
+            leader.cancel()
+            assertEquals("from-waiter", waiter.await())
+            assertEquals(2, handoverDecodeCalls.get())
+            assertEquals("from-waiter", cache.get("com.example.handover"))
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `PerAppIconCache stops cancelled queued requests before decoding and propagates CancellationException`() =
+        runTest {
+            val cache = PerAppIconCache<String>(maxEntries = 16, concurrency = 2)
+            val blockerGate = CompletableDeferred<Unit>()
+            val startedBlockers = AtomicInteger(0)
+            val queuedDecodeCalls = AtomicInteger(0)
+
+            // 占满 2 个并发许可槽位
+            val blockers =
+                listOf("com.example.block1", "com.example.block2").map { pkg ->
+                    async {
+                        cache.getOrLoad(pkg) {
+                            startedBlockers.incrementAndGet()
+                            blockerGate.await()
+                            "icon:$pkg"
+                        }
+                    }
+                }
+            runCurrent()
+            assertEquals(2, startedBlockers.get())
+
+            // 第 3 个请求在等待并发许可阶段被取消，严禁触发底层解码回调
+            var queuedCaughtCancel = false
+            val queuedJob =
+                launch {
+                    try {
+                        cache.getOrLoad("com.example.queued") {
+                            queuedDecodeCalls.incrementAndGet()
+                            "icon:queued"
+                        }
+                    } catch (e: CancellationException) {
+                        queuedCaughtCancel = true
+                        throw e
+                    }
+                }
+            runCurrent()
+            queuedJob.cancel()
+            queuedJob.join()
+
+            blockerGate.complete(Unit)
+            blockers.awaitAll()
+
+            assertTrue("排队阶段被取消时必须向上传播 CancellationException", queuedCaughtCancel)
+            assertEquals("排队阶段已取消的请求不应调用解码回调", 0, queuedDecodeCalls.get())
+            assertNull(cache.get("com.example.queued"))
+
+            // 解码期间抛出的 CancellationException 同样必须向上传播且不污染缓存
+            var decodeCaughtCancel = false
+            try {
+                cache.getOrLoad("com.example.cancel-mid") {
+                    throw CancellationException("scroll away")
+                }
+            } catch (_: CancellationException) {
+                decodeCaughtCancel = true
+            }
+            assertTrue("解码中取消必须向上传播 CancellationException", decodeCaughtCancel)
+            assertNull(cache.get("com.example.cancel-mid"))
+
+            // 非取消异常安全降级返回 null 且不缓存失败结果，后续重试可正常成功
+            val failed =
+                cache.getOrLoad("com.example.broken") {
+                    throw IllegalStateException("pm icon decode error")
+                }
+            assertNull(failed)
+            assertNull(cache.get("com.example.broken"))
+            assertEquals("recovered", cache.getOrLoad("com.example.broken") { "recovered" })
+        }
+
+    @Test
+    fun `PerAppIconCache reuses cached icons across re-entry enforces LRU bound and clears cleanly`() =
+        runTest {
+            val cache = PerAppIconCache<String>(maxEntries = 3, concurrency = 4)
+            val decodeCalls = AtomicInteger(0)
+
+            // 首次进入页面加载 3 个图标
+            val initialPackages = listOf("com.example.a", "com.example.b", "com.example.c")
+            for (pkg in initialPackages) {
+                val icon =
+                    cache.getOrLoad(pkg) {
+                        decodeCalls.incrementAndGet()
+                        "icon:$pkg"
+                    }
+                assertEquals("icon:$pkg", icon)
+            }
+            assertEquals(3, decodeCalls.get())
+            assertEquals(3, cache.size())
+
+            // 模拟退出重进页面或配置变更后复用同一缓存实例：100% 命中且 0 次重复解码
+            for (pkg in initialPackages) {
+                assertEquals("icon:$pkg", cache.get(pkg))
+                val cached =
+                    cache.getOrLoad(pkg) {
+                        decodeCalls.incrementAndGet()
+                        "unexpected:$pkg"
+                    }
+                assertEquals("icon:$pkg", cached)
+            }
+            assertEquals(3, decodeCalls.get())
+
+            // 超出受控容量上限（3）时淘汰最久未使用的条目
+            assertEquals("icon:com.example.d", cache.getOrLoad("com.example.d") { "icon:com.example.d" })
+            assertEquals(3, cache.size())
+            assertNull(cache.get("com.example.a"))
+
+            // 模拟 MainViewModel.onCleared() 调用 clear()：清空现有缓存并阻止旧在途结果回填
+            val staleGate = CompletableDeferred<Unit>()
+            val staleStarted = CompletableDeferred<Unit>()
+            val staleJob =
+                async {
+                    cache.getOrLoad("com.example.stale") {
+                        staleStarted.complete(Unit)
+                        staleGate.await()
+                        "stale-bitmap"
+                    }
+                }
+            staleStarted.await()
+
+            cache.clear()
+            assertEquals(0, cache.size())
+            assertNull(cache.get("com.example.b"))
+            assertNull(cache.get("com.example.c"))
+            assertNull(cache.get("com.example.d"))
+
+            staleGate.complete(Unit)
+            assertEquals("stale-bitmap", staleJob.await())
+            assertNull("clear() 之后完成的旧在途解码不得回填缓存", cache.get("com.example.stale"))
+            assertEquals(0, cache.size())
         }
 }
