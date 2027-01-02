@@ -288,7 +288,7 @@ class YamlConfigPerformanceRegressionTest {
         val t0 = System.nanoTime()
         val runtimeYaml = ClashConfigEditor.prepareRuntimeYaml(largeYaml, bypassLan = true)
         val prepareMs = (System.nanoTime() - t0) / 1_000_000L
-        assertEquals(1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
         assertEquals(1, ClashConfigEditor.rulesParseCount.get())
         assertTrue(runtimeYaml.contains("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"))
@@ -297,7 +297,7 @@ class YamlConfigPerformanceRegressionTest {
         // 2. prepareRuntimeRules 直接入口仅执行 1 趟 sanitizeYaml
         ClashConfigEditor.resetParseCountersForTesting()
         val rulesOnly = ClashConfigEditor.prepareRuntimeRules(largeYaml, bypassLan = true)
-        assertEquals(1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertEquals(1, ClashConfigEditor.sanitizeCallCount.get())
         assertTrue(rulesOnly.contains("GEOIP,lan,DIRECT,no-resolve"))
 
         // 3. mergeCustomRules 在 10,000 规则下仅执行 1 趟 sanitizeYaml，并保持大小写/空白/重复自定义规则去重语义一致
@@ -315,7 +315,7 @@ class YamlConfigPerformanceRegressionTest {
         val t1 = System.nanoTime()
         val mergedYaml = ClashConfigEditor.mergeCustomRules(largeYaml, customRules)
         val mergeMs = (System.nanoTime() - t1) / 1_000_000L
-        assertEquals("mergeCustomRules 在 10k 规则下应仅执行 1 趟 sanitizeYaml", 1, ClashConfigEditor.sanitizeYamlCount.get())
+        assertEquals("mergeCustomRules 在 10k 规则下应仅执行 1 趟 sanitizeYaml", 1, ClashConfigEditor.sanitizeCallCount.get())
         assertEquals(0, ClashConfigEditor.fullDocumentParseCount.get())
 
         val mergedRules = ClashConfigEditor.parseRules(mergedYaml, generateIds = false)

@@ -815,21 +815,6 @@ object MihomoCoreManager {
         }
     }
 
-    fun getCoreVersion(): String {
-        cachedCoreVersion?.let { return it }
-        return try {
-            val version = Bridge.nativeCoreVersion().trim()
-            if (version.isNotEmpty()) {
-                cachedCoreVersion = version
-                version
-            } else {
-                FALLBACK_CORE_VERSION
-            }
-        } catch (_: Throwable) {
-            FALLBACK_CORE_VERSION
-        }
-    }
-
     fun queryTraffic(): Pair<Long, Long> =
         try {
             MihomoSocketAndTrafficCodec.decodePackedTrafficPair(Bridge.nativeQueryTrafficNow())

@@ -102,9 +102,6 @@ class ClashConfigCollaboratorsTest {
                 "nameserver" to listOf("https://dns.quad9.net/dns-query"),
             )
         assertFalse(MobileDnsSnifferMigrator.shouldUpgradeLegacyClashFluxDns(customDns))
-        val stripped = MobileDnsSnifferMigrator.stripDnsListen(customDns)
-        assertFalse(stripped.containsKey("listen"))
-        assertEquals(true, stripped["enable"])
     }
 
     @Test

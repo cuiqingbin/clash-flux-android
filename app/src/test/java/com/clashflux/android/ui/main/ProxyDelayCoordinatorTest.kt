@@ -129,7 +129,7 @@ class ProxyDelayCoordinatorTest {
     }
 
     @Test
-    fun `warmUpPrimaryGroupDelays falls back to native health check measures DIRECT rolls up sub-groups and guards epoch`() =
+    fun `scheduleWarmUpPrimaryGroupDelays falls back to native health check measures DIRECT rolls up sub-groups and guards epoch`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val env =
@@ -164,9 +164,10 @@ class ProxyDelayCoordinatorTest {
                         ),
                     ),
                 )
-            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+            val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-            coordinator.warmUpPrimaryGroupDelays()
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
+            advanceUntilIdle()
 
             val proxyGroup = groups.value.first { it.name == "Proxy" }
             assertEquals(45, proxyGroup.all.first { it.name == "HK-01" }.delay)
@@ -181,11 +182,11 @@ class ProxyDelayCoordinatorTest {
                 mapOf("HK-01" to 777)
             }
             coordinator.resetForConfigChange()
-            val warmupJob = launch(dispatcher) { coordinator.warmUpPrimaryGroupDelays() }
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
             runCurrent()
             coordinator.resetForConfigChange()
             gate.complete(Unit)
-            warmupJob.join()
+            advanceUntilIdle()
             assertEquals(
                 45,
                 groups.value
@@ -465,7 +466,7 @@ class ProxyDelayCoordinatorTest {
         }
 
     @Test
-    fun `warmUpPrimaryGroupDelays reuses unchanged groups and original list when no delays change`() =
+    fun `scheduleWarmUpPrimaryGroupDelays reuses unchanged groups and original list when no delays change`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val primaryBefore =
@@ -487,9 +488,10 @@ class ProxyDelayCoordinatorTest {
                 StubDelayEnv().apply {
                     controllerGroupDelayHandler = { mapOf("HK-01" to 45) }
                 }
-            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+            val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-            coordinator.warmUpPrimaryGroupDelays()
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
+            advanceUntilIdle()
 
             val afterFirstWarmup = groups.value
             assertNotSame(primaryBefore, afterFirstWarmup.first { it.name == "Proxy" })
@@ -504,7 +506,8 @@ class ProxyDelayCoordinatorTest {
             assertSame(unrelatedBefore, afterFirstWarmup.first { it.name == "Unrelated" })
 
             coordinator.resetForConfigChange()
-            coordinator.warmUpPrimaryGroupDelays()
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
+            advanceUntilIdle()
 
             assertSame(afterFirstWarmup, groups.value)
         }
@@ -856,7 +859,7 @@ class ProxyDelayCoordinatorTest {
         }
 
     @Test
-    fun `warmUpPrimaryGroupDelays and testGroupDelay skip measureDirectHttpDelay when no DIRECT node exists`() =
+    fun `scheduleWarmUpPrimaryGroupDelays and testGroupDelay skip measureDirectHttpDelay when no DIRECT node exists`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val directCalls = AtomicInteger(0)
@@ -884,9 +887,10 @@ class ProxyDelayCoordinatorTest {
                         15
                     }
                 }
-            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+            val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
-            coordinator.warmUpPrimaryGroupDelays()
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
+            advanceUntilIdle()
             assertEquals("不含 DIRECT 节点时预热不得调用 measureDirectHttpDelay", 0, directCalls.get())
             assertEquals(
                 41,
@@ -911,7 +915,7 @@ class ProxyDelayCoordinatorTest {
         }
 
     @Test
-    fun `warmUpPrimaryGroupDelays and testGroupDelay publish proxy delays immediately while DIRECT probe is suspended and backfill later`() =
+    fun `scheduleWarmUpPrimaryGroupDelays and testGroupDelay publish proxy delays immediately while DIRECT probe is suspended and backfill later`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val warmUpDirectGate = CompletableDeferred<Int>()
@@ -940,10 +944,10 @@ class ProxyDelayCoordinatorTest {
                     }
                     directHttpDelayHandler = { warmUpDirectGate.await() }
                 }
-            val coordinator = ProxyDelayCoordinator(backgroundScope, dispatcher, env, groups, ConcurrentHashMap())
+            val coordinator = ProxyDelayCoordinator(this, dispatcher, env, groups, ConcurrentHashMap())
 
             // 1. 预热阶段：批量测速 150ms 返回后立即发布代理节点延迟，不等待挂起的直连探测
-            val warmUpJob = launch(dispatcher) { coordinator.warmUpPrimaryGroupDelays() }
+            coordinator.scheduleWarmUpPrimaryGroupDelays()
             testScheduler.advanceTimeBy(150)
             runCurrent()
             assertEquals(
@@ -973,7 +977,7 @@ class ProxyDelayCoordinatorTest {
 
             // 释放直连探测后单独补全 DIRECT 延迟
             warmUpDirectGate.complete(22)
-            warmUpJob.join()
+            advanceUntilIdle()
             assertEquals(
                 22,
                 groups.value

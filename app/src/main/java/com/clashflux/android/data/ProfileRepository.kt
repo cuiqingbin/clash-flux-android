@@ -95,14 +95,34 @@ class ProfileRepository
         private val indexStore = ProfileIndexStore(baseDir)
         private val subscriptionFetcher = RemoteSubscriptionFetcher(httpClient, allowCleartextForTesting)
 
-        private sealed interface WriteCommitOutcome {
-            data class Success(
-                val profile: Profile,
-            ) : WriteCommitOutcome
+        private sealed interface OptimisticAttempt<out T> {
+            data class Committed<out T>(
+                val value: T,
+            ) : OptimisticAttempt<T>
 
-            data object Deleted : WriteCommitOutcome
+            data object Conflict : OptimisticAttempt<Nothing>
+        }
 
-            data object Conflict : WriteCommitOutcome
+        private suspend fun <T> retryOptimisticTransaction(
+            conflictMessage: String,
+            maxRetries: Int = 1,
+            attemptBlock: suspend () -> OptimisticAttempt<T>,
+        ): T {
+            var attempt = 0
+            while (true) {
+                when (val result = attemptBlock()) {
+                    is OptimisticAttempt.Committed -> {
+                        return result.value
+                    }
+
+                    OptimisticAttempt.Conflict -> {
+                        if (attempt >= maxRetries) {
+                            throw IllegalStateException(conflictMessage)
+                        }
+                        attempt++
+                    }
+                }
+            }
         }
 
         private fun mutexForProfile(profileId: String): Mutex = profileWriteMutexes.computeIfAbsent(profileId) { Mutex() }
@@ -278,8 +298,9 @@ class ProfileRepository
                     var profileMissing = false
                     try {
                         profileMutex.withLock {
-                            var attempt = 0
-                            while (true) {
+                            retryOptimisticTransaction(
+                                conflictMessage = "配置文件在订阅更新合并期间被并发修改，请重试",
+                            ) {
                                 // 阶段一：短持有 storageMutex，确认配置未被删除并记录目标 YAML 快照指纹
                                 val (yamlFile, expectedSnapshot) =
                                     storageMutex.withLock {
@@ -336,68 +357,57 @@ class ProfileRepository
                                     onAfterStageTwo?.invoke()
 
                                     // 阶段三：短持有 storageMutex，校验指纹未变化后先落盘索引，再以 O(1) 原子重命名提交文件
-                                    val committed =
-                                        storageMutex.withLock {
-                                            val current = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                                            val latestProfile = current.find { it.id == profileId }
-                                            if (latestProfile == null) {
-                                                profileMissing = true
-                                                throw IllegalStateException("未找到该配置")
-                                            }
-                                            val latestFile = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
-                                            val currentSnapshot = indexStore.snapshotYamlFile(latestFile)
-                                            if (latestFile.absolutePath != yamlFile.absolutePath || currentSnapshot != expectedSnapshot) {
-                                                null
-                                            } else {
-                                                val hasUserInfo = resolved.userInfo != SubscriptionUserInfo()
-                                                val updated =
-                                                    current.map { profile ->
-                                                        if (profile.id == profileId) {
-                                                            profile.copy(
-                                                                updatedAt = System.currentTimeMillis(),
-                                                                uploadBytes = if (hasUserInfo) resolved.userInfo.uploadBytes else profile.uploadBytes,
-                                                                downloadBytes = if (hasUserInfo) resolved.userInfo.downloadBytes else profile.downloadBytes,
-                                                                totalBytes = if (hasUserInfo) resolved.userInfo.totalBytes else profile.totalBytes,
-                                                                expireTimestamp =
-                                                                    if (resolved.userInfo.expireTimestamp > 0L) {
-                                                                        resolved.userInfo.expireTimestamp
-                                                                    } else {
-                                                                        profile.expireTimestamp
-                                                                    },
-                                                            )
-                                                        } else {
-                                                            profile
-                                                        }
-                                                    }
-                                                indexStore.writeProfilesUnlocked(updated)
-                                                try {
-                                                    stagedBakTmp?.let { bakTmp ->
-                                                        AtomicFileOps.moveAtomicOrReplace(bakTmp, indexStore.backupFileFor(latestFile))
-                                                    }
-                                                    AtomicFileOps.moveAtomicOrReplace(stagedYamlTmp, latestFile)
-                                                } catch (e: Throwable) {
-                                                    runCatching { indexStore.writeProfilesUnlocked(current) }
-                                                    throw e
-                                                }
-                                                val refreshedTarget = updated.find { it.id == profileId } ?: latestProfile
-                                                updated to refreshedTarget
-                                            }
+                                    storageMutex.withLock {
+                                        val current = indexStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                                        val latestProfile = current.find { it.id == profileId }
+                                        if (latestProfile == null) {
+                                            profileMissing = true
+                                            throw IllegalStateException("未找到该配置")
                                         }
-
-                                    if (committed != null) {
-                                        return@withLock committed
+                                        val latestFile = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
+                                        val currentSnapshot = indexStore.snapshotYamlFile(latestFile)
+                                        if (latestFile.absolutePath != yamlFile.absolutePath || currentSnapshot != expectedSnapshot) {
+                                            OptimisticAttempt.Conflict
+                                        } else {
+                                            val hasUserInfo = resolved.userInfo != SubscriptionUserInfo()
+                                            val updated =
+                                                current.map { profile ->
+                                                    if (profile.id == profileId) {
+                                                        profile.copy(
+                                                            updatedAt = System.currentTimeMillis(),
+                                                            uploadBytes = if (hasUserInfo) resolved.userInfo.uploadBytes else profile.uploadBytes,
+                                                            downloadBytes = if (hasUserInfo) resolved.userInfo.downloadBytes else profile.downloadBytes,
+                                                            totalBytes = if (hasUserInfo) resolved.userInfo.totalBytes else profile.totalBytes,
+                                                            expireTimestamp =
+                                                                if (resolved.userInfo.expireTimestamp > 0L) {
+                                                                    resolved.userInfo.expireTimestamp
+                                                                } else {
+                                                                    profile.expireTimestamp
+                                                                },
+                                                        )
+                                                    } else {
+                                                        profile
+                                                    }
+                                                }
+                                            indexStore.writeProfilesUnlocked(updated)
+                                            try {
+                                                stagedBakTmp?.let { bakTmp ->
+                                                    AtomicFileOps.moveAtomicOrReplace(bakTmp, indexStore.backupFileFor(latestFile))
+                                                }
+                                                AtomicFileOps.moveAtomicOrReplace(stagedYamlTmp, latestFile)
+                                            } catch (e: Throwable) {
+                                                runCatching { indexStore.writeProfilesUnlocked(current) }
+                                                throw e
+                                            }
+                                            val refreshedTarget = updated.find { it.id == profileId } ?: latestProfile
+                                            OptimisticAttempt.Committed(updated to refreshedTarget)
+                                        }
                                     }
-                                    if (attempt >= 1) {
-                                        throw IllegalStateException("配置文件在订阅更新合并期间被并发修改，请重试")
-                                    }
-                                    attempt++
                                 } finally {
                                     if (stagedYamlTmp.exists()) runCatching { stagedYamlTmp.delete() }
                                     stagedBakTmp?.let { if (it.exists()) runCatching { it.delete() } }
                                 }
                             }
-                            @Suppress("UNREACHABLE_CODE")
-                            error("Unreachable")
                         }
                     } finally {
                         if (profileMissing) {
@@ -505,8 +515,9 @@ class ProfileRepository
                     var profileMissing = false
                     try {
                         profileMutex.withLock {
-                            var attempt = 0
-                            while (true) {
+                            retryOptimisticTransaction(
+                                conflictMessage = "配置文件在保存期间被并发修改，请重试",
+                            ) {
                                 // 阶段一：短持 storageMutex，确认配置存在并记录目标 YAML 快照指纹
                                 val stage1 =
                                     storageMutex.withLock {
@@ -518,7 +529,7 @@ class ProfileRepository
                                         }
                                         val file = File(profile.filePath).also { it.parentFile?.mkdirs() }
                                         file to indexStore.snapshotYamlFile(file)
-                                    } ?: return@withLock null
+                                    } ?: return@retryOptimisticTransaction OptimisticAttempt.Committed(null)
 
                                 val (yamlFile, expectedSnapshot) = stage1
                                 val parentDir = yamlFile.parentFile ?: indexStore.profilesDir
@@ -542,51 +553,31 @@ class ProfileRepository
                                     onAfterStageTwo?.invoke()
 
                                     // 阶段三：短持 storageMutex，复核配置仍存在且指纹未变后原子重命名
-                                    val committed =
-                                        storageMutex.withLock {
-                                            val latestProfile =
-                                                indexStore
-                                                    .readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                                                    .find { it.id == profileId }
-                                            if (latestProfile == null) {
-                                                profileMissing = true
-                                                return@withLock WriteCommitOutcome.Deleted
-                                            }
-                                            val latestFile = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
-                                            val currentSnapshot = indexStore.snapshotYamlFile(latestFile)
-                                            if (latestFile.absolutePath != yamlFile.absolutePath || currentSnapshot != expectedSnapshot) {
-                                                return@withLock WriteCommitOutcome.Conflict
-                                            }
-                                            stagedBakTmp?.let { bakTmp ->
-                                                AtomicFileOps.moveAtomicOrReplace(bakTmp, indexStore.backupFileFor(latestFile))
-                                            }
-                                            AtomicFileOps.moveAtomicOrReplace(stagedYamlTmp, latestFile)
-                                            WriteCommitOutcome.Success(latestProfile)
+                                    storageMutex.withLock {
+                                        val latestProfile =
+                                            indexStore
+                                                .readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                                                .find { it.id == profileId }
+                                        if (latestProfile == null) {
+                                            profileMissing = true
+                                            return@withLock OptimisticAttempt.Committed(null)
                                         }
-
-                                    when (committed) {
-                                        is WriteCommitOutcome.Success -> {
-                                            return@withLock committed.profile
+                                        val latestFile = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
+                                        val currentSnapshot = indexStore.snapshotYamlFile(latestFile)
+                                        if (latestFile.absolutePath != yamlFile.absolutePath || currentSnapshot != expectedSnapshot) {
+                                            return@withLock OptimisticAttempt.Conflict
                                         }
-
-                                        WriteCommitOutcome.Deleted -> {
-                                            return@withLock null
+                                        stagedBakTmp?.let { bakTmp ->
+                                            AtomicFileOps.moveAtomicOrReplace(bakTmp, indexStore.backupFileFor(latestFile))
                                         }
-
-                                        WriteCommitOutcome.Conflict -> {
-                                            if (attempt >= 1) {
-                                                throw IllegalStateException("配置文件在保存期间被并发修改，请重试")
-                                            }
-                                            attempt++
-                                        }
+                                        AtomicFileOps.moveAtomicOrReplace(stagedYamlTmp, latestFile)
+                                        OptimisticAttempt.Committed(latestProfile)
                                     }
                                 } finally {
                                     if (stagedYamlTmp.exists()) runCatching { stagedYamlTmp.delete() }
                                     stagedBakTmp?.let { if (it.exists()) runCatching { it.delete() } }
                                 }
                             }
-                            @Suppress("UNREACHABLE_CODE")
-                            error("Unreachable")
                         }
                     } finally {
                         if (profileMissing) {
@@ -622,8 +613,9 @@ class ProfileRepository
                     var profileMissing = false
                     try {
                         profileMutex.withLock {
-                            var attempt = 0
-                            while (true) {
+                            retryOptimisticTransaction(
+                                conflictMessage = "备份文件在恢复期间被并发修改，请重试",
+                            ) {
                                 // 阶段一：短持有 storageMutex，定位目标文件与备份文件并记录快照指纹
                                 val (target, bak, expectedFingerprint) =
                                     storageMutex.withLock {
@@ -658,47 +650,36 @@ class ProfileRepository
                                     onAfterStageTwo?.invoke()
 
                                     // 阶段三：再次短持有 storageMutex，校验路径与指纹未变化后 O(1) 原子重命名恢复并清理备份
-                                    val committed =
-                                        storageMutex.withLock {
-                                            val latestProfile =
-                                                indexStore
-                                                    .readProfilesUnlocked(failOnUnrecoverableCorruption = true)
-                                                    .find { it.id == profileId }
-                                            if (latestProfile == null) {
-                                                profileMissing = true
-                                                throw IllegalStateException("未找到该配置")
-                                            }
-                                            val latestTarget = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
-                                            val latestBak = indexStore.backupFileFor(latestTarget)
-                                            if (!latestBak.exists() || latestBak.length() == 0L) {
-                                                throw IllegalStateException("暂无可恢复的备份文件")
-                                            }
-                                            val currentFingerprint = latestBak.lastModified() to latestBak.length()
-                                            if (latestTarget.absolutePath != target.absolutePath ||
-                                                latestBak.absolutePath != bak.absolutePath ||
-                                                currentFingerprint != expectedFingerprint
-                                            ) {
-                                                null
-                                            } else {
-                                                AtomicFileOps.moveAtomicOrReplace(stagedRestoreTmp, latestTarget)
-                                                runSuspendCatching { latestBak.delete() }
-                                                latestProfile
-                                            }
+                                    storageMutex.withLock {
+                                        val latestProfile =
+                                            indexStore
+                                                .readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+                                                .find { it.id == profileId }
+                                        if (latestProfile == null) {
+                                            profileMissing = true
+                                            throw IllegalStateException("未找到该配置")
                                         }
-
-                                    if (committed != null) {
-                                        return@withLock committed
+                                        val latestTarget = File(latestProfile.filePath).also { it.parentFile?.mkdirs() }
+                                        val latestBak = indexStore.backupFileFor(latestTarget)
+                                        if (!latestBak.exists() || latestBak.length() == 0L) {
+                                            throw IllegalStateException("暂无可恢复的备份文件")
+                                        }
+                                        val currentFingerprint = latestBak.lastModified() to latestBak.length()
+                                        if (latestTarget.absolutePath != target.absolutePath ||
+                                            latestBak.absolutePath != bak.absolutePath ||
+                                            currentFingerprint != expectedFingerprint
+                                        ) {
+                                            OptimisticAttempt.Conflict
+                                        } else {
+                                            AtomicFileOps.moveAtomicOrReplace(stagedRestoreTmp, latestTarget)
+                                            runSuspendCatching { latestBak.delete() }
+                                            OptimisticAttempt.Committed(latestProfile)
+                                        }
                                     }
-                                    if (attempt >= 1) {
-                                        throw IllegalStateException("备份文件在恢复期间被并发修改，请重试")
-                                    }
-                                    attempt++
                                 } finally {
                                     if (stagedRestoreTmp.exists()) runCatching { stagedRestoreTmp.delete() }
                                 }
                             }
-                            @Suppress("UNREACHABLE_CODE")
-                            error("Unreachable")
                         }
                     } finally {
                         if (profileMissing) {

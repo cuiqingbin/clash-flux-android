@@ -69,16 +69,17 @@ class ConnectionChainFormatTest {
     }
 
     @Test
-    fun sumConnectionTraffic_accumulatesDownloadAndUploadInSinglePass() {
-        assertEquals(0L to 0L, sumConnectionTraffic(emptyList()))
-
-        val entries =
+    fun extractMissingUids_filtersPositiveUniqueUncachedUids() {
+        val connections =
             listOf(
-                ConnectionItem(id = "1", download = 1_500L, upload = 500L) to "Chrome",
-                ConnectionItem(id = "2", download = 2_500L, upload = 1_200L) to "Telegram",
-                ConnectionItem(id = "3", download = 10_000_000_000L, upload = 3_000_000_000L) to "",
+                ConnectionItem(id = "1", metadata = ConnectionMetadata(uid = 0)),
+                ConnectionItem(id = "2", metadata = ConnectionMetadata(uid = -1)),
+                ConnectionItem(id = "3", metadata = ConnectionMetadata(uid = 10042)),
+                ConnectionItem(id = "4", metadata = ConnectionMetadata(uid = 10042)),
+                ConnectionItem(id = "5", metadata = ConnectionMetadata(uid = 10099)),
             )
-        assertEquals(10_000_004_000L to 3_000_001_700L, sumConnectionTraffic(entries))
+        assertEquals(listOf(10099), extractMissingUids(connections, cachedUids = setOf(10042)))
+        assertEquals(listOf(10042, 10099), extractMissingUids(connections, cachedUids = emptySet()))
     }
 
     @Test

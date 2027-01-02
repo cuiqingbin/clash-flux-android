@@ -62,7 +62,7 @@ class MobileDnsSnifferMigratorTest {
     }
 
     @Test
-    fun stripDnsListen_removesListenCaseInsensitivelyAndNormalizesValues() {
+    fun sanitizeDnsMap_removesListenCaseInsensitivelyAndNormalizesValues() {
         val input =
             linkedMapOf<Any?, Any?>(
                 "enable" to true,
@@ -74,7 +74,7 @@ class MobileDnsSnifferMigratorTest {
                 "nameserver" to listOf("223.5.5.5"),
             )
 
-        val stripped = MobileDnsSnifferMigrator.stripDnsListen(input)
+        val stripped = DnsSecuritySanitizer.sanitizeDnsMap(input).sanitizedMap
         assertFalse(stripped.keys.any { it.equals("listen", ignoreCase = true) })
         assertEquals(true, stripped["enable"])
         assertEquals("fake-ip", stripped["enhanced-mode"])

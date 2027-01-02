@@ -1,8 +1,7 @@
 package com.clashflux.android.ui.settings
 
+import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.os.Build
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +30,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.clashflux.android.R
+import com.clashflux.android.core.getInstalledPackagesCompat
 import com.clashflux.android.core.runSuspendCatching
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
@@ -376,30 +376,12 @@ fun PerAppProxyScreen(
     }
     var isLoadingSystemApps by remember { mutableStateOf(false) }
 
-    val fetchInstalledCandidates: suspend () -> List<Pair<String, ApplicationInfo>> = {
-        withContext(Dispatchers.IO) {
-            context.packageManager.getInstalledPackagesCompat().mapNotNull { pkg ->
-                val ai = pkg.applicationInfo ?: return@mapNotNull null
-                pkg.packageName to ai
-            }
-        }
-    }
-    val resolveAppLabel: suspend (Pair<String, ApplicationInfo>) -> String = { (_, ai) ->
-        withContext(Dispatchers.IO) {
-            context.packageManager.getApplicationLabel(ai).toString()
-        }
-    }
-
     LaunchedEffect(effectiveCache) {
-        val includeSystemOnStart = !settings.hideSystemApps
         val snapshot =
-            effectiveCache.loadInitial(
-                includeSystemApps = includeSystemOnStart,
-                fetchCandidates = fetchInstalledCandidates,
-                packageNameOf = { it.first },
-                isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                selfPackageName = context.packageName,
-                resolveLabel = resolveAppLabel,
+            loadAppsSnapshotForScreen(
+                cache = effectiveCache,
+                context = context,
+                includeSystemApps = !settings.hideSystemApps,
             )
         apps = snapshot.apps
         systemAppsLoaded = snapshot.systemAppsLoaded
@@ -411,12 +393,10 @@ fun PerAppProxyScreen(
             isLoadingSystemApps = true
             try {
                 val snapshot =
-                    effectiveCache.loadSystemAppsIfNeeded(
-                        fetchCandidates = fetchInstalledCandidates,
-                        packageNameOf = { it.first },
-                        isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
-                        selfPackageName = context.packageName,
-                        resolveLabel = resolveAppLabel,
+                    loadAppsSnapshotForScreen(
+                        cache = effectiveCache,
+                        context = context,
+                        includeSystemApps = true,
                     )
                 apps = snapshot.apps
                 systemAppsLoaded = snapshot.systemAppsLoaded
@@ -579,13 +559,30 @@ fun PerAppProxyScreen(
     }
 }
 
-private fun PackageManager.getInstalledPackagesCompat() =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
-    } else {
-        @Suppress("DEPRECATION")
-        getInstalledPackages(0)
-    }
+private suspend fun loadAppsSnapshotForScreen(
+    cache: PerAppInstalledAppsCache<Pair<String, ApplicationInfo>>,
+    context: Context,
+    includeSystemApps: Boolean,
+): PerAppAppsCacheSnapshot<Pair<String, ApplicationInfo>> =
+    cache.loadInitial(
+        includeSystemApps = includeSystemApps,
+        fetchCandidates = {
+            withContext(Dispatchers.IO) {
+                context.packageManager.getInstalledPackagesCompat().mapNotNull { pkg ->
+                    val ai = pkg.applicationInfo ?: return@mapNotNull null
+                    pkg.packageName to ai
+                }
+            }
+        },
+        packageNameOf = { it.first },
+        isSystemAppOf = { (_, ai) -> (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 },
+        selfPackageName = context.packageName,
+        resolveLabel = { (_, ai) ->
+            withContext(Dispatchers.IO) {
+                context.packageManager.getApplicationLabel(ai).toString()
+            }
+        },
+    )
 
 internal suspend fun loadInstalledAppsSafely(
     loader: suspend () -> List<AppInfo>,

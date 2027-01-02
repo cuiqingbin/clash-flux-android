@@ -412,7 +412,6 @@ class ClashVpnServiceStateMachineTest {
     fun `onRevoke sets revoked error and stops service while post-destroy onRevoke is ignored`() =
         runTest {
             val h = Harness(this)
-            h.stateMachine.recordStartId(5)
             h.stateMachine.enqueueStartOrRestart(restartExisting = false, startId = 5)
             advanceUntilIdle()
 

@@ -28,8 +28,6 @@ internal object YamlDocumentCodec {
     val fullDocumentParseCount = AtomicInteger(0)
     val sectionParseCount = AtomicInteger(0)
     val sanitizeCallCount = AtomicInteger(0)
-    val sanitizeYamlCount: AtomicInteger
-        get() = sanitizeCallCount
     val topLevelScanCount = AtomicInteger(0)
 
     private val safeYamlTags =
@@ -533,14 +531,6 @@ internal object YamlDocumentCodec {
 
         appendPendingSections()
         return result.joinToString("\n")
-    }
-
-    fun parseListSectionWithFallback(
-        sanitizedYaml: String,
-        sectionKey: String,
-    ): List<*>? {
-        val sanitized = sanitizeYaml(sanitizedYaml)
-        return parseListSectionsWithFallbackSanitized(sanitized, setOf(sectionKey))[sectionKey]
     }
 
     internal fun parseListSectionsWithFallbackSanitized(

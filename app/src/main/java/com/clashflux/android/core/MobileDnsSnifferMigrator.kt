@@ -99,16 +99,6 @@ internal object MobileDnsSnifferMigrator {
             - "+.weixin.qq.com"
         """.trimIndent()
 
-    fun stripDnsListen(dnsMap: Map<*, *>): Map<String, Any> {
-        val out = linkedMapOf<String, Any>()
-        for ((k, v) in dnsMap) {
-            val keyStr = k?.toString() ?: continue
-            if (keyStr.equals("listen", ignoreCase = true)) continue
-            YamlDocumentCodec.normalizeYamlValue(v)?.let { out[keyStr] = it }
-        }
-        return out
-    }
-
     fun shouldUpgradeLegacyClashFluxDns(dns: Map<*, *>?): Boolean {
         if (dns == null || dns["enable"] != true) return false
         val enhancedMode = (dns["enhanced-mode"] as? String)?.trim()

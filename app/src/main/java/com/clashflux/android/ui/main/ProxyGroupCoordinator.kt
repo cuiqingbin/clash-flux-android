@@ -77,10 +77,6 @@ internal class ProxyGroupCoordinator(
         delayCoordinator.scheduleWarmUpPrimaryGroupDelays()
     }
 
-    suspend fun warmUpPrimaryGroupDelays() {
-        delayCoordinator.warmUpPrimaryGroupDelays()
-    }
-
     private fun cancelInFlightSelections() {
         groupSelectJobs.values.forEach { it.cancel() }
         groupSelectJobs.clear()

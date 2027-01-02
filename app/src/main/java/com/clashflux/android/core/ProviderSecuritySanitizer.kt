@@ -38,6 +38,39 @@ internal object ProviderSecuritySanitizer {
             ".home.arpa",
         )
 
+    private data class UrlKeysValidationResult(
+        val keyCount: Int,
+        val isSingleCanonicalKey: Boolean,
+        val safeUrl: String?,
+    )
+
+    private fun extractAndValidateUrlKeys(
+        map: MutableMap<String, Any>,
+        requireIdenticalUrls: Boolean,
+    ): UrlKeysValidationResult? {
+        val urlKeys = map.keys.filter { it.equals("url", ignoreCase = true) }
+        if (urlKeys.isEmpty()) return null
+        var allUrlsSafe = true
+        var selectedUrl: String? = null
+        for (urlKey in urlKeys) {
+            val rawUrl = map.remove(urlKey)?.toString()?.trim()
+            if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
+                allUrlsSafe = false
+            } else if (!requireIdenticalUrls) {
+                selectedUrl = rawUrl
+            } else if (selectedUrl == null) {
+                selectedUrl = rawUrl
+            } else if (selectedUrl != rawUrl) {
+                allUrlsSafe = false
+            }
+        }
+        return UrlKeysValidationResult(
+            keyCount = urlKeys.size,
+            isSingleCanonicalKey = urlKeys.size == 1 && urlKeys.single() == "url",
+            safeUrl = if (allUrlsSafe) selectedUrl else null,
+        )
+    }
+
     fun sanitizeProvidersMap(
         sectionKey: String,
         raw: Any?,
@@ -64,21 +97,7 @@ internal object ProviderSecuritySanitizer {
             }
             if (!allTypesHttp) continue
 
-            val urlKeys = entryMap.keys.filter { it.equals("url", ignoreCase = true) }
-            if (urlKeys.isEmpty()) continue
-            var allUrlsSafe = true
-            var canonicalUrl: String? = null
-            for (urlKey in urlKeys) {
-                val rawUrl = entryMap.remove(urlKey)?.toString()?.trim()
-                if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
-                    allUrlsSafe = false
-                } else if (canonicalUrl == null) {
-                    canonicalUrl = rawUrl
-                } else if (canonicalUrl != rawUrl) {
-                    allUrlsSafe = false
-                }
-            }
-            if (!allUrlsSafe || canonicalUrl == null) continue
+            val canonicalUrl = extractAndValidateUrlKeys(entryMap, requireIdenticalUrls = true)?.safeUrl ?: continue
 
             val pathKeys = entryMap.keys.filter { it.equals("path", ignoreCase = true) }
             for (pathKey in pathKeys) {
@@ -113,23 +132,13 @@ internal object ProviderSecuritySanitizer {
                 sanitizedHealthCheck = null
                 continue
             }
-            val urlKeys = hcMap.keys.filter { it.equals("url", ignoreCase = true) }
-            if (urlKeys.isEmpty()) {
+            val urlValidation = extractAndValidateUrlKeys(hcMap, requireIdenticalUrls = false)
+            if (urlValidation == null) {
                 sanitizedHealthCheck = hcMap
                 continue
             }
-            var allUrlsSafe = true
-            var lastSafeUrl: String? = null
-            for (urlKey in urlKeys) {
-                val rawUrl = hcMap.remove(urlKey)?.toString()?.trim()
-                if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
-                    allUrlsSafe = false
-                } else {
-                    lastSafeUrl = rawUrl
-                }
-            }
-            if (allUrlsSafe && lastSafeUrl != null) {
-                hcMap["url"] = lastSafeUrl
+            if (urlValidation.safeUrl != null) {
+                hcMap["url"] = urlValidation.safeUrl
                 sanitizedHealthCheck = hcMap
             } else {
                 sanitizedHealthCheck = null
@@ -154,32 +163,18 @@ internal object ProviderSecuritySanitizer {
                 continue
             }
             val entryMap = YamlDocumentCodec.normalizeYamlMap(item)?.toMutableMap() ?: continue
-            val urlKeys = entryMap.keys.filter { it.equals("url", ignoreCase = true) }
-            if (urlKeys.isNotEmpty()) {
-                val groupType =
-                    entryMap.entries
-                        .lastOrNull { it.key.equals("type", ignoreCase = true) }
-                        ?.value
-                        ?.toString()
-                        ?.trim()
-                        ?.lowercase(Locale.ROOT)
-
-                var allUrlsSafe = true
-                var canonicalUrl: String? = null
-                for (urlKey in urlKeys) {
-                    val rawUrl = entryMap.remove(urlKey)?.toString()?.trim()
-                    if (rawUrl.isNullOrEmpty() || !isSafeProviderHttpsUrl(rawUrl)) {
-                        allUrlsSafe = false
-                    } else if (canonicalUrl == null) {
-                        canonicalUrl = rawUrl
-                    } else if (canonicalUrl != rawUrl) {
-                        allUrlsSafe = false
-                    }
-                }
-
-                if (allUrlsSafe && canonicalUrl != null) {
-                    entryMap["url"] = canonicalUrl
-                    if (urlKeys.size > 1 || urlKeys.single() != "url") {
+            val groupType =
+                entryMap.entries
+                    .lastOrNull { it.key.equals("type", ignoreCase = true) }
+                    ?.value
+                    ?.toString()
+                    ?.trim()
+                    ?.lowercase(Locale.ROOT)
+            val urlValidation = extractAndValidateUrlKeys(entryMap, requireIdenticalUrls = true)
+            if (urlValidation != null) {
+                if (urlValidation.safeUrl != null) {
+                    entryMap["url"] = urlValidation.safeUrl
+                    if (urlValidation.keyCount > 1 || !urlValidation.isSingleCanonicalKey) {
                         modified = true
                     }
                 } else {
