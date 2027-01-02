@@ -1,7 +1,11 @@
 package com.clashflux.android.ui.main
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.clashflux.android.data.AppSettings
 import com.clashflux.android.data.PerAppMode
+import com.clashflux.android.data.SettingsRepository
 import com.clashflux.android.data.SettingsStore
 import com.clashflux.android.data.ThemeMode
 import com.clashflux.android.model.ProxyMode
@@ -17,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsCoordinatorTest {
@@ -274,10 +279,133 @@ class SettingsCoordinatorTest {
             assertTrue(toasts.isEmpty())
         }
 
+    @Test
+    fun `real SettingsRepository IOException triggers failure toast without cancelling scope`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val dataStore = ControllablePreferencesDataStore(failWrites = true)
+            val repository = SettingsRepository(dataStore)
+            val toasts = mutableListOf<String>()
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = repository,
+                    toasts = toasts,
+                )
+
+            coordinator.setStartOnBoot(true)
+            runCurrent()
+            assertTrue("应提示保存设置失败", toasts.any { it.contains("保存设置失败") })
+            assertFalse(repository.getSnapshot().startOnBoot)
+
+            // 磁盘恢复可写后，协调器作用域仍存活且后续写入生效
+            dataStore.failWrites = false
+            toasts.clear()
+            coordinator.setThemeMode(ThemeMode.DARK)
+            runCurrent()
+            assertEquals(ThemeMode.DARK, repository.getSnapshot().themeMode)
+            assertTrue(toasts.isEmpty())
+        }
+
+    @Test
+    fun `real SettingsRepository IOException on setProxyPorts returns failure without calling core or showing success toast`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val dataStore = ControllablePreferencesDataStore(failWrites = true)
+            val repository = SettingsRepository(dataStore)
+            val toasts = mutableListOf<String>()
+            var applySettingsCalls = 0
+            var loadCoreConfigCalls = 0
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = repository,
+                    toasts = toasts,
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = {
+                        applySettingsCalls++
+                        true
+                    },
+                    onLoadCoreConfig = {
+                        loadCoreConfigCalls++
+                        true
+                    },
+                )
+
+            val result = coordinator.setProxyPorts(18892, 18890, 18891)
+            assertTrue("持久化失败时 setProxyPorts 必须返回 Result.failure", result.isFailure)
+            assertEquals(0, applySettingsCalls)
+            assertEquals(0, loadCoreConfigCalls)
+            assertFalse("不得弹出成功更新端口提示", toasts.any { it.contains("代理端口已更新") })
+            assertTrue("应弹出端口应用失败提示", toasts.any { it.contains("代理端口应用失败") })
+
+            // 确认互斥锁已释放，恢复可写后可正常更新端口
+            dataStore.failWrites = false
+            toasts.clear()
+            val retryResult = coordinator.setProxyPorts(18892, 18890, 18891)
+            assertTrue(retryResult.isSuccess)
+            assertEquals(1, applySettingsCalls)
+            assertEquals(18892, repository.getSnapshot().mixedPort)
+        }
+
+    @Test
+    fun `real SettingsRepository IOException on setIpv6Enabled and setBypassLan while VPN running avoids false success toast`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val dataStore = ControllablePreferencesDataStore(failWrites = true)
+            val repository = SettingsRepository(dataStore)
+            val toasts = mutableListOf<String>()
+            var applySettingsCalls = 0
+            var loadCoreConfigCalls = 0
+
+            val coordinator =
+                buildCoordinator(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    store = repository,
+                    toasts = toasts,
+                    isVpnRunning = { true },
+                    activeProfilePath = { "/fake/active.yaml" },
+                    fileExists = { true },
+                    onApplySettings = {
+                        applySettingsCalls++
+                        true
+                    },
+                    onLoadCoreConfig = {
+                        loadCoreConfigCalls++
+                        true
+                    },
+                )
+
+            coordinator.setIpv6Enabled(true)
+            coordinator.setBypassLan(false)
+            runCurrent()
+
+            assertEquals(0, applySettingsCalls)
+            assertEquals(0, loadCoreConfigCalls)
+            assertTrue("IPv6 写入失败应弹出失败提示", toasts.any { it.contains("IPv6 设置应用失败") })
+            assertTrue("绕过局域网写入失败应弹出失败提示", toasts.any { it.contains("规则重载失败") })
+            assertFalse("不得弹出已保存提示", toasts.any { it.contains("已保存") })
+            assertFalse("不得弹出已更新提示", toasts.any { it.contains("已更新") })
+
+            // 恢复可写后互斥锁正常可用
+            dataStore.failWrites = false
+            toasts.clear()
+            coordinator.setIpv6Enabled(true)
+            runCurrent()
+            assertTrue(repository.getSnapshot().ipv6Enabled)
+            assertEquals(1, applySettingsCalls)
+        }
+
     private fun buildCoordinator(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
-        store: TestSettingsStore,
+        store: SettingsStore,
         toasts: MutableList<String>,
         isVpnRunning: () -> Boolean = { false },
         activeProfilePath: () -> String? = { null },
@@ -393,6 +521,22 @@ class SettingsCoordinatorTest {
 
         override suspend fun setDynamicColor(enabled: Boolean) {
             flow.update { it.copy(dynamicColor = enabled) }
+        }
+    }
+
+    private class ControllablePreferencesDataStore(
+        var failWrites: Boolean = false,
+    ) : DataStore<Preferences> {
+        private val state = MutableStateFlow<Preferences>(emptyPreferences())
+        override val data: Flow<Preferences> = state
+
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+            if (failWrites) {
+                throw IOException("simulated disk write failure")
+            }
+            val updated = transform(state.value)
+            state.value = updated
+            return updated
         }
     }
 }

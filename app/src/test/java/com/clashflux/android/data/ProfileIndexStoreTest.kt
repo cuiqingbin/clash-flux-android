@@ -204,4 +204,112 @@ class ProfileIndexStoreTest {
         failWithIo = false
         assertEquals(listOf(p1), flakyStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true))
     }
+
+    @Test
+    fun `readProfilesUnlocked hits parsed cache after write cold read and backup recovery without extra disk reads`() {
+        val p1 =
+            Profile(
+                id = "p1",
+                name = "Alpha",
+                url = "https://example.com/a",
+                filePath = "/tmp/a.yaml",
+                updatedAt = 1_700_000_000_000L,
+                isSelected = true,
+            )
+        val p2 =
+            Profile(
+                id = "p2",
+                name = "Beta",
+                url = "https://example.com/b",
+                filePath = "/tmp/b.yaml",
+                updatedAt = 1_700_000_001_000L,
+                isSelected = false,
+            )
+
+        var diskReadCount = 0
+        val countingStore =
+            ProfileIndexStore(
+                baseDir = tempDir,
+                readIndexText = { file ->
+                    diskReadCount++
+                    file.readText()
+                },
+            )
+
+        // 写入后连续读取应完全命中内存缓存，磁盘读取次数为 0
+        countingStore.writeProfilesUnlocked(listOf(p1))
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked())
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked())
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true))
+        assertEquals(0, diskReadCount)
+
+        // 冷启动新实例首次读取触发 1 次读盘，后续连续读取全部命中缓存
+        var coldDiskReadCount = 0
+        val coldStore =
+            ProfileIndexStore(
+                baseDir = tempDir,
+                readIndexText = { file ->
+                    coldDiskReadCount++
+                    file.readText()
+                },
+            )
+        assertEquals(listOf(p1), coldStore.readProfilesUnlocked())
+        assertEquals(listOf(p1), coldStore.readProfilesUnlocked())
+        assertEquals(listOf(p1), coldStore.readProfilesUnlocked())
+        assertEquals(1, coldDiskReadCount)
+
+        // 从 .bak 恢复后也会刷新缓存，后续读取不再触发额外读盘
+        countingStore.writeProfilesUnlocked(listOf(p1, p2))
+        File(tempDir, "profiles.json").writeText("{corrupted")
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true))
+        val readsAfterRecovery = diskReadCount
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked())
+        assertEquals(readsAfterRecovery, diskReadCount)
+    }
+
+    @Test
+    fun `readProfilesUnlocked invalidates cache on external change truncation deletion and isolates caller mutable list`() {
+        val p1 = Profile(id = "p1", name = "First", url = "", filePath = "/tmp/1.yaml", isSelected = true)
+        val p2 = Profile(id = "p2", name = "Second", url = "", filePath = "/tmp/2.yaml", isSelected = false)
+
+        var diskReadCount = 0
+        val countingStore =
+            ProfileIndexStore(
+                baseDir = tempDir,
+                readIndexText = { file ->
+                    diskReadCount++
+                    file.readText()
+                },
+            )
+
+        // 修改调用方传入的 MutableList 不得污染内部缓存
+        val callerList = mutableListOf(p1)
+        countingStore.writeProfilesUnlocked(callerList)
+        callerList.add(p2)
+        assertEquals(listOf(p1), countingStore.readProfilesUnlocked())
+        assertEquals(0, diskReadCount)
+
+        // 外部修改文件长度时缓存失效并重新解析
+        val indexFile = File(tempDir, "profiles.json")
+        val writerStore = ProfileIndexStore(tempDir)
+        writerStore.writeProfilesUnlocked(listOf(p1, p2))
+        assertEquals(listOf(p1, p2), countingStore.readProfilesUnlocked())
+        assertEquals(1, diskReadCount)
+
+        // 外部更新 lastModified 时缓存失效并重新读取
+        val nextModified = indexFile.lastModified() + 5_000L
+        assertTrue(indexFile.setLastModified(nextModified))
+        assertEquals(listOf(p1, p2), countingStore.readProfilesUnlocked())
+        assertEquals(2, diskReadCount)
+
+        // 外部截断为 0 字节时不会命中缓存，进入损坏恢复/隔离流程
+        indexFile.writeText("")
+        countingStore.backupFileFor(indexFile).delete()
+        try {
+            countingStore.readProfilesUnlocked(failOnUnrecoverableCorruption = true)
+            fail("Expected IllegalStateException when profiles.json is truncated to 0 bytes")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("已隔离至") == true)
+        }
+    }
 }

@@ -1,8 +1,8 @@
 package com.clashflux.android.core
 
 import com.clashflux.android.model.LogEntry
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.time.LocalTime
@@ -14,6 +14,15 @@ import java.time.format.DateTimeFormatter
  * records with normalized log levels and clock timestamps.
  */
 internal object MihomoLogParser {
+    @Serializable
+    private data class RawMihomoLogRecord(
+        val level: String? = null,
+        val type: String? = null,
+        val payload: String? = null,
+        val message: String? = null,
+        val time: JsonPrimitive? = null,
+    )
+
     private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val PLAIN_LOG_REGEX =
         Regex(
@@ -30,17 +39,11 @@ internal object MihomoLogParser {
 
         if (trimmed.startsWith("{")) {
             try {
-                val obj: JsonObject = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
-                val rawLevel =
-                    (obj["level"] as? JsonPrimitive)?.contentOrNull
-                        ?: (obj["type"] as? JsonPrimitive)?.contentOrNull
-                        ?: "info"
-                val payload =
-                    (obj["payload"] as? JsonPrimitive)?.contentOrNull
-                        ?: (obj["message"] as? JsonPrimitive)?.contentOrNull
-                        ?: trimmed
+                val record = json.decodeFromString<RawMihomoLogRecord>(trimmed)
+                val rawLevel = record.level ?: record.type ?: "info"
+                val payload = record.payload ?: record.message ?: trimmed
                 if (payload.isBlank() || payload.contains("Skip once health check")) return null
-                val rawTime = (obj["time"] as? JsonPrimitive)?.contentOrNull
+                val rawTime = record.time?.contentOrNull
                 val time = formatLogTimeOrNull(rawTime) ?: currentClockTime()
                 return LogEntry(
                     type = normalizeLogLevel(rawLevel),
@@ -48,7 +51,7 @@ internal object MihomoLogParser {
                     timeText = time,
                 )
             } catch (_: Exception) {
-                // Fall through to plain text parser
+                // 解析失败时回退至纯文本日志解析分支
             }
         }
 

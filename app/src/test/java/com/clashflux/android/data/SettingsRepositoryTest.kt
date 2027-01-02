@@ -269,7 +269,7 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun safeEdit_handlesDataStoreIoExceptionAndPropagatesCancellation() =
+    fun safeEdit_propagatesDataStoreIoExceptionAndCancellationAcrossAllWriters() =
         runTest {
             var nextException: Throwable = java.io.IOException("disk write failed")
             val failingDataStore =
@@ -286,11 +286,29 @@ class SettingsRepositoryTest {
                 }
             val repo = SettingsRepository(failingDataStore)
 
-            // IOException 由 safeEdit 统一捕获并安全降级，不抛出未捕获异常
-            repo.setAllowLan(true)
-            repo.setProxyPorts(mixedPort = 18892, httpPort = 18890, socksPort = 18891)
-            repo.setPerAppPackages(setOf("com.example.pkg"))
-            repo.togglePerAppPackage("com.example.pkg")
+            val allWriters: List<Pair<String, suspend () -> Unit>> =
+                listOf(
+                    "setAllowLan" to { repo.setAllowLan(true) },
+                    "setIpv6Enabled" to { repo.setIpv6Enabled(true) },
+                    "setStartOnBoot" to { repo.setStartOnBoot(true) },
+                    "setBypassLan" to { repo.setBypassLan(false) },
+                    "setLogLevel" to { repo.setLogLevel("debug") },
+                    "setProxyMode" to { repo.setProxyMode(ProxyMode.Global) },
+                    "setProxyPorts" to { repo.setProxyPorts(mixedPort = 18892, httpPort = 18890, socksPort = 18891) },
+                    "setAutoUpdateProfiles" to { repo.setAutoUpdateProfiles(true) },
+                    "setPerAppMode" to { repo.setPerAppMode(PerAppMode.PROXY_SELECTED) },
+                    "togglePerAppPackage" to { repo.togglePerAppPackage("com.example.pkg") },
+                    "setPerAppPackages" to { repo.setPerAppPackages(setOf("com.example.pkg")) },
+                    "setHideSystemApps" to { repo.setHideSystemApps(false) },
+                    "setThemeMode" to { repo.setThemeMode(ThemeMode.DARK) },
+                    "setDynamicColor" to { repo.setDynamicColor(true) },
+                )
+
+            // 全部 14 个写入入口遇到 IOException 均须向上传播
+            for ((name, writer) in allWriters) {
+                val failure = runCatching { writer() }.exceptionOrNull()
+                assertTrue("$name 应向上传播 IOException", failure is java.io.IOException)
+            }
 
             // CancellationException 必须立即向上传播
             nextException = kotlinx.coroutines.CancellationException("cancelled write")

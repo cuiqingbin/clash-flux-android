@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,11 +58,36 @@ internal fun ConnectionItemRow(
 ) {
     val extendedColors = ClashFluxTheme.colors
     val primaryColor = MaterialTheme.colorScheme.primary
-    val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
-    val port = item.metadata.destinationPort
-    val hostDisplay = if (port.isNotEmpty()) "$host:$port" else host
-    val finalOutbound = resolveFinalOutbound(item.chains)
-    val chainDisplay = formatConnectionChain(item.chains)
+    val hostDisplay =
+        remember(item.metadata.host, item.metadata.destinationIP, item.metadata.destinationPort) {
+            val host = item.metadata.host.ifEmpty { item.metadata.destinationIP }
+            val port = item.metadata.destinationPort
+            if (port.isNotEmpty()) "$host:$port" else host
+        }
+    val finalOutbound = remember(item.chains) { resolveFinalOutbound(item.chains) }
+    val chainDisplay = remember(item.chains) { formatConnectionChain(item.chains) }
+    val networkLabel = remember(item.metadata.network) { item.metadata.network.uppercase() }
+    val middleText =
+        remember(processLabel, item.rule, chainDisplay) {
+            buildString {
+                if (processLabel.isNotBlank()) {
+                    append(processLabel)
+                    append(" · ")
+                }
+                append("规则: ")
+                append(item.rule)
+                append(" ➔ ")
+                append(chainDisplay)
+            }
+        }
+    val srcText =
+        remember(item.metadata.sourceIP, item.metadata.sourcePort) {
+            if (item.metadata.sourceIP.isNotEmpty()) {
+                "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
+            } else {
+                "TUN 虚拟网卡分流"
+            }
+        }
     val isReject =
         finalOutbound.equals("REJECT", ignoreCase = true) ||
             finalOutbound.equals("REJECT-DROP", ignoreCase = true)
@@ -126,7 +152,7 @@ internal fun ConnectionItemRow(
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = item.metadata.network.uppercase(),
+                                    text = networkLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = netColor,
@@ -176,17 +202,6 @@ internal fun ConnectionItemRow(
 
                 Spacer(modifier = Modifier.height(5.dp))
 
-                val middleText =
-                    buildString {
-                        if (processLabel.isNotBlank()) {
-                            append(processLabel)
-                            append(" · ")
-                        }
-                        append("规则: ")
-                        append(item.rule)
-                        append(" ➔ ")
-                        append(chainDisplay)
-                    }
                 Text(
                     text = middleText,
                     style = MaterialTheme.typography.labelSmall,
@@ -202,12 +217,6 @@ internal fun ConnectionItemRow(
                     trailingSpacing = 8.dp,
                     availableWidth = infoColumnWidth,
                     leading = {
-                        val srcText =
-                            if (item.metadata.sourceIP.isNotEmpty()) {
-                                "来源: ${item.metadata.sourceIP}:${item.metadata.sourcePort}"
-                            } else {
-                                "TUN 虚拟网卡分流"
-                            }
                         Text(
                             text = srcText,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),

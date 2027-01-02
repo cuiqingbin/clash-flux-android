@@ -233,6 +233,7 @@ class SettingsRepository internal constructor(
             throw e
         } catch (e: IOException) {
             runCatching { Log.e(TAG, "写入设置失败 ($action): ${e.message}", e) }
+            throw e
         }
     }
 

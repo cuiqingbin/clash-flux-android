@@ -3,7 +3,6 @@ package com.clashflux.android.core
 import com.clashflux.android.model.Profile
 import java.io.File
 import java.time.Instant
-import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -74,19 +73,55 @@ internal fun formatClockTime(
             }.getOrNull()
         }
     }
-    runCatching {
-        return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(SHARED_CLOCK_FORMATTER)
-    }
-    val candidateClock =
-        ISO_LOCAL_DATE_TIME_CLOCK_REGEX.find(clean)?.groupValues?.get(1)
-            ?: clean.takeIf { PLAIN_CLOCK_TIME_REGEX.matches(it) }
-    if (candidateClock != null) {
-        val parsedTime = runCatching { LocalTime.parse(candidateClock, SHARED_CLOCK_FORMATTER) }.getOrNull()
-        if (parsedTime != null) {
-            return parsedTime.format(SHARED_CLOCK_FORMATTER)
+    if (PLAIN_CLOCK_TIME_REGEX.matches(clean)) {
+        return if (isValidClockTime(clean)) {
+            clean
+        } else {
+            fallbackTruncateLength?.let { clean.take(it) }
         }
     }
+    if (hasIsoOffsetDateTimeShape(clean)) {
+        runCatching {
+            return OffsetDateTime.parse(clean).atZoneSameInstant(zoneId).format(SHARED_CLOCK_FORMATTER)
+        }
+    }
+    val candidateClock = ISO_LOCAL_DATE_TIME_CLOCK_REGEX.find(clean)?.groupValues?.get(1)
+    if (candidateClock != null && isValidClockTime(candidateClock)) {
+        return candidateClock
+    }
     return fallbackTruncateLength?.let { clean.take(it) }
+}
+
+private fun isValidClockTime(clock: String): Boolean {
+    if (clock.length != 8 || clock[2] != ':' || clock[5] != ':') return false
+    val hour = parseTwoDigits(clock, 0)
+    val minute = parseTwoDigits(clock, 3)
+    val second = parseTwoDigits(clock, 6)
+    return hour in 0..23 && minute in 0..59 && second in 0..59
+}
+
+private fun parseTwoDigits(
+    text: String,
+    startIndex: Int,
+): Int {
+    val tens = text[startIndex] - '0'
+    val ones = text[startIndex + 1] - '0'
+    if (tens !in 0..9 || ones !in 0..9) return -1
+    return tens * 10 + ones
+}
+
+private fun hasIsoOffsetDateTimeShape(value: String): Boolean {
+    if (value.length < 17) return false
+    if (value[4] != '-' || value[7] != '-') return false
+    val separator = value[10]
+    if (separator != 'T' && separator != 't') return false
+    for (index in 11 until value.length) {
+        val ch = value[index]
+        if (ch == 'Z' || ch == 'z' || ch == '+' || ch == '-') {
+            return true
+        }
+    }
+    return false
 }
 
 /**
