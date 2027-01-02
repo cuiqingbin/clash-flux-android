@@ -19,7 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,9 +41,11 @@ fun EditProfileInfoDialog(
     initialUrl: String,
     onDismiss: () -> Unit,
     onSave: (name: String, url: String) -> Unit,
+    profileId: String = "",
 ) {
-    var name by remember { mutableStateOf(initialName) }
-    var url by remember { mutableStateOf(initialUrl) }
+    val draftKey = profileId.ifBlank { "$initialName\u0000$initialUrl" }
+    var name by rememberSaveable(draftKey) { mutableStateOf(initialName) }
+    var url by rememberSaveable(draftKey) { mutableStateOf(initialUrl) }
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
     val context = LocalContext.current
 

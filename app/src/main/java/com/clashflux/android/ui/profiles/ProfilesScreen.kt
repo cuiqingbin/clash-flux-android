@@ -61,6 +61,7 @@ fun ProfilesScreen(
     onSaveProfileRules: suspend (profileId: String, rules: List<ClashRule>) -> Boolean = { _, _ -> false },
     loadProfileProxies: suspend (profileId: String) -> List<Map<String, Any>> = { emptyList() },
     onSaveProfileProxies: suspend (profileId: String, proxies: List<Map<String, Any>>) -> Boolean = { _, _ -> false },
+    draftStore: ProfileEditorDraftStore = rememberProfileEditorDraftStore(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -230,7 +231,10 @@ fun ProfilesScreen(
                     ProfileDeleteConfirmDialog(
                         profile = targetProfile,
                         onDismiss = { activeDialog = null },
-                        onConfirmDelete = { onDeleteProfile(targetProfile.id) },
+                        onConfirmDelete = {
+                            draftStore.clearForProfile(targetProfile.id)
+                            onDeleteProfile(targetProfile.id)
+                        },
                     )
                 }
 
@@ -266,6 +270,7 @@ fun ProfilesScreen(
                 is ProfileDialogState.EditFile -> {
                     ProfileEditFileHost(
                         profile = targetProfile,
+                        draftStore = draftStore,
                         loadProfileYaml = loadProfileYaml,
                         onSaveProfileYaml = onSaveProfileYaml,
                         onDismiss = { activeDialog = null },
@@ -275,6 +280,7 @@ fun ProfilesScreen(
                 is ProfileDialogState.EditRules -> {
                     ProfileEditRulesHost(
                         profile = targetProfile,
+                        draftStore = draftStore,
                         loadProfileRulesData = loadProfileRulesData,
                         onSaveProfileRules = onSaveProfileRules,
                         onDismiss = { activeDialog = null },
@@ -284,6 +290,7 @@ fun ProfilesScreen(
                 is ProfileDialogState.EditProxies -> {
                     ProfileEditProxiesHost(
                         profile = targetProfile,
+                        draftStore = draftStore,
                         loadProfileProxies = loadProfileProxies,
                         onSaveProfileProxies = onSaveProfileProxies,
                         onDismiss = { activeDialog = null },

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -315,9 +316,9 @@ internal fun AddProfileDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var dialogError by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    var dialogError by rememberSaveable { mutableStateOf<String?>(null) }
     var isReadingLocalFile by remember { mutableStateOf(false) }
     val isBusy = isAdding || isReadingLocalFile
     val isInsecureHttpUrl = isInsecureHttpSubscriptionUrl(url)
@@ -565,16 +566,20 @@ internal suspend fun <R> saveProfileEditorData(
     }
 
 @Composable
-internal fun <T, R> ProfileAsyncEditorHost(
-    loadKey: Any,
+internal fun <T, D : ProfileEditorDraft, R> ProfileAsyncEditorHost(
+    loadKey: String,
+    draftStore: ProfileEditorDraftStore,
+    draftClass: Class<D>,
     loadData: suspend () -> T,
+    createDraft: (T) -> D,
     onDismiss: () -> Unit,
     onSave: suspend (R) -> Boolean,
     successMessage: String,
     failureMessage: String,
     loadingMessage: String = "正在加载配置...",
     content: @Composable (
-        initialData: T,
+        draft: D,
+        onUpdateDraft: ((D) -> D) -> Unit,
         isSaving: Boolean,
         saveError: String?,
         onDismiss: () -> Unit,
@@ -583,23 +588,43 @@ internal fun <T, R> ProfileAsyncEditorHost(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var loadedData by remember(loadKey) { mutableStateOf<T?>(null) }
-    var loadError by remember(loadKey) { mutableStateOf<String?>(null) }
-    var isSaving by remember(loadKey) { mutableStateOf(false) }
-    var saveError by remember(loadKey) { mutableStateOf<String?>(null) }
+    var loadedDraft by remember(loadKey, draftStore) {
+        mutableStateOf(draftStore.get(loadKey, draftClass))
+    }
+    var loadError by remember(loadKey, draftStore) { mutableStateOf<String?>(null) }
+    var isSaving by remember(loadKey, draftStore) { mutableStateOf(false) }
 
-    LaunchedEffect(loadKey) {
-        loadedData = null
-        loadError = null
-        loadProfileEditorData(loadData)
-            .onSuccess { loadedData = it }
-            .onFailure { loadError = it.message ?: "配置加载失败" }
+    val handleDismissWithCleanup: () -> Unit = {
+        draftStore.clear(loadKey)
+        onDismiss()
     }
 
-    val currentData = loadedData
-    if (currentData == null) {
+    LaunchedEffect(loadKey, draftStore) {
+        val existingDraft = draftStore.get(loadKey, draftClass)
+        if (existingDraft != null) {
+            loadedDraft = existingDraft
+            loadError = null
+            return@LaunchedEffect
+        }
+        loadedDraft = null
+        loadError = null
+        resolveOrLoadProfileEditorDraft(
+            draftStore = draftStore,
+            loadKey = loadKey,
+            draftClass = draftClass,
+            loadData = loadData,
+            createDraft = createDraft,
+        ).onSuccess { createdDraft ->
+            loadedDraft = createdDraft
+        }.onFailure { err ->
+            loadError = err.message ?: "配置加载失败"
+        }
+    }
+
+    val currentDraft = loadedDraft
+    if (currentDraft == null) {
         AlertDialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = handleDismissWithCleanup,
             title = { Text(if (loadError != null) "加载失败" else "请稍候") },
             text = {
                 if (loadError != null) {
@@ -622,7 +647,7 @@ internal fun <T, R> ProfileAsyncEditorHost(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = handleDismissWithCleanup) {
                     Text(if (loadError != null) "关闭" else "取消")
                 }
             },
@@ -630,15 +655,30 @@ internal fun <T, R> ProfileAsyncEditorHost(
         return
     }
 
+    val onUpdateDraft: ((D) -> D) -> Unit = { transform ->
+        val updated =
+            draftStore.update(loadKey, draftClass, transform)
+                ?: loadedDraft?.let { latest ->
+                    transform(latest).also(draftStore::put)
+                }
+        if (updated != null) {
+            loadedDraft = updated
+        }
+    }
+
     content(
-        currentData,
+        currentDraft,
+        onUpdateDraft,
         isSaving,
-        saveError,
-        { if (!isSaving) onDismiss() },
+        currentDraft.saveError,
+        { if (!isSaving) handleDismissWithCleanup() },
     ) { updatedData ->
         if (isSaving) return@content
         isSaving = true
-        saveError = null
+        val clearedErrorDraft = draftStore.updateSaveError(loadKey, null)
+        if (clearedErrorDraft != null && draftClass.isInstance(clearedErrorDraft)) {
+            loadedDraft = draftClass.cast(clearedErrorDraft)
+        }
         scope.launch {
             val ok =
                 saveProfileEditorData(
@@ -653,9 +693,13 @@ internal fun <T, R> ProfileAsyncEditorHost(
                     Toast.LENGTH_SHORT,
                 ).show()
             if (ok) {
-                onDismiss()
+                handleDismissWithCleanup()
             } else {
-                saveError = "$failureMessage，请检查配置内容或重试（当前修改已保留）"
+                val failedMessage = "$failureMessage，请检查配置内容或重试（当前修改已保留）"
+                val failedDraft = draftStore.updateSaveError(loadKey, failedMessage)
+                if (failedDraft != null && draftClass.isInstance(failedDraft)) {
+                    loadedDraft = draftClass.cast(failedDraft)
+                }
             }
         }
     }

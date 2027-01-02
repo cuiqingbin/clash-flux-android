@@ -385,6 +385,7 @@ internal fun ProfileEditInfoHost(
     onEditProfileInfo: (profileId: String, name: String, url: String) -> Unit,
 ) {
     EditProfileInfoDialog(
+        profileId = profile.id,
         initialName = profile.name,
         initialUrl = profile.url,
         onDismiss = onDismiss,
@@ -398,24 +399,35 @@ internal fun ProfileEditInfoHost(
 @Composable
 internal fun ProfileEditFileHost(
     profile: Profile,
+    draftStore: ProfileEditorDraftStore,
     loadProfileYaml: suspend (String) -> String,
     onSaveProfileYaml: suspend (String, String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val loadKey = "file:${profile.id}"
     ProfileAsyncEditorHost(
-        loadKey = "file:${profile.id}",
+        loadKey = loadKey,
+        draftStore = draftStore,
+        draftClass = ProfileEditorDraft.FileDraft::class.java,
         loadData = { loadProfileYaml(profile.id) },
+        createDraft = { initialContent ->
+            ProfileEditorDraft.FileDraft(
+                loadKey = loadKey,
+                profileId = profile.id,
+                initialContent = initialContent,
+            )
+        },
         onDismiss = onDismiss,
         onSave = { updatedContent -> onSaveProfileYaml(profile.id, updatedContent) },
         successMessage = "配置文件已保存",
         failureMessage = "配置文件保存失败",
         loadingMessage = "正在读取配置文件...",
-    ) { initialContent, isSaving, saveError, handleDismiss, handleSave ->
-        EditProfileFileDialog(
+    ) { draft, onUpdateDraft, isSaving, _, handleDismiss, handleSave ->
+        EditProfileFileDialogContent(
             profileName = profile.name,
-            initialContent = initialContent,
+            draft = draft,
+            onUpdateDraft = onUpdateDraft,
             isSaving = isSaving,
-            saveError = saveError,
             onDismiss = handleDismiss,
             onSave = handleSave,
         )
@@ -425,25 +437,36 @@ internal fun ProfileEditFileHost(
 @Composable
 internal fun ProfileEditRulesHost(
     profile: Profile,
+    draftStore: ProfileEditorDraftStore,
     loadProfileRulesData: suspend (String) -> Pair<List<ClashRule>, List<String>>,
     onSaveProfileRules: suspend (String, List<ClashRule>) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val loadKey = "rules:${profile.id}"
     ProfileAsyncEditorHost(
-        loadKey = "rules:${profile.id}",
+        loadKey = loadKey,
+        draftStore = draftStore,
+        draftClass = ProfileEditorDraft.RulesDraft::class.java,
         loadData = { loadProfileRulesData(profile.id) },
+        createDraft = { (initialRules, policies) ->
+            ProfileEditorDraft.RulesDraft.fromLoaded(
+                loadKey = loadKey,
+                profileId = profile.id,
+                initialRules = initialRules,
+                availablePolicies = policies,
+            )
+        },
         onDismiss = onDismiss,
         onSave = { updatedRules -> onSaveProfileRules(profile.id, updatedRules) },
         successMessage = "分流规则已更新并生效",
         failureMessage = "分流规则保存失败",
         loadingMessage = "正在解析分流规则...",
-    ) { (initialRules, policies), isSaving, saveError, handleDismiss, handleSave ->
-        EditRulesDialog(
+    ) { draft, onUpdateDraft, isSaving, _, handleDismiss, handleSave ->
+        EditRulesDialogContent(
             profileName = profile.name,
-            initialRules = initialRules,
-            availablePolicies = policies,
+            draft = draft,
+            onUpdateDraft = onUpdateDraft,
             isSaving = isSaving,
-            saveError = saveError,
             onDismiss = handleDismiss,
             onSave = handleSave,
         )
@@ -453,24 +476,35 @@ internal fun ProfileEditRulesHost(
 @Composable
 internal fun ProfileEditProxiesHost(
     profile: Profile,
+    draftStore: ProfileEditorDraftStore,
     loadProfileProxies: suspend (String) -> List<Map<String, Any>>,
     onSaveProfileProxies: suspend (String, List<Map<String, Any>>) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val loadKey = "proxies:${profile.id}"
     ProfileAsyncEditorHost(
-        loadKey = "proxies:${profile.id}",
+        loadKey = loadKey,
+        draftStore = draftStore,
+        draftClass = ProfileEditorDraft.ProxiesDraft::class.java,
         loadData = { loadProfileProxies(profile.id) },
+        createDraft = { initialProxies ->
+            ProfileEditorDraft.ProxiesDraft.fromLoaded(
+                loadKey = loadKey,
+                profileId = profile.id,
+                initialProxies = initialProxies,
+            )
+        },
         onDismiss = onDismiss,
         onSave = { updatedProxies -> onSaveProfileProxies(profile.id, updatedProxies) },
         successMessage = "节点列表已保存并生效",
         failureMessage = "节点列表保存失败",
         loadingMessage = "正在解析节点列表...",
-    ) { initialProxies, isSaving, saveError, handleDismiss, handleSave ->
-        EditProxiesDialog(
+    ) { draft, onUpdateDraft, isSaving, _, handleDismiss, handleSave ->
+        EditProxiesDialogContent(
             profileName = profile.name,
-            initialProxies = initialProxies,
+            draft = draft,
+            onUpdateDraft = onUpdateDraft,
             isSaving = isSaving,
-            saveError = saveError,
             onDismiss = handleDismiss,
             onSave = handleSave,
         )

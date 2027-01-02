@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -96,17 +95,40 @@ fun EditProxiesDialog(
     onDismiss: () -> Unit,
     onSave: (List<Map<String, Any>>) -> Unit,
 ) {
-    var nextRowId by remember(initialProxies) { mutableLongStateOf(initialProxies.size.toLong()) }
-    var proxyItems by remember(initialProxies) {
+    var localDraft by remember(initialProxies) {
         mutableStateOf(
-            initialProxies.mapIndexed { idx, map ->
-                toEditableProxyItem(rowId = idx.toLong(), map = map)
-            },
+            ProfileEditorDraft.ProxiesDraft.fromLoaded(
+                loadKey = "standalone-proxies",
+                profileId = "",
+                initialProxies = initialProxies,
+            ),
         )
     }
-    var filterText by remember { mutableStateOf("") }
-    var editingRowId by remember { mutableStateOf<Long?>(null) }
-    var isAddingNewProxy by remember { mutableStateOf(false) }
+
+    EditProxiesDialogContent(
+        profileName = profileName,
+        draft = localDraft.copy(saveError = saveError),
+        onUpdateDraft = { transform -> localDraft = transform(localDraft) },
+        isSaving = isSaving,
+        onDismiss = onDismiss,
+        onSave = onSave,
+    )
+}
+
+@Composable
+internal fun EditProxiesDialogContent(
+    profileName: String,
+    draft: ProfileEditorDraft.ProxiesDraft,
+    onUpdateDraft: ((ProfileEditorDraft.ProxiesDraft) -> ProfileEditorDraft.ProxiesDraft) -> Unit,
+    isSaving: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (List<Map<String, Any>>) -> Unit,
+) {
+    val proxyItems = draft.proxyItems
+    val filterText = draft.filterText
+    val editingRowId = draft.editingRowId
+    val isAddingNewProxy = draft.isAddingNewProxy
+    val saveError = draft.saveError
 
     var lastFilteredItemsRef by remember { mutableStateOf(proxyItems) }
     val filteredProxies by produceState(
@@ -152,7 +174,9 @@ fun EditProxiesDialog(
             first = { fieldModifier ->
                 SearchField(
                     value = filterText,
-                    onValueChange = { filterText = it },
+                    onValueChange = { updated ->
+                        onUpdateDraft { it.copy(filterText = updated) }
+                    },
                     label = "搜索节点",
                     placeholder = "搜索节点名称或服务器",
                     modifier = fieldModifier,
@@ -160,7 +184,15 @@ fun EditProxiesDialog(
             },
             second = { buttonModifier ->
                 Button(
-                    onClick = { isAddingNewProxy = true },
+                    onClick = {
+                        onUpdateDraft { current ->
+                            current.copy(
+                                editingRowId = null,
+                                isAddingNewProxy = true,
+                                activeProxyFormDraft = ProxyFormDraft.fromInitialProxy(null),
+                            )
+                        }
+                    },
                     enabled = !isSaving,
                     colors =
                         ButtonDefaults.buttonColors(
@@ -268,7 +300,15 @@ fun EditProxiesDialog(
                             },
                             trailing = {
                                 IconButton(
-                                    onClick = { editingRowId = item.rowId },
+                                    onClick = {
+                                        onUpdateDraft { current ->
+                                            current.copy(
+                                                editingRowId = item.rowId,
+                                                isAddingNewProxy = false,
+                                                activeProxyFormDraft = ProxyFormDraft.fromInitialProxy(item.map),
+                                            )
+                                        }
+                                    },
                                     enabled = !isSaving,
                                 ) {
                                     Icon(
@@ -281,7 +321,15 @@ fun EditProxiesDialog(
 
                                 IconButton(
                                     onClick = {
-                                        proxyItems = proxyItems.filterNot { it.rowId == item.rowId }
+                                        onUpdateDraft { current ->
+                                            val clearingEditing = current.editingRowId == item.rowId
+                                            current.copy(
+                                                proxyItems = current.proxyItems.filterNot { it.rowId == item.rowId },
+                                                editingRowId = if (clearingEditing) null else current.editingRowId,
+                                                activeProxyFormDraft =
+                                                    if (clearingEditing) null else current.activeProxyFormDraft,
+                                            )
+                                        }
                                     },
                                     enabled = !isSaving,
                                 ) {
@@ -306,27 +354,48 @@ fun EditProxiesDialog(
             activeEditingRowId?.let { id ->
                 proxyItems.firstOrNull { it.rowId == id }?.map
             }
+        val activeFormDraft = draft.activeProxyFormDraft ?: ProxyFormDraft.fromInitialProxy(targetProxy)
         ProxyDetailEditDialog(
             initialProxy = targetProxy,
             isNew = isAddingNewProxy,
+            formDraft = activeFormDraft,
+            onUpdateFormDraft = { transform ->
+                onUpdateDraft { current ->
+                    val baseDraft =
+                        current.activeProxyFormDraft ?: ProxyFormDraft.fromInitialProxy(targetProxy)
+                    current.copy(activeProxyFormDraft = transform(baseDraft))
+                }
+            },
             onDismiss = {
-                editingRowId = null
-                isAddingNewProxy = false
+                onUpdateDraft { current ->
+                    current.copy(
+                        editingRowId = null,
+                        isAddingNewProxy = false,
+                        activeProxyFormDraft = null,
+                    )
+                }
             },
             onConfirm = { editedMap ->
-                val next = proxyItems.toMutableList()
-                if (isAddingNewProxy) {
-                    val assignedId = nextRowId++
-                    next.add(0, toEditableProxyItem(rowId = assignedId, map = editedMap))
-                } else if (activeEditingRowId != null) {
-                    val idx = next.indexOfFirst { it.rowId == activeEditingRowId }
-                    if (idx >= 0) {
-                        next[idx] = toEditableProxyItem(rowId = next[idx].rowId, map = editedMap)
+                onUpdateDraft { current ->
+                    val next = current.proxyItems.toMutableList()
+                    var updatedNextRowId = current.nextRowId
+                    if (current.isAddingNewProxy) {
+                        val assignedId = updatedNextRowId++
+                        next.add(0, toEditableProxyItem(rowId = assignedId, map = editedMap))
+                    } else if (current.editingRowId != null) {
+                        val idx = next.indexOfFirst { it.rowId == current.editingRowId }
+                        if (idx >= 0) {
+                            next[idx] = toEditableProxyItem(rowId = next[idx].rowId, map = editedMap)
+                        }
                     }
+                    current.copy(
+                        nextRowId = updatedNextRowId,
+                        proxyItems = next,
+                        editingRowId = null,
+                        isAddingNewProxy = false,
+                        activeProxyFormDraft = null,
+                    )
                 }
-                proxyItems = next
-                editingRowId = null
-                isAddingNewProxy = false
             },
         )
     }
